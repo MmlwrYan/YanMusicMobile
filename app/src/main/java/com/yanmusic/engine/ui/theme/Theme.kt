@@ -1,5 +1,6 @@
 package com.yanmusic.engine.ui.theme
 
+import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -9,6 +10,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -120,6 +123,39 @@ private val LightPalette = YanPalette(
     track = Color(0x141D1D1F),
 )
 
+/**
+ * 对应桌面端 `accentMode = cover` 的主题色归一化：
+ * 浅色模式取更饱和、更深的同色系；深色模式取更亮、更柔和的同色系。
+ * 灰阶颜色回退到桌面端默认品牌蓝。
+ */
+private fun normalizeAccent(source: Color, isDark: Boolean): Color {
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV(source.toArgb(), hsv)
+    if (hsv[1] < 0.08f) return Color(0xFF0071E3)
+    if (isDark) {
+        hsv[1] = hsv[1].coerceIn(0.42f, 0.92f)
+        hsv[2] = hsv[2].coerceIn(0.82f, 0.98f)
+    } else {
+        hsv[1] = hsv[1].coerceIn(0.58f, 0.92f)
+        hsv[2] = hsv[2].coerceIn(0.55f, 0.78f)
+    }
+    return Color(AndroidColor.HSVToColor(hsv))
+}
+
+private fun YanPalette.withAccent(source: Color): YanPalette {
+    val normalized = normalizeAccent(source, isDark)
+    val hoverHsv = FloatArray(3)
+    AndroidColor.colorToHSV(normalized.toArgb(), hoverHsv)
+    hoverHsv[2] = (hoverHsv[2] + 0.08f).coerceAtMost(1f)
+    return copy(
+        accent = normalized,
+        accentHover = Color(AndroidColor.HSVToColor(hoverHsv)),
+        accentSoft = normalized.copy(alpha = if (isDark) 0.20f else 0.12f),
+        accentGlow = normalized.copy(alpha = if (isDark) 0.30f else 0.20f),
+        secondary = lerp(normalized, Color(0xFF5AC8FA), 0.42f),
+    )
+}
+
 val LocalYanPalette = staticCompositionLocalOf { DarkPalette }
 
 /** 便捷读取：`YanTheme.palette.background`。 */
@@ -155,9 +191,11 @@ object YanSpace {
 @Composable
 fun YanMusicTheme(
     darkTheme: Boolean = true,
+    accent: Color? = null,
     content: @Composable () -> Unit,
 ) {
-    val palette = if (darkTheme) DarkPalette else LightPalette
+    val basePalette = if (darkTheme) DarkPalette else LightPalette
+    val palette = if (accent != null) basePalette.withAccent(accent) else basePalette
 
     val scheme = if (darkTheme) {
         darkColorScheme(

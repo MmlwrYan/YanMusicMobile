@@ -1,0 +1,743 @@
+package com.yanmusic.engine.app
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.util.Log
+import com.yanmusic.engine.AudioParams
+import com.yanmusic.engine.MpvEngine
+import com.yanmusic.engine.MpvEventCallback
+import com.yanmusic.engine.MpvEventType
+import com.yanmusic.engine.demo.BuildConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.random.Random
+
+/**
+ * 进程内唯一的播放权威。
+ *
+ * UI 和通知只发意图、收状态；队列、取链、引擎和重试都在这里。播放地址只在一次加载期间有效。
+ */
+class PlaybackManager(context: Context) {
+    private val appContext = context.applicationContext
+    private val store = LibraryStore(appContext)
+    private val client = KugouClient()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _state = MutableStateFlow(PlayerSnapshot())
+    val state: StateFlow<PlayerSnapshot> = _state.asStateFlow()
+
+    private val _library = MutableStateFlow(LibrarySnapshot())
+    val library: StateFlow<LibrarySnapshot> = _library.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val messages = _messages.asSharedFlow()
+
+    private val _darkTheme = MutableStateFlow(false)
+    val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
+
+    private var playJob: kotlinx.coroutines.Job? = null
+    private var generation = 0L
+    private var loadedCurrent = false
+    private var currentStream: StreamLease? = null
+    private var urlRetryUsed = false
+    private var retryPending = false
+    private var consecutiveFailures = 0
+    private var currentSkipOnFailure = false
+    private var pendingStartMs = 0L
+    private var tickCount = 0L
+    private var localDescriptor: ParcelFileDescriptor? = null
+    private var loadedAtMs = 0L
+    private val engine = PlatformAudioEngine()
+
+    init {
+        val stored = store.load()
+        val current = stored.queue.getOrNull(stored.currentIndex)
+        _state.value = PlayerSnapshot(
+            queue = stored.queue,
+            currentIndex = stored.currentIndex,
+            positionMs = stored.positionMs,
+            durationMs = current?.durationMs ?: 0L,
+            mode = stored.mode,
+            quality = stored.quality,
+        )
+        _library.value = LibrarySnapshot(stored.favorites, stored.recent)
+        _darkTheme.value = stored.darkTheme
+        engine.onPrepared = {
+            if (currentStream != null && !loadedCurrent) handlePlatformPrepared()
+        }
+        engine.onCompletion = {
+            if (loadedCurrent) {
+                onTrackEnded()
+            } else if (_state.value.isBuffering) {
+                handleFailure("播放器未能打开这个音频地址", generation)
+            }
+        }
+        engine.onError = { message -> handleFailure(message, generation) }
+        engine.onBuffering = { buffering ->
+            if (loadedCurrent) _state.update { it.copy(isBuffering = buffering) }
+        }
+        scope.launch {
+            while (isActive) {
+                tick()
+                tickCount++
+                if (tickCount % 20L == 0L && loadedCurrent) {
+                    store.savePosition(_state.value.positionMs)
+                }
+                delay(250L)
+            }
+        }
+    }
+
+    fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
+        if (tracks.isEmpty()) return
+        val index = startIndex.coerceIn(0, tracks.lastIndex)
+        val track = tracks[index]
+        _state.update {
+            it.copy(
+                queue = tracks,
+                currentIndex = index,
+                durationMs = track.durationMs,
+                positionMs = 0L,
+                lyrics = emptyList(),
+                lyricIndex = -1,
+                streamLabel = "",
+                audioParamsLabel = "",
+                lastError = null,
+            )
+        }
+        persist()
+        loadCurrent(0L, skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
+    }
+
+    fun togglePlayback() {
+        val snapshot = _state.value
+        if (snapshot.current == null || snapshot.isBuffering) return
+        if (loadedCurrent) {
+            if (snapshot.isPaused) resumeEngine() else pauseEngine()
+        } else {
+            loadCurrent(resumePosition(snapshot), skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
+        }
+    }
+
+    fun pauseForSystem() {
+        if (loadedCurrent && _state.value.isPlaying) pauseEngine()
+    }
+
+    fun resumeForSystem() {
+        val snapshot = _state.value
+        if (snapshot.current == null || snapshot.isBuffering) return
+        if (loadedCurrent && snapshot.isPaused) {
+            resumeEngine()
+        } else if (!loadedCurrent) {
+            loadCurrent(resumePosition(snapshot), skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
+        }
+    }
+
+    fun next() = advance(forward = true, auto = false)
+
+    fun previous() {
+        val snapshot = _state.value
+        if (snapshot.queue.isEmpty()) return
+        if (snapshot.positionMs > 3000L && loadedCurrent) {
+            seekToMs(0L)
+            return
+        }
+        advance(forward = false, auto = false)
+    }
+
+    fun seekToMs(ms: Long) {
+        val snapshot = _state.value
+        if (snapshot.current == null) return
+        val upper = if (snapshot.durationMs > 0L) snapshot.durationMs else ms.coerceAtLeast(0L)
+        val target = ms.coerceIn(0L, upper)
+        if (loadedCurrent) {
+            engine.seekTo(target)
+        }
+        _state.update {
+            it.copy(
+                positionMs = target,
+                lyricIndex = KugouClient.activeLyricIndex(it.lyrics, target),
+            )
+        }
+        store.savePosition(target)
+    }
+
+    fun seekToFraction(fraction: Float) {
+        val snapshot = _state.value
+        if (snapshot.durationMs > 0L) {
+            seekToMs((snapshot.durationMs * fraction.coerceIn(0f, 1f)).toLong())
+        }
+    }
+
+    fun cycleMode() {
+        val mode = _state.value.mode.next()
+        _state.update { it.copy(mode = mode) }
+        persist()
+        emit("播放模式：${mode.label}")
+    }
+
+    fun cycleQuality() {
+        val quality = _state.value.quality.next()
+        _state.update { it.copy(quality = quality) }
+        persist()
+        emit("音质偏好：${quality.label}（下一首生效）")
+    }
+
+    fun toggleFavorite(track: Track? = _state.value.current) {
+        track ?: return
+        val favorites = _library.value.favorites.toMutableList()
+        val existing = favorites.indexOfFirst { it.id == track.id }
+        if (existing >= 0) {
+            favorites.removeAt(existing)
+            emit("已取消收藏")
+        } else {
+            favorites.add(0, track)
+            emit("已收藏")
+        }
+        _library.value = _library.value.copy(favorites = favorites)
+        store.saveLibrary(_library.value.favorites, _library.value.recent)
+    }
+
+    fun isFavorite(trackId: String): Boolean = _library.value.favorites.any { it.id == trackId }
+
+    fun toggleTheme() {
+        val dark = !_darkTheme.value
+        _darkTheme.value = dark
+        store.saveTheme(dark)
+    }
+
+    fun removeFromQueue(index: Int) {
+        val snapshot = _state.value
+        if (index !in snapshot.queue.indices) return
+        val queue = snapshot.queue.toMutableList()
+        val removedCurrent = index == snapshot.currentIndex
+        queue.removeAt(index)
+        if (queue.isEmpty()) {
+            _state.update {
+                it.copy(
+                    queue = emptyList(),
+                    currentIndex = -1,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    lyrics = emptyList(),
+                    lyricIndex = -1,
+                    isPlaying = false,
+                    isPaused = false,
+                    isBuffering = false,
+                    streamLabel = "",
+                    audioParamsLabel = "",
+                    lastError = null,
+                )
+            }
+            persist()
+            stopPlayback()
+            return
+        }
+        var newIndex = snapshot.currentIndex
+        if (removedCurrent) {
+            newIndex = index.coerceAtMost(queue.lastIndex)
+        } else if (index < snapshot.currentIndex) {
+            newIndex--
+        }
+        _state.update { it.copy(queue = queue, currentIndex = newIndex) }
+        persist()
+        if (removedCurrent) {
+            val track = queue[newIndex]
+            _state.update { it.copy(durationMs = track.durationMs, positionMs = 0L, lyrics = emptyList(), lyricIndex = -1) }
+            loadCurrent(0L, skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
+        }
+    }
+
+    fun clearQueue() {
+        _state.update {
+            it.copy(
+                queue = emptyList(),
+                currentIndex = -1,
+                positionMs = 0L,
+                durationMs = 0L,
+                lyrics = emptyList(),
+                lyricIndex = -1,
+                isPlaying = false,
+                isPaused = false,
+                isBuffering = false,
+                streamLabel = "",
+                audioParamsLabel = "",
+                lastError = null,
+            )
+        }
+        persist()
+        stopPlayback()
+    }
+
+    fun stopPlayback() {
+        playJob?.cancel()
+        generation++
+        loadedCurrent = false
+        currentStream = null
+        retryPending = false
+        pendingStartMs = 0L
+        engine.stop()
+        engine.release()
+        closeLocalDescriptor()
+        _state.update { it.copy(isPlaying = false, isPaused = false, isBuffering = false) }
+        store.savePosition(_state.value.positionMs)
+        PlaybackService.stop(appContext)
+    }
+
+    private fun advance(forward: Boolean, auto: Boolean) {
+        val snapshot = _state.value
+        if (snapshot.queue.isEmpty()) return
+        if (auto && snapshot.mode == PlayMode.SINGLE_LOOP) {
+            loadCurrent(0L, skipOnFailure = true, resetRetryBudget = true, resetFailureBudget = false)
+            return
+        }
+        val index = if (snapshot.mode == PlayMode.SHUFFLE) {
+            if (snapshot.queue.size == 1) 0 else randomIndexExcluding(snapshot.queue.size, snapshot.currentIndex)
+        } else if (forward) {
+            (snapshot.currentIndex + 1) % snapshot.queue.size
+        } else {
+            (snapshot.currentIndex - 1 + snapshot.queue.size) % snapshot.queue.size
+        }
+        switchTo(index, skipOnFailure = auto, resetFailureBudget = !auto)
+    }
+
+    private fun advanceAfterFailure() {
+        val snapshot = _state.value
+        if (snapshot.queue.size <= 1 || snapshot.mode == PlayMode.SINGLE_LOOP) {
+            stopAfterFailure()
+            return
+        }
+        val index = if (snapshot.mode == PlayMode.SHUFFLE) {
+            randomIndexExcluding(snapshot.queue.size, snapshot.currentIndex)
+        } else {
+            (snapshot.currentIndex + 1) % snapshot.queue.size
+        }
+        switchTo(index, skipOnFailure = true, resetFailureBudget = false)
+    }
+
+    private fun switchTo(index: Int, skipOnFailure: Boolean, resetFailureBudget: Boolean) {
+        val track = _state.value.queue.getOrNull(index) ?: return
+        _state.update {
+            it.copy(
+                currentIndex = index,
+                positionMs = 0L,
+                durationMs = track.durationMs,
+                lyrics = emptyList(),
+                lyricIndex = -1,
+                streamLabel = "",
+                audioParamsLabel = "",
+            )
+        }
+        persist()
+        loadCurrent(0L, skipOnFailure, resetRetryBudget = true, resetFailureBudget = resetFailureBudget)
+    }
+
+    private fun loadCurrent(
+        startAtMs: Long,
+        skipOnFailure: Boolean,
+        resetRetryBudget: Boolean,
+        resetFailureBudget: Boolean,
+    ) {
+        val snapshot = _state.value
+        val track = snapshot.current ?: return
+        if (resetRetryBudget) urlRetryUsed = false
+        if (resetFailureBudget) consecutiveFailures = 0
+        currentSkipOnFailure = skipOnFailure
+        retryPending = false
+        playJob?.cancel()
+        val myGeneration = ++generation
+        loadedCurrent = false
+        currentStream = null
+        pendingStartMs = startAtMs.coerceAtLeast(0L)
+        engine.stop()
+        if (!track.isLocal) closeLocalDescriptor()
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                isPaused = false,
+                isBuffering = true,
+                positionMs = pendingStartMs,
+                durationMs = if (track.durationMs > 0L) track.durationMs else it.durationMs,
+                streamLabel = "",
+                audioParamsLabel = "",
+                lyrics = emptyList(),
+                lyricIndex = -1,
+                lastError = null,
+            )
+        }
+        Log.i(TAG, "load start title=${track.title} quality=${snapshot.quality.name} local=${track.isLocal}")
+        PlaybackService.start(appContext)
+        playJob = scope.launch {
+            try {
+                val lease = withContext(Dispatchers.IO) {
+                    if (track.isLocal) resolveLocalLease(track) else client.resolve(track, snapshot.quality)
+                }
+                if (myGeneration != generation) return@launch
+                Log.i(TAG, "resolved title=${track.title} label=${leaseLabel(lease, track)}")
+                if (!ensureEngine()) {
+                    handleFailure("播放引擎初始化失败", myGeneration)
+                    return@launch
+                }
+                currentStream = lease
+                _state.update { it.copy(streamLabel = leaseLabel(lease, track), isBuffering = true) }
+                Log.i(TAG, "engine load accepted")
+                if (!engine.load(lease.url, pendingStartMs)) {
+                    handleFailure("播放器没有接受这个音频地址", myGeneration)
+                    return@launch
+                }
+                loadLyrics(track, myGeneration)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (myGeneration == generation) {
+                    handleFailure(error.message ?: "播放失败", myGeneration)
+                }
+            }
+        }
+    }
+
+    private fun loadLyrics(track: Track, myGeneration: Long) {
+        scope.launch {
+            val lines = try {
+                withContext(Dispatchers.IO) { client.lyrics(track) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (myGeneration != generation || _state.value.current?.id != track.id) return@launch
+            _state.update {
+                it.copy(
+                    lyrics = lines,
+                    lyricIndex = KugouClient.activeLyricIndex(lines, it.positionMs),
+                )
+            }
+        }
+    }
+
+    private fun ensureEngine(): Boolean {
+        if (engine.isReady) return true
+        if (!engine.create()) {
+            Log.e(TAG, "platform engine create failed")
+            emit("平台播放引擎初始化失败")
+            return false
+        }
+        Log.i(TAG, "engine ready platform=MediaPlayer")
+        return true
+    }
+
+    private fun resumeEngine() {
+        if (!loadedCurrent || !engine.isReady) return
+        engine.play()
+        _state.update { it.copy(isPaused = false, isPlaying = true) }
+    }
+
+    private fun pauseEngine() {
+        if (!loadedCurrent || !engine.isReady) return
+        engine.pause()
+        _state.update { it.copy(isPaused = true, isPlaying = false) }
+        store.savePosition(_state.value.positionMs)
+    }
+
+    @Synchronized
+    private fun resolveLocalLease(track: Track): StreamLease {
+        val uri = Uri.parse(track.localUri)
+        val descriptor = appContext.contentResolver.openFileDescriptor(uri, "r")
+            ?: throw KugouException("无法读取本地文件，可能已被删除或授权已失效")
+        try {
+            localDescriptor?.close()
+        } catch (_: Throwable) {
+            // 旧描述符可能已由播放器关闭，替换即可。
+        }
+        localDescriptor = descriptor
+        return StreamLease(
+            url = "/proc/self/fd/${descriptor.fd}",
+            quality = AudioQuality.STANDARD,
+            bitRate = 0,
+            contentType = "audio/*",
+        )
+    }
+
+    @Synchronized
+    private fun closeLocalDescriptor() {
+        try {
+            localDescriptor?.close()
+        } catch (_: Throwable) {
+            // 忽略已经关闭的描述符。
+        }
+        localDescriptor = null
+    }
+
+    private fun handleFailure(message: String, myGeneration: Long) {
+        if (myGeneration != generation || retryPending) return
+        loadedCurrent = false
+        Log.w(TAG, "playback failure: $message")
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                isPaused = false,
+                isBuffering = false,
+                streamLabel = "",
+                lastError = message,
+            )
+        }
+        if (!urlRetryUsed) {
+            urlRetryUsed = true
+            retryPending = true
+            emit("$message，正在重试一次")
+            _state.update { it.copy(isBuffering = true) }
+            val retryAt = pendingStartMs.takeIf { it > 0L } ?: _state.value.positionMs
+            scope.launch {
+                delay(600L)
+                if (myGeneration == generation) {
+                    loadCurrent(
+                        startAtMs = retryAt,
+                        skipOnFailure = currentSkipOnFailure,
+                        resetRetryBudget = false,
+                        resetFailureBudget = false,
+                    )
+                }
+            }
+            return
+        }
+        if (currentSkipOnFailure && consecutiveFailures < MAX_AUTO_FAILURES) {
+            consecutiveFailures++
+            emit("$message，已跳到下一首")
+            advanceAfterFailure()
+        } else {
+            emit(message)
+            stopAfterFailure()
+        }
+    }
+
+    private fun stopAfterFailure() {
+        loadedCurrent = false
+        _state.update { it.copy(isPlaying = false, isPaused = false, isBuffering = false, streamLabel = "") }
+        store.savePosition(_state.value.positionMs)
+        PlaybackService.stop(appContext)
+    }
+
+    private fun handleMpvEvent(type: Int, argF64: Double, argI64: Long, text: String?) {
+        if (BuildConfig.DEBUG) {
+            when (type) {
+                MpvEventType.LOG_MESSAGE -> {
+                    Log.d(TAG, "mpv ${redactMpvLog(text)}")
+                    return
+                }
+                MpvEventType.DURATION_CHANGE,
+                MpvEventType.STATE_CHANGE,
+                MpvEventType.PLAYBACK_END,
+                MpvEventType.ERROR,
+                MpvEventType.IDLE -> Log.d(TAG, "mpv event type=$type arg64=$argI64 text=${redactMpvLog(text)}")
+            }
+        }
+        when (type) {
+            MpvEventType.FILE_LOADED -> {
+                val expected = currentStream?.url
+                val currentTrack = _state.value.current
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "mpv FILE_LOADED pathMatch=${text == expected} local=${currentTrack?.isLocal}")
+                }
+                if (expected == null || (currentTrack?.isLocal == false && text != expected)) return
+                loadedCurrent = true
+                retryPending = false
+                loadedAtMs = SystemClock.elapsedRealtime()
+                val startAt = pendingStartMs
+                pendingStartMs = 0L
+                if (startAt > 0L) MpvEngine.seekTo(startAt / 1000.0)
+                val duration = max(_state.value.durationMs, _state.value.current?.durationMs ?: 0L)
+                _state.update {
+                    it.copy(
+                        isPlaying = true,
+                        isPaused = false,
+                        isBuffering = false,
+                        positionMs = startAt,
+                        durationMs = if (it.durationMs > 0L) it.durationMs else duration,
+                        lyricIndex = KugouClient.activeLyricIndex(it.lyrics, startAt),
+                        lastError = null,
+                    )
+                }
+                Log.i(TAG, "playing title=${_state.value.current?.title} durationMs=$duration")
+                _state.value.current?.let(::markPlayed)
+                persist()
+                mainHandler.postDelayed({ refreshAudioParams() }, 500L)
+            }
+
+            MpvEventType.DURATION_CHANGE -> {
+                if (loadedCurrent && argF64 > 0.0) {
+                    _state.update { it.copy(durationMs = (argF64 * 1000.0).toLong()) }
+                }
+            }
+
+            MpvEventType.STATE_CHANGE -> {
+                if (!loadedCurrent) return
+                val paused = argI64 == 1L
+                _state.update { it.copy(isPaused = paused, isPlaying = !paused) }
+            }
+
+            MpvEventType.PLAYBACK_END -> {
+                when (text) {
+                    "eof" -> if (loadedCurrent) {
+                        onTrackEnded()
+                    } else if (_state.value.isBuffering) {
+                        handleFailure("播放器未能打开这个音频地址", generation)
+                    }
+                    "error" -> if (loadedCurrent) {
+                        loadedCurrent = false
+                        handleFailure("播放器无法播放这首歌", generation)
+                    }
+                }
+            }
+
+            MpvEventType.ERROR -> {
+                if (loadedCurrent || _state.value.isBuffering) {
+                    handleFailure(text?.takeIf { it.isNotBlank() } ?: "播放器出错", generation)
+                }
+            }
+        }
+    }
+
+    private fun handlePlatformPrepared() {
+        loadedCurrent = true
+        retryPending = false
+        loadedAtMs = SystemClock.elapsedRealtime()
+        val startAt = pendingStartMs
+        pendingStartMs = 0L
+        val engineDuration = engine.durationMs()
+        val duration = if (engineDuration > 0L) {
+            engineDuration
+        } else {
+            max(_state.value.durationMs, _state.value.current?.durationMs ?: 0L)
+        }
+        _state.update {
+            it.copy(
+                isPlaying = true,
+                isPaused = false,
+                isBuffering = false,
+                positionMs = startAt,
+                durationMs = duration,
+                audioParamsLabel = "平台解码 · MediaPlayer",
+                lyricIndex = KugouClient.activeLyricIndex(it.lyrics, startAt),
+                lastError = null,
+            )
+        }
+        Log.i(TAG, "playing title=${_state.value.current?.title} durationMs=$duration")
+        _state.value.current?.let(::markPlayed)
+        persist()
+    }
+
+    private fun onTrackEnded() {
+        loadedCurrent = false
+        val snapshot = _state.value
+        if (snapshot.current == null) return
+        val playedForMs = SystemClock.elapsedRealtime() - loadedAtMs
+        val endedAtMs = engine.positionMs()
+        if (snapshot.durationMs > 5000L && playedForMs < 1500L && endedAtMs < 1000L) {
+            handleFailure("播放器刚开始就结束了，可能是音频输出或资源不可用", generation)
+            return
+        }
+        consecutiveFailures = 0
+        _state.update { it.copy(isPlaying = false, isPaused = false, isBuffering = true) }
+        if (snapshot.mode == PlayMode.SINGLE_LOOP) {
+            loadCurrent(0L, skipOnFailure = true, resetRetryBudget = true, resetFailureBudget = false)
+        } else {
+            advance(forward = true, auto = true)
+        }
+    }
+
+    private fun tick() {
+        if (!engine.isReady || !loadedCurrent) return
+        val duration = engine.durationMs()
+        val rawPosition = engine.positionMs().coerceAtLeast(0L)
+        val position = if (duration > 0L) rawPosition.coerceAtMost(duration) else rawPosition
+        if (position > 3000L && consecutiveFailures > 0) consecutiveFailures = 0
+        _state.update { current ->
+            val lyricIndex = KugouClient.activeLyricIndex(current.lyrics, position)
+            current.copy(
+                positionMs = position,
+                durationMs = if (duration > 0L) duration else current.durationMs,
+                lyricIndex = lyricIndex,
+            )
+        }
+    }
+
+    private fun refreshAudioParams() {
+        if (!loadedCurrent) return
+        val params = MpvEngine.getAudioParams() ?: return
+        _state.update { it.copy(audioParamsLabel = audioParamsLabel(params)) }
+    }
+
+    private fun markPlayed(track: Track) {
+        val recent = _library.value.recent.toMutableList()
+        recent.removeAll { it.id == track.id }
+        recent.add(0, track)
+        while (recent.size > MAX_RECENT) recent.removeAt(recent.lastIndex)
+        _library.value = _library.value.copy(recent = recent)
+        store.saveLibrary(_library.value.favorites, recent)
+    }
+
+    private fun persist() {
+        store.savePlayer(_state.value)
+    }
+
+    private fun emit(message: String) {
+        _messages.tryEmit(message)
+    }
+
+    private fun resumePosition(snapshot: PlayerSnapshot): Long {
+        val position = snapshot.positionMs
+        val duration = snapshot.durationMs
+        return if (duration > 0L && position >= duration - 3000L) 0L else position.coerceAtLeast(0L)
+    }
+
+    private fun randomIndexExcluding(size: Int, current: Int): Int {
+        if (size <= 1) return 0
+        var index = current
+        while (index == current) index = Random.nextInt(size)
+        return index
+    }
+
+    companion object {
+        private const val MAX_RECENT = 100
+        private const val MAX_AUTO_FAILURES = 3
+        private const val TAG = "YanPlayback"
+
+        private fun redactMpvLog(text: String?): String {
+            val raw = text ?: return ""
+            return Regex("https?://\\S+").replace(raw, "<url>").take(500)
+        }
+
+        private fun leaseLabel(lease: StreamLease, track: Track): String {
+            if (track.isLocal) return "本地文件"
+            val base = when (lease.quality) {
+                AudioQuality.STANDARD -> "标准"
+                AudioQuality.HIGH -> "HQ"
+                AudioQuality.LOSSLESS -> "无损"
+            }
+            return if (lease.bitRate > 0) "$base · ${lease.bitRate / 1000} kbps" else base
+        }
+
+        private fun audioParamsLabel(params: AudioParams): String {
+            val kind = if (params.isLossless) "无损" else "有损"
+            return "$kind · ${params.codec.uppercase()} · ${params.samplerate} Hz"
+        }
+    }
+}

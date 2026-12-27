@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- 酷狗搜索/榜单的 mobilecdn 证书不匹配该主机名；音频 CDN 上游返回 HTTP 签名地址。 -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">mobilecdn.kugou.com</domain>
+        <domain includeSubdomains="true">kugou.com</domain>
+    </domain-config>
+</network-security-config>

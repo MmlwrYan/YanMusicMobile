@@ -12,6 +12,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val releaseStorePath = providers.environmentVariable("YAN_RELEASE_STORE_FILE").orNull
+val releaseStorePassword = providers.environmentVariable("YAN_RELEASE_STORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("YAN_RELEASE_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("YAN_RELEASE_KEY_PASSWORD").orNull
+
 android {
     namespace = "com.yanmusic.engine.demo"
     compileSdk = 35
@@ -28,37 +33,38 @@ android {
     ndkVersion = "27.1.12297006"
 
     defaultConfig {
-        applicationId = "com.yanmusic.engine.demo"
+        // v0.1.0 起冻结应用标识；旧 .demo 技术预发布不继承升级链。
+        applicationId = "com.yanmusic.mobile"
         minSdk = 26          // AAudio 需要 26+；libmpv 的 AAudio 输出也要求 26+
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0-demo"
+        versionName = "0.1.0"
 
-        ndk {
-            // Demo 阶段：只做 arm64。产品期加 armeabi-v7a。
-            abiFilters += listOf("arm64-v8a")
+    }
+
+    signingConfigs {
+        if (!releaseStorePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(releaseStorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
     sourceSets {
         getByName("main") {
             // ── native 库来源 ──
-            // Rust 桥接产物：android/build-jni/<abi>/libyan_engine_jni.so
-            // libmpv 产物（CI 下载解包）：android/prebuilt/<abi>/*.so
-            //
-            // 两个目录都设为 jniLibs，缺失时构建不报错（只是运行时会失败），
-            // 这样「还没有 .so 时也能编译 Kotlin 代码」——
-            // 这正是用户要求「先在 Windows 上把 Kotlin 侧写好」的前提。
-            jniLibs.srcDirs(
-                "src/main/jniLibs",
-                "../prebuilt",
-                "../build-jni",
-            )
+            // v0.1.0 起实际播放使用 Android 系统 MediaPlayer，不再把 libmpv/Rust 桥打进发布包。
+            // 原 yan-engine-* 与 CI 原生链路保留为实验实现，等真实设备验证后再决定是否启用。
+            jniLibs.srcDirs("src/main/jniLibs")
         }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -109,7 +115,10 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
@@ -124,6 +133,7 @@ dependencies {
     // 单元测试（Kotlin 侧接口逻辑，不需要 .so）
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlin:kotlin-test:2.1.0")
+    testImplementation("org.json:json:20240303")
 }
 
 // ── 便利任务：把 CI 下载的 tar.gz 解包到 prebuilt/ ──

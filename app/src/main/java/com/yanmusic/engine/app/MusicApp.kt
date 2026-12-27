@@ -1,0 +1,1000 @@
+package com.yanmusic.engine.app
+
+import android.app.Activity
+import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.yanmusic.engine.demo.BuildConfig
+import com.yanmusic.engine.ui.theme.YanMusicTheme
+import com.yanmusic.engine.ui.theme.YanShape
+import com.yanmusic.engine.ui.theme.YanTheme
+
+internal val DefaultAccent = Color(0xFF0071E3)
+
+internal enum class MusicTab(val label: String, val icon: ImageVector) {
+    Home("推荐", Icons.Rounded.AutoAwesome),
+    Search("搜索", Icons.Rounded.Search),
+    Library("音乐库", Icons.Rounded.LibraryMusic),
+    Me("我的", Icons.Rounded.Person),
+}
+
+@Composable
+fun MusicApp(
+    manager: PlaybackManager,
+    darkTheme: Boolean,
+    catalog: CatalogViewModel = viewModel(),
+    onImportLocal: () -> Unit,
+    phonePreview: Boolean = false,
+) {
+    val state by manager.state.collectAsState()
+    val library by manager.library.collectAsState()
+    var tab by rememberSaveable { mutableStateOf(MusicTab.Home) }
+    var showPlayer by rememberSaveable { mutableStateOf(false) }
+    var accent by remember { mutableStateOf(DefaultAccent) }
+    val coverUrl = state.current?.coverUrl.orEmpty()
+
+    LaunchedEffect(coverUrl) {
+        accent = extractAccentFromCover(coverUrl) ?: DefaultAccent
+    }
+    LaunchedEffect(state.current == null && showPlayer) {
+        if (state.current == null) showPlayer = false
+    }
+    SystemBarsAppearance(darkTheme)
+
+    YanMusicTheme(darkTheme = darkTheme, accent = accent) {
+        val palette = YanTheme.palette
+        BackHandler(enabled = showPlayer || tab != MusicTab.Home) {
+            if (showPlayer) showPlayer = false else tab = MusicTab.Home
+        }
+        Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
+            YanBackdrop(
+                accent = accent,
+                darkTheme = darkTheme,
+                modifier = Modifier.matchParentSize(),
+            )
+            AnimatedContent(
+                targetState = showPlayer && state.current != null,
+                transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+                label = "playerRoute",
+            ) { playerOpen ->
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Box(
+                        modifier = if (phonePreview) {
+                            Modifier.fillMaxHeight().width(412.dp).background(palette.background)
+                        } else {
+                            Modifier.fillMaxSize()
+                        },
+                    ) {
+                        if (playerOpen) {
+                            PlayerScreen(
+                                state = state,
+                                library = library,
+                                manager = manager,
+                                accent = accent,
+                                onBack = { showPlayer = false },
+                            )
+                        } else {
+                            RegularShell(
+                                state = state,
+                                library = library,
+                                manager = manager,
+                                catalog = catalog,
+                                tab = tab,
+                                onSelectTab = { tab = it },
+                                darkTheme = darkTheme,
+                                onOpenPlayer = { showPlayer = true },
+                                onImportLocal = onImportLocal,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SystemBarsAppearance(darkTheme: Boolean) {
+    val view = LocalView.current
+    SideEffect {
+        val activity = generateSequence(view.context as ContextWrapper?) { it.baseContext as? ContextWrapper }
+            .filterIsInstance<Activity>()
+            .firstOrNull() ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(activity.window, view)
+        controller.isAppearanceLightStatusBars = !darkTheme
+        controller.isAppearanceLightNavigationBars = !darkTheme
+    }
+}
+
+@Composable
+private fun RegularShell(
+    state: PlayerSnapshot,
+    library: LibrarySnapshot,
+    manager: PlaybackManager,
+    catalog: CatalogViewModel,
+    tab: MusicTab,
+    onSelectTab: (MusicTab) -> Unit,
+    darkTheme: Boolean,
+    onOpenPlayer: () -> Unit,
+    onImportLocal: () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val expanded = maxWidth >= 840.dp
+            val medium = maxWidth >= 600.dp && !expanded
+            val columns = when {
+                maxWidth >= 1180.dp -> 4
+                maxWidth >= 840.dp -> 3
+                maxWidth >= 600.dp -> 3
+                else -> 2
+            }
+            val horizontal = when {
+                expanded -> 32.dp
+                medium -> 24.dp
+                else -> 16.dp
+            }
+            Row(modifier = Modifier.fillMaxSize()) {
+                when {
+                    expanded -> YanSidebar(selected = tab, onSelect = onSelectTab)
+                    medium -> YanNavRail(selected = tab, onSelect = onSelectTab)
+                }
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        Crossfade(targetState = tab, animationSpec = tween(260), label = "tabContent") { currentTab ->
+                            when (currentTab) {
+                                MusicTab.Home -> HomeScreen(
+                                    catalog = catalog,
+                                    state = state,
+                                    manager = manager,
+                                    columns = columns,
+                                    horizontalPadding = horizontal,
+                                    onOpenPlayer = onOpenPlayer,
+                                    onOpenSearch = { onSelectTab(MusicTab.Search) },
+                                )
+                                MusicTab.Search -> SearchScreen(
+                                    catalog = catalog,
+                                    state = state,
+                                    manager = manager,
+                                    horizontalPadding = horizontal,
+                                    columns = columns,
+                                    onOpenPlayer = onOpenPlayer,
+                                )
+                                MusicTab.Library -> LibraryScreen(
+                                    library = library,
+                                    state = state,
+                                    manager = manager,
+                                    horizontalPadding = horizontal,
+                                    columns = columns,
+                                    onOpenPlayer = onOpenPlayer,
+                                    onBrowse = { onSelectTab(MusicTab.Home) },
+                                )
+                                MusicTab.Me -> MeScreen(
+                                    manager = manager,
+                                    state = state,
+                                    library = library,
+                                    darkTheme = darkTheme,
+                                    horizontalPadding = horizontal,
+                                    onImportLocal = onImportLocal,
+                                )
+                            }
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = state.current != null,
+                        enter = slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(200)),
+                        exit = slideOutVertically(tween(220)) { it / 2 } + fadeOut(tween(160)),
+                    ) {
+                        state.current?.let { current ->
+                            YanMiniPlayerBar(
+                                state = state,
+                                current = current,
+                                compact = !expanded,
+                                onOpen = onOpenPlayer,
+                                onToggle = { manager.togglePlayback() },
+                                onNext = { manager.next() },
+                                modifier = Modifier.padding(
+                                    start = if (expanded) 32.dp else if (medium) 24.dp else 8.dp,
+                                    end = if (expanded) 32.dp else if (medium) 24.dp else 8.dp,
+                                    top = 2.dp,
+                                    bottom = if (expanded) 8.dp else 4.dp,
+                                ),
+                            )
+                        }
+                    }
+                    if (!expanded) {
+                        YanBottomDock(
+                            selected = tab,
+                            onSelect = onSelectTab,
+                            modifier = Modifier.padding(
+                                start = if (medium) 24.dp else 8.dp,
+                                end = if (medium) 24.dp else 8.dp,
+                                top = 2.dp,
+                                bottom = 4.dp,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YanBackdrop(accent: Color, darkTheme: Boolean, modifier: Modifier = Modifier) {
+    val palette = YanTheme.palette
+    // 桌面端的氛围色在移动端保留为静态渐变，避免持续重绘。
+    val pulse = 1f
+    Canvas(modifier = modifier.background(palette.background)) {
+        val radius = size.maxDimension * 0.62f
+        val accentAlpha = (if (darkTheme) 0.22f else 0.20f) * pulse
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(accent.copy(alpha = accentAlpha), Color.Transparent),
+                center = Offset(size.width * 0.82f, size.height * 0.02f),
+                radius = radius,
+            ),
+            radius = radius,
+            center = Offset(size.width * 0.82f, size.height * 0.02f),
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(palette.secondary.copy(alpha = (if (darkTheme) 0.10f else 0.14f) * pulse), Color.Transparent),
+                center = Offset(size.width * 0.18f, size.height * 0.14f),
+                radius = radius * 0.72f,
+            ),
+            radius = radius * 0.72f,
+            center = Offset(size.width * 0.18f, size.height * 0.14f),
+        )
+    }
+}
+
+@Composable
+private fun YanSidebar(selected: MusicTab, onSelect: (MusicTab) -> Unit) {
+    val palette = YanTheme.palette
+    Column(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(228.dp)
+            .background(palette.chrome.copy(alpha = 0.86f))
+            .border(BorderStroke(1.dp, palette.border.copy(alpha = 0.55f)))
+            .padding(horizontal = 14.dp, vertical = 20.dp),
+    ) {
+        Row(modifier = Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            BrandMark(size = 40.dp)
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    text = "YanMusic",
+                    color = palette.textPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                )
+                Text("移动端 · 预览版", color = palette.textTertiary, fontSize = 11.sp)
+            }
+        }
+        SidebarSectionLabel("发现音乐")
+        SidebarNavItem(MusicTab.Home, selected, onSelect)
+        SidebarNavItem(MusicTab.Search, selected, onSelect)
+        SidebarSectionLabel("我的乐库")
+        SidebarNavItem(MusicTab.Library, selected, onSelect)
+        SidebarNavItem(MusicTab.Me, selected, onSelect)
+        Spacer(Modifier.weight(1f))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.card.copy(alpha = 0.72f))
+                .border(1.dp, palette.border.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                .padding(12.dp),
+        ) {
+            Text("YanMusic Mobile", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "${BuildConfig.VERSION_NAME} · 酷狗单音源",
+                color = palette.textTertiary,
+                fontSize = 10.5.sp,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SidebarSectionLabel(text: String) {
+    val palette = YanTheme.palette
+    Text(
+        text = text,
+        color = palette.textTertiary,
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 1.1.sp,
+        modifier = Modifier.padding(start = 12.dp, top = 26.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun SidebarNavItem(tab: MusicTab, selected: MusicTab, onSelect: (MusicTab) -> Unit) {
+    val palette = YanTheme.palette
+    val active = tab == selected
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) palette.accentSoft else Color.Transparent)
+            .clickable { onSelect(tab) }
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = tab.icon,
+            contentDescription = tab.label,
+            tint = if (active) palette.accent else palette.textSecondary,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = tab.label,
+            color = if (active) palette.accent else palette.textSecondary,
+            fontSize = 14.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+private fun YanNavRail(selected: MusicTab, onSelect: (MusicTab) -> Unit) {
+    val palette = YanTheme.palette
+    Column(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(80.dp)
+            .background(palette.chrome.copy(alpha = 0.86f))
+            .border(BorderStroke(1.dp, palette.border.copy(alpha = 0.55f)))
+            .padding(horizontal = 10.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BrandMark(size = 40.dp)
+        Spacer(Modifier.height(24.dp))
+        MusicTab.entries.forEach { tab ->
+            val active = tab == selected
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (active) palette.accentSoft else Color.Transparent)
+                    .clickable { onSelect(tab) }
+                    .padding(vertical = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    imageVector = tab.icon,
+                    contentDescription = tab.label,
+                    tint = if (active) palette.accent else palette.textTertiary,
+                    modifier = Modifier.size(21.dp),
+                )
+                Text(
+                    text = tab.label,
+                    color = if (active) palette.accent else palette.textTertiary,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrandMark(size: Dp) {
+    val palette = YanTheme.palette
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.30f))
+            .background(Brush.linearGradient(listOf(palette.accent, palette.secondary))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.MusicNote,
+            contentDescription = "YanMusic",
+            tint = Color.White,
+            modifier = Modifier.size(size * 0.56f),
+        )
+    }
+}
+
+@Composable
+private fun YanBottomDock(
+    selected: MusicTab,
+    onSelect: (MusicTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(if (palette.isDark) 12.dp else 8.dp, shape, clip = false)
+            .clip(shape)
+            .background(palette.chrome.copy(alpha = 0.96f))
+            .border(1.dp, palette.border.copy(alpha = 0.72f), shape)
+            .padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MusicTab.entries.forEach { tab ->
+            val active = tab == selected
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (active) palette.accentSoft else Color.Transparent)
+                    .clickable { onSelect(tab) }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    imageVector = tab.icon,
+                    contentDescription = tab.label,
+                    tint = if (active) palette.accent else palette.textTertiary,
+                    modifier = Modifier.size(21.dp),
+                )
+                Text(
+                    text = tab.label,
+                    color = if (active) palette.accent else palette.textTertiary,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun YanMiniPlayerBar(
+    state: PlayerSnapshot,
+    current: Track,
+    compact: Boolean,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(18.dp)
+    val fraction = if (state.durationMs > 0L) {
+        (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(if (palette.isDark) 14.dp else 10.dp, shape, clip = false)
+            .clip(shape)
+            .background(palette.chrome.copy(alpha = 0.97f))
+            .border(1.dp, palette.border.copy(alpha = 0.78f), shape)
+            .clickable(onClick = onOpen),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .height(2.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(palette.track),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(listOf(palette.accent, palette.secondary))),
+            )
+        }
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CoverArt(
+                url = current.coverUrl,
+                title = current.title,
+                modifier = Modifier.size(46.dp),
+                shape = RoundedCornerShape(11.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = current.title,
+                    color = palette.accent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = buildString {
+                        append(current.artist)
+                        if (!compact && state.streamLabel.isNotBlank()) append("  ·  ${state.streamLabel}")
+                    },
+                    color = palette.textSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!compact) {
+                Text(
+                    text = state.streamLabel.ifBlank { state.quality.label },
+                    color = palette.accent,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(palette.accentSoft)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            IconButton(onClick = onToggle, modifier = Modifier.size(42.dp)) {
+                if (state.isBuffering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(21.dp),
+                        strokeWidth = 2.dp,
+                        color = palette.accent,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (state.isPlaying) "暂停" else "播放",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+            IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "下一首",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun YanSectionTitle(
+    title: String,
+    subtitle: String? = null,
+    actionLabel: String? = null,
+    actionIcon: ImageVector = Icons.Rounded.PlayArrow,
+    onAction: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    Row(
+        modifier = modifier.fillMaxWidth().padding(top = 24.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.25).sp,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = palette.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        if (actionLabel != null && onAction != null) {
+            YanPillButton(
+                text = actionLabel,
+                icon = actionIcon,
+                onClick = onAction,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun YanPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    filled: Boolean = true,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(11.dp)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(if (filled) palette.accent else palette.card.copy(alpha = 0.82f))
+            .border(
+                width = 1.dp,
+                color = if (filled) Color.Transparent else palette.border,
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (filled) Color.White else palette.textPrimary,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            text = text,
+            color = if (filled) Color.White else palette.textPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+internal fun YanChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(999.dp)
+    Text(
+        text = text,
+        color = if (selected) Color.White else palette.textSecondary,
+        fontSize = 12.5.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        modifier = modifier
+            .clip(shape)
+            .background(if (selected) palette.accent else palette.card.copy(alpha = 0.76f))
+            .border(1.dp, if (selected) Color.Transparent else palette.border.copy(alpha = 0.9f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+internal fun YanBadge(text: String, color: Color, filled: Boolean = false) {
+    val shape = RoundedCornerShape(5.dp)
+    Text(
+        text = text,
+        color = if (filled) Color.White else color,
+        fontSize = 9.5.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.2.sp,
+        modifier = Modifier
+            .clip(shape)
+            .background(if (filled) color else color.copy(alpha = 0.11f))
+            .border(1.dp, if (filled) Color.Transparent else color.copy(alpha = 0.32f), shape)
+            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+    )
+}
+
+@Composable
+internal fun TrackBadges(track: Track, max: Int = 2) {
+    val palette = YanTheme.palette
+    val badges = buildList {
+        if (track.freeHint) add("免费" to palette.accent)
+        if (track.highHash.isNotBlank()) add("HQ" to palette.warning)
+        if (track.losslessHash.isNotBlank()) add("SQ" to Color(0xFF2F9BD8))
+        if (track.isLocal) add("本地" to palette.secondary)
+    }.take(max)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        badges.forEach { (label, color) -> YanBadge(label, color) }
+    }
+}
+
+@Composable
+internal fun YanSongRow(
+    track: Track,
+    current: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showAlbum: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val palette = YanTheme.palette
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (current) palette.accentSoft else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CoverArt(
+            url = track.coverUrl,
+            title = track.title,
+            modifier = Modifier.size(48.dp),
+            shape = RoundedCornerShape(11.dp),
+        )
+        Spacer(Modifier.width(11.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (current) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = "正在播放",
+                        tint = palette.accent,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    text = track.title,
+                    color = if (current) palette.accent else palette.textPrimary,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (track.freeHint || track.highHash.isNotBlank() || track.losslessHash.isNotBlank() || track.isLocal) {
+                    Spacer(Modifier.width(6.dp))
+                    TrackBadges(track)
+                }
+            }
+            Text(
+                text = buildString {
+                    append(track.artist)
+                    if (showAlbum && track.album.isNotBlank()) append("  ·  ${track.album}")
+                },
+                color = palette.textSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        if (trailing != null) {
+            trailing()
+        } else {
+            Text(
+                text = formatDuration(track.durationMs),
+                color = palette.textTertiary,
+                fontSize = 11.5.sp,
+                modifier = Modifier.padding(start = 8.dp, end = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun YanSongCard(
+    track: Track,
+    current: Boolean,
+    playing: Boolean = current,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = modifier
+            .shadow(if (palette.isDark) 10.dp else 6.dp, shape, clip = false)
+            .clip(shape)
+            .background(palette.card.copy(alpha = if (palette.isDark) 0.92f else 0.96f))
+            .border(1.dp, palette.border.copy(alpha = 0.62f), shape)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+    ) {
+        Box {
+            CoverArt(
+                url = track.coverUrl,
+                title = track.title,
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                shape = RoundedCornerShape(12.dp),
+            )
+            Box(modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
+                TrackBadges(track, max = 1)
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(if (current) palette.card.copy(alpha = 0.92f) else palette.accent)
+                    .border(
+                        1.dp,
+                        if (current) palette.accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.22f),
+                        CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (playing) "暂停《${track.title}》" else "播放《${track.title}》",
+                    tint = if (current) palette.accent else Color.White,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = track.title,
+            color = if (current) palette.accent else palette.textPrimary,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 18.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = track.artist,
+            color = palette.textSecondary,
+            fontSize = 11.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 3.dp),
+        )
+    }
+}
+
+@Composable
+internal fun YanSongGrid(
+    tracks: List<Track>,
+    columns: Int,
+    currentId: String?,
+    isPlaying: Boolean = false,
+    onPlay: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        tracks.chunked(columns).forEachIndexed { rowIndex, rowTracks ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                rowTracks.forEachIndexed { columnIndex, track ->
+                    val index = rowIndex * columns + columnIndex
+                    YanSongCard(
+                        track = track,
+                        current = currentId == track.id,
+                        playing = isPlaying && currentId == track.id,
+                        onClick = { onPlay(index) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(columns - rowTracks.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ShimmerBox(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(12.dp)) {
+    val palette = YanTheme.palette
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.78f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "shimmerAlpha",
+    )
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(palette.textPrimary.copy(alpha = 0.09f * alpha)),
+    )
+}
+
+@Composable
+internal fun YanLoadingGrid(columns: Int, rows: Int = 2) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        repeat(rows) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(columns) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        ShimmerBox(modifier = Modifier.fillMaxWidth().aspectRatio(1f), shape = RoundedCornerShape(16.dp))
+                        Spacer(Modifier.height(8.dp))
+                        ShimmerBox(modifier = Modifier.fillMaxWidth(0.8f).height(13.dp), shape = CircleShape)
+                        Spacer(Modifier.height(6.dp))
+                        ShimmerBox(modifier = Modifier.fillMaxWidth(0.55f).height(10.dp), shape = CircleShape)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GlassIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White,
+    background: Color = Color.White.copy(alpha = 0.10f),
+    border: Color = Color.White.copy(alpha = 0.16f),
+    size: Dp = 42.dp,
+    iconSize: Dp = 21.dp,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(background)
+            .border(1.dp, border, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(iconSize))
+    }
+}
+
+internal fun formatDuration(ms: Long): String {
+    if (ms <= 0L) return "00:00"
+    val totalSeconds = ms / 1000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "%02d:%02d".format(minutes, seconds)
+}

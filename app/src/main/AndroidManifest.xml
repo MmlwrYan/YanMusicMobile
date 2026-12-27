@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 读本地音频（Demo 阶段用 SAF 选文件，此为兜底） -->
-    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
+    <!-- 在线曲库与播放地址只来自酷狗 HTTPS 接口。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!--
       正式播放需要的前台服务权限（Demo 不启用，但先声明好，
@@ -36,13 +33,19 @@
       把 build.gradle.kts 的 useLegacyPackaging 改成 true（两处必须一致）。
     -->
     <application
+        android:name="com.yanmusic.engine.app.YanApplication"
         android:allowBackup="false"
-        android:label="YanMusic Demo"
+        android:enableOnBackInvokedCallback="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="YanMusic"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
         android:theme="@style/Theme.YanMusicDemo">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.yanmusic.engine.app.MusicActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.YanMusicDemo">
@@ -51,6 +54,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name="com.yanmusic.engine.app.PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 
 </manifest>
