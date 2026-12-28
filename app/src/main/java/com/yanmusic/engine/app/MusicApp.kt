@@ -834,6 +834,7 @@ internal fun YanBadge(text: String, color: Color, filled: Boolean = false) {
 internal fun TrackBadges(track: Track, max: Int = 2) {
     val palette = YanTheme.palette
     val badges = buildList {
+        if (track.isLocal && !track.localAvailable) add("不可用" to palette.danger)
         if (track.freeHint) add("免费" to palette.accent)
         if (track.highHash.isNotBlank()) add("HQ" to palette.warning)
         if (track.losslessHash.isNotBlank()) add("SQ" to Color(0xFF2F9BD8))

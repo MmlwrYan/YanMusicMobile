@@ -79,6 +79,7 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        manager.flushPlaybackState()
         updateWakeLock(false)
         wakeLock = null
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -87,6 +88,11 @@ class PlaybackService : Service() {
         session.release()
         scope.cancel()
         super.onDestroy()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        manager.flushPlaybackState()
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun createNotificationChannel() {

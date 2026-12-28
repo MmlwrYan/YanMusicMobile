@@ -1,10 +1,25 @@
 # YanMusicMobile
 
-YanMusic 的 Android 原生移动端。当前发布 **v0.4.0 预览版**：在线内容只接酷狗单音源，在 v0.1–v0.3 的真实搜索/播放/队列/后台媒体会话之上，补上可选账号扫码登录、设备注册与按账号权益取链；不包含多音源、插件和离线音频库。
+YanMusic 的 Android 原生移动端。当前发布 **v0.5.0 预览版**：在线内容只接酷狗单音源；在可选账号登录与权益取链基础上，把音乐库和播放状态迁到 Room + DataStore，并补上本地 SAF 文件的真实读取、重启恢复和损坏隔离。
 
-> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)；最新 WSA 真实验证记录见 [v0.4.0 验证记录](docs/VERIFICATION-v0.4.0.md)（旧版见 [v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md) 验证记录）。
+> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)；最新 WSA 真实验证记录见 [v0.5.0 验证记录](docs/VERIFICATION-v0.5.0.md)（旧版见 [v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md) 验证记录）。
 
 ![平板横屏首页](docs/screenshots/tablet-home.png)
+
+## v0.5.0 新增
+
+- **Room + DataStore 持久化**：曲目身份/展示快照、收藏、最近播放、队列顺序、当前曲目、暂停进度、播放模式、强制下一首和播放状态进入 Room；主题与音质偏好进入 DataStore。只存身份、展示和状态，不存播放地址、Cookie、账号 token 或原始响应。
+- **v0.1–v0.4 数据无损迁移**：首次启动逐表读取旧 `yan_music_library` SharedPreferences，保留原顺序、重复队列项、当前索引、进度、模式、音质、主题与强制下一首；迁移成功才写标记，旧文件保留作回退。支持 v0.3 无 albumId 的旧曲目记录与 v0.4 新字段。
+- **恢复与节流**：冷启动、强杀和 Android 重启后恢复为暂停态，用户不按播放不自动出声；最近播放在播放器真正开始播放后才记录；进度每 5 秒节流写一次，并在暂停、切歌、退后台、服务移除时补写完整状态。
+- **损坏隔离与恢复提示**：旧快照损坏时按收藏/最近/队列逐表解析，只跳过损坏条目；Room 数据库文件损坏时先 `integrity_check`，再逐表抢救可读行，隔离旧库并重建；无法读取时启动弹窗明确提示，不静默清空；DataStore 设置损坏回退默认并提示。整库写满/写入异常只提示“本次改动可能未保存”，不崩溃。
+- **真实 SAF 本地播放与不可用标记**：修复 MediaPlayer 无法读取 `/proc/self/fd/N` 的问题，改为把 `content://` URI 交给 `MediaPlayer.setDataSource(Context, Uri)`；持久化 SAF 授权后重启仍可播。文件被删除或授权失效时，曲目保留在收藏/队列并显示“不可用/本地不可用”，点击给出重新导入原因。
+- **真实升级链**：v0.3.0→v0.5.0、v0.4.0→v0.5.0 两个公开安装包覆盖升级均保留收藏、最近、8 首队列、进度、随机模式、无损偏好与深色主题；Android 重启后队列恢复但无前台服务、MediaSession、唤醒锁或自动播放。
+
+![v0.5 从 v0.4 升级后恢复当前曲目与主题（暂停）](docs/screenshots/v0.5-upgrade-v04.png)
+
+![v0.5 真实 SAF 文件被删除后保留并显示不可用原因](docs/screenshots/v0.5-local-deleted.png)
+
+![v0.5 数据库表损坏后的恢复提示](docs/screenshots/v0.5-recovery-dialog.png)
 
 ## v0.4.0 新增
 
@@ -81,8 +96,11 @@ YanMusic 的 Android 原生移动端。当前发布 **v0.4.0 预览版**：在�
 - 仅在 **WSA 2407（Android 13 / API 33，x86_64）** 真机环境中验证；没有在实体 Android 手机、平板、蓝牙耳机或真实来电场景上跑完硬件矩阵。手机竖屏布局通过调试专用的 412dp 窄屏预览验证，见“验证”一节。
 - WSA 的窗口化环境没有可用的 Android 通知栏/锁屏界面与最近任务列表，因此通知按钮的直接点击、锁屏显示、从最近任务划卡尚未逐项验收；本轮通过系统通知记录、MediaSession 命令和通知动作 Intent 验证了同一会话与动作处理。
 - 真实来电、有线耳机拔出、蓝牙断开尚未在硬件上验证；本轮使用独立焦点探针模拟临时抢占、永久抢占和可降低音量的抢占；`ACTION_AUDIO_BECOMING_NOISY` 受系统保护，无法从 ADB 注入。
-- 本地导入文件选择器需要人工操作，本轮只验证了代码路径能编译，未在 WSA 完成导入后的出声验收。
-- 尚未实现 Room/DataStore 数据库迁移体系（当前用 SharedPreferences 保存小型 JSON 快照）；目前验证了 v0.1.0 → v0.2.0、v0.2.0 → v0.3.0 与 v0.3.0 → v0.4.0 的覆盖升级，多版本迁移链在 v0.5.0 / v0.9.0 继续。
+- **本地 SAF 已做真实文件验收，但有未单独覆盖的系统分支**：用 3 秒 WAV 真实走通导入、重启后继续播放和删除后“本地不可用”；没有单独在系统设置里撤销 URI 授权（代码与文件缺失共用 `openFileDescriptor` 检查路径）。
+- **存储写满使用故障注入单测，未填满 WSA 磁盘**：`SQLiteFullException` 通过单元测试确认只显示“本次改动可能未保存”且不崩溃；没有做真实设备写满硬盘的压力测试。
+- **整库物理损坏会丢失不可读的 Room 表**：表级损坏（如单表丢失）会隔离并只重建该表，其余表已实测保留；整个文件无法读取时只能保留 DataStore 设置并重建 Room 表，并在启动时明确提示。
+- **DataStore 文件损坏未做单独注错**：已配置替换损坏文件的处理器并产生恢复提示，但没有做与 Room 同等级的设备级损坏注入。
+- 已用公开安装包实测 v0.3.0→v0.5.0 与 v0.4.0→v0.5.0 覆盖升级；v0.1.0/v0.2.0 旧包没有再次安装回归，但同一 v1 快照格式（含缺 albumId 的 v0.3 形状）由迁移单测覆盖。
 - 没有下载/离线音频缓存、插件、多音源、桌面端歌单同步、评论/MV、音效/EQ。
 
 ## 播放引擎调整（重要）
@@ -101,14 +119,15 @@ YanMusic 的 Android 原生移动端。当前发布 **v0.4.0 预览版**：在�
 | UI | Kotlin + Jetpack Compose Material3；`MusicApp.kt`、`Screens.kt`、`PlayerScreen.kt`、`CoverArt.kt` |
 | 页面状态 | `CatalogViewModel` 负责首页榜单、免费可播筛选与搜索分页 |
 | 播放权威 | `PlaybackManager`：队列、模式、取链、自动续播、失败重试、歌词、收藏/最近播放持久化、音频焦点与耳机拔出处理 |
-| 播放引擎 | `PlatformAudioEngine`：Android `MediaPlayer`，`prepareAsync` + 进度轮询 |
+| 播放引擎 | `PlatformAudioEngine`：Android `MediaPlayer`，`prepareAsync` + 进度轮询；在线流用 URL，本地曲目把持久化 `content://` URI 交给 `setDataSource(Context, Uri)` |
 | 后台 | `PlaybackService`：前台服务、通知、MediaSession、播放期间的 CPU 锁；不持有第二套队列或播放状态 |
 | 在线数据 | `KugouClient` + `KugouProtocol`：搜索、榜单、歌单、歌词、设备注册、扫码登录、资料查询与权益取链；直连酷狗，不内嵌 Node、不自建中转 |
 | 账号 | `AuthManager` + `AuthStore`：可选账号状态、二维码登录轮询、设备注册、登录失效清理；token/设备标识由 Android Keystore AES-GCM 加密保存 |
 | 安全验证 | `KugouVerificationDialog` + `KugouVerificationPolicy`：仅酷狗官方 HTTPS 顶层导航的受限 WebView，无 JS 桥，支持取消、超时与单次重试 |
-| 数据保存 | `LibraryStore`：SharedPreferences 中的 JSON 快照，只存曲目身份/展示信息，不存播放地址；账号状态与音乐库分开保存 |
+| 数据保存 | `LibraryStore` 门面 + `StateRepository`：Room 1 schema 保存曲目、收藏、最近、队列与播放状态；DataStore 1 保存主题/音质；后台按序异步写入，启动同步读取一次；不存播放地址或凭据 |
+| 迁移/恢复 | `LegacySnapshotParser`：逐表读取 v1 SharedPreferences；`StateDatabaseSalvager`：只读逐表抢救损坏库；旧 prefs 保留作回退和下次重试 |
 | 主题 | `Theme.kt`：桌面端色板 + 封面提取的主题色归一化；`CoverArt.kt` 负责封面缓存、取色和沉浸背景 |
-| 实验实现 | `yan-engine-core` / `yan-engine-jni` / `MpvEngine.kt`，不随 v0.3.0 APK 发布 |
+| 实验实现 | `yan-engine-core` / `yan-engine-jni` / `MpvEngine.kt`，不随 v0.5.0 APK 发布 |
 
 ### 网络与合规说明
 
@@ -145,9 +164,9 @@ $env:YAN_RELEASE_KEY_PASSWORD = '...'
 
 ### 本次交付
 
-- 产物：[artifacts/YanMusicMobile-v0.4.0.apk](artifacts/YanMusicMobile-v0.4.0.apk)（11,348,615 字节，通用 ABI，仅含 AndroidX 自带的 `libandroidx.graphics.path.so`）
-- 校验：[artifacts/YanMusicMobile-v0.4.0.apk.sha256](artifacts/YanMusicMobile-v0.4.0.apk.sha256) · `489383ca57729ad5712ea79114b97319ffe9bf0c57c764a883d3edf65a8eb85d`
-- `applicationId = com.yanmusic.mobile`，`versionCode = 4`，`versionName = 0.4.0`，第一次发布后不再更改标识。
+- 产物：[artifacts/YanMusicMobile-v0.5.0.apk](artifacts/YanMusicMobile-v0.5.0.apk)（11,886,392 字节，通用 ABI，含 AndroidX 的 `libandroidx.graphics.path.so` 与 DataStore 1.1.1 的 `libdatastore_shared_counter.so`；不含 libmpv/Rust 原生库）
+- 校验：[artifacts/YanMusicMobile-v0.5.0.apk.sha256](artifacts/YanMusicMobile-v0.5.0.apk.sha256) · `acf16cd43742b9caa5223bf8157df88019c48d18a7a5a0facc88d77721d23519`
+- `applicationId = com.yanmusic.mobile`，`versionCode = 5`，`versionName = 0.5.0`，第一次发布后不再更改标识。
 - 旧的 `v0.0.1-alpha` 和 `.demo` 技术预发布不继承升级链，需卸载旧包后安装本版。
 
 ## 已验证环境与验证摘要
@@ -155,14 +174,16 @@ $env:YAN_RELEASE_KEY_PASSWORD = '...'
 - WSA `2407.40000.4.0`，Android 13 / API 33，x86_64；宿主窗口 1602×939 横屏。
 - v0.1.0 已验证：首页/搜索/播放/暂停继续/切歌/进度推进/MediaSession/通知与前台服务/后台继续播放/媒体按键/杀进程后恢复队列并暂停；v0.2.0 验证公开歌单与详情、队列操作、预解析、随机历史与 v0.1→v0.2 升级；v0.3.0 验证通知权限全流程、音频焦点抢占与恢复、系统媒体会话控制、CPU 锁、Activity 重建、息屏 32 分钟长播与 v0.2→v0.3 升级。
 - v0.4.0 验证真实二维码登录、设备注册、匿名/登录后免费 128/320/FLAC 取链、实际档位降级、VIP/付费拒绝、退出与登录失效清理、Keystore 密文落盘，以及 v0.3.0 → v0.4.0 覆盖升级；付费权益、真实试听片段与真实 `20028` 验证成功路径未验证，见验证文档。
-- 表格式、逐项证据和命令见 [docs/VERIFICATION-v0.4.0.md](docs/VERIFICATION-v0.4.0.md) 及 v0.3.0 / v0.2.0 / v0.1.0 旧记录。
-- 单元测试 33 例通过：`KugouClientTest` 7 例、`KugouProtocolTest` 12 例、既有引擎/参数测试 14 例；`lintVitalRelease` 通过。
+- v0.5.0 验证 Room schema 1 与 DataStore 迁移、v0.3.0/v0.4.0 公开包覆盖升级、强杀/冷启动/Android 重启暂停恢复、空队列、单表损坏只重建该表、整库损坏提示、存储写满故障注入、真实 SAF 导入与重启播放、删除文件后不可用标记。详见 [v0.5.0 验证记录](docs/VERIFICATION-v0.5.0.md)。
+- 表格式、逐项证据和命令见 [docs/VERIFICATION-v0.5.0.md](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md) 及 v0.3.0 / v0.2.0 / v0.1.0 旧记录。
+- 单元测试 42 例通过：`KugouClientTest` 7 例、`KugouProtocolTest` 12 例、`StorageMigrationTest` 6 例、`StateRepositoryTest` 2 例、`LibraryStoreFailureTest` 1 例、既有引擎/参数测试 14 例；`lintVitalRelease` 通过。
 
 ## 文档
 
-- [v0.x 路线图](docs/ROADMAP.md)（含 v0.1.0–v0.4.0 实际实施状态与引擎/会话/登录偏差说明）
+- [v0.x 路线图](docs/ROADMAP.md)（含 v0.1.0–v0.5.0 实际实施状态与引擎/会话/登录/存储偏差说明）
 - [移动端关键决策记录](docs/DECISIONS.md)
 - [音频焦点测试探针](tools/audio-focus-probe/README.md)（仅本地验证，不随 APK 发布）
+- [v0.5.0 验证记录](docs/VERIFICATION-v0.5.0.md)
 - [v0.4.0 验证记录](docs/VERIFICATION-v0.4.0.md)
 - [v0.3.0 验证记录](docs/VERIFICATION-v0.3.0.md)
 - [v0.2.0 验证记录](docs/VERIFICATION-v0.2.0.md)

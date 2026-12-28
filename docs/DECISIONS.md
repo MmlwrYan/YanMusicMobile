@@ -158,3 +158,73 @@ KuGouMusicApi 1.6.2 使用 Node 服务保存 Cookie；Android 不能内嵌该服
   构建中 `BuildConfig.DEBUG` 为 false，不会展示验证预览或执行失效模拟。
 
 对应验证见 [v0.4.0 验证记录](VERIFICATION-v0.4.0.md)。
+
+## ADR-003：Room + DataStore 与旧快照迁移（2026-12-29）
+
+- 状态：已实施并验证于 v0.5.0；已知限制见下。
+- 适用范围：Android 原生端 `android-native` 分支。
+
+### 背景
+
+v0.1–v0.4 用单个 SharedPreferences 文件保存音乐库和播放状态，读写在主线程直接
+`getString`/`apply`。v0.5.0 要把收藏、最近、队列、曲目元数据快照和播放状态改到 Room，
+设置改到 DataStore，同时不能丢掉用户从 v0.3/v0.4 升级上来的队列、进度、收藏和主题。
+
+### 决定
+
+1. **Room 1 保存音乐库和播放状态。** 采用 `tracks`（曲目身份/展示快照）、`favorites`、
+   `recent`、`queue`（有序引用）和单行 `playback_state` 五张表。收藏/最近/队列只存
+   `trackId`/顺序，不重复存展示字段；队列保留重复曲目。`playback_state` 同时保存
+   `currentIndex` 与 `currentTrackId`，队列顺序变化时优先按曲目身份恢复。
+2. **DataStore 1 保存设置。** 主题和音质偏好进独立 DataStore 文件，Room 只存音乐库/播放
+   状态。设置损坏不会连累曲目和队列。Room schema version、DataStore `schema_version` 和
+   导出的 schema JSON 一起进入仓库，后续变更必须带迁移。
+3. **SharedPreferences 只作为迁移来源和回退。** 首次 v0.5 启动读取旧键 `favorites_v1`、
+   `recent_v1`、`queue_v1`、`playback_state` 等，逐表解析，成功后写 `migration_v5_done`。
+   旧文件在迁移后永久保留，不删除；迁移失败时不写标记、本轮使用旧快照继续显示，下次启动重试。
+   这样既不破坏用户可读数据，也避免“一次性迁移失败后永久空库”。
+4. **逐表/逐条容错，不静默全清。** JSON 分区损坏只重建该分区；单条无效只跳过该条并
+   warning。Room 读取失败时先只读打开 SQLite 逐表抢救可读行，隔离/重命名坏库后重建；
+   整库物理打不开时只能重建所有 Room 表，但 DataStore 设置保留。为防底层
+   SQLiteOpenHelper 自动删掉损坏库并静默重建，加载前用只读 `integrity_check` 主动识别。
+5. **启动一次读取，写入异步顺序化。** `LibraryStore` 在构造时通过 IO 阻塞等待一次
+   Room/DataStore 读取，使 `PlaybackManager` 构造后立即拥有完整、暂停的初始状态；之后的
+   `saveLibrary/savePlayer/savePosition/saveTheme/saveQuality` 只投递到顺序 Channel，
+   由 IO 协程串行执行。写入失败节流提示“本次改动可能未保存”，不崩溃。
+6. **进度与最近播放的写入口令。** 最近播放在引擎实际进入 playing 后才记录；进度每
+   5 秒（20 个 250ms tick）写一次，并在暂停、切歌、后台 `onStop`、服务移除/销毁时补写。
+   不按 250ms 写数据库。
+7. **本地 SAF 曲目使用 content URI。** v0.5.0 实测发现 `/proc/self/fd/N` 交给 MediaPlayer
+   会以 EACCES 失败，因为 mediaserver 无法访问本进程描述符。改为把持久化 URI 传给
+   `setDataSource(Context, Uri)`；`localAvailable` 只是运行时可验证字段，不写入 Room。
+   重启和每次点击前用 `openFileDescriptor` 探测，文件缺失/授权失效时保留列表并显示徽标与原因。
+8. **落盘范围保持不变。** Room、DataStore、旧 prefs 里都不存播放地址、Cookie、账号 token
+   或原始响应；账号仍只在 Keystore 密文中。`allowBackup=false` 保持不变。
+
+### 未选择的方案与原因
+
+- **继续用 SharedPreferences JSON**：无法达到 Room/DataStore 的路线图门槛，也没有事务化
+  的表级边界和正式的数据库版本；v0.5.0 不采用。
+- **直接用 Room 的破坏性迁移/自动删除损坏库**：会把“升级后东西还在”这个核心目标变成
+  静默丢失；已实测底层在整库损坏时会自动删文件，故加只读 `integrity_check` 前置检查。
+- **每张表一个 SQLite 文件**：可以物理隔离损坏，但会带来多连接、多事务、跨文件恢复的
+  复杂度；本阶段采用单库内逐表抢救，整库不可读时才全表重建并提示。
+- **把 Track JSON 在每个分区重复存**：会把收藏/最近/队列一致性分散；统一 `tracks` 快照
+  加引用表更容易做逐表解析、清理孤儿和迁移测试。
+- **继续依赖 `/proc/self/fd` 或少解析路径**：真实 WAV 导入已证实 MediaPlayer 无权读该
+  路径；content URI 是 Android MediaPlayer 支持公开数据源路径。
+- **把所有设置都混进 Room**：主题/音质是小偏好，DataStore 读写接口更合适，也能在 Room
+  损坏时保留用户设置。
+
+### 后果与限制
+
+- 启动需要一次同步等待本地 IO（数据量数百首以内），换来 `PlaybackManager` 的唯一真相和
+  不闪空库；后续规模增大时应改成 async gate，而不是继续增加阻塞。
+- 表级损坏的抢救逻辑保留其他可读表（单元测试和 WSA 删表实测）；整库无法读取时 Room 表
+  无法挽回，只能重建并保留 DataStore 设置，启动对话框明确报告。
+- 写入失败（含注入 `SQLiteFullException`）只在测试中验证用户提示和防崩溃；没有真实填满
+  WSA 磁盘做压力测试。
+- 真实 SAF 导入/重启播放/删除后不可用已验证；系统设置撤销已持久化 URI 授权未单独实测。
+- v0.3.0/v0.4.0 公开包已升级；v0.1/v0.2 旧安装包未重跑，同格式旧快照由迁移单测覆盖。
+
+对应验证见 [v0.5.0 验证记录](VERIFICATION-v0.5.0.md)。

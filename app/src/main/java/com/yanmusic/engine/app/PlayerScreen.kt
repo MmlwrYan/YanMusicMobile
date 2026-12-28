@@ -307,6 +307,7 @@ private fun PlayerQualityBadges(state: PlayerSnapshot, current: Track, accent: C
         if (state.streamLabel.isNotBlank()) add(state.streamLabel)
         if (state.audioParamsLabel.isNotBlank()) add(state.audioParamsLabel)
         if (current.freeHint) add("匿名可播")
+        if (current.isLocal && !current.localAvailable) add("本地不可用")
     }
     if (labels.isNotEmpty()) {
         Row(

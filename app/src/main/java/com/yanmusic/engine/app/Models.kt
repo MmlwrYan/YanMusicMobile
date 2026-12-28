@@ -28,6 +28,8 @@ data class Track(
     val freeHint: Boolean = false,
     val albumId: String = "",
     val albumAudioId: String = "",
+    /** 运行时 SAF/文件可用性；不落盘，重启后重新探测。 */
+    val localAvailable: Boolean = true,
 ) {
     val isLocal: Boolean get() = localUri.isNotBlank()
 }

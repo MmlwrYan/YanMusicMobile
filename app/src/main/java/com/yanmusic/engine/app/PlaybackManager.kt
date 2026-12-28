@@ -11,7 +11,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import com.yanmusic.engine.AudioParams
@@ -29,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -77,9 +77,8 @@ class PlaybackManager(
     private var currentSkipOnFailure = false
     private var pendingStartMs = 0L
     private var tickCount = 0L
-    private var localDescriptor: ParcelFileDescriptor? = null
     private var loadedAtMs = 0L
-    private val engine = PlatformAudioEngine()
+    private val engine = PlatformAudioEngine(appContext)
     private var forcedNextIndex: Int? = null
     private val shuffleHistory = ArrayDeque<Int>()
     private var endedGeneration = -1L
@@ -95,6 +94,7 @@ class PlaybackManager(
     private var hasAudioFocus = false
     private var ducked = false
     private var resumeOnFocusGain = false
+    private var startupNotice: String? = null
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
         handleAudioFocusChange(change)
     }
@@ -108,6 +108,7 @@ class PlaybackManager(
 
     init {
         val stored = store.load()
+        startupNotice = stored.warnings.joinToString("；").takeIf { it.isNotBlank() }
         forcedNextIndex = stored.forcedNextIndex
         val current = stored.queue.getOrNull(stored.currentIndex)
         _state.value = PlayerSnapshot(
@@ -136,6 +137,9 @@ class PlaybackManager(
         }
         registerNoisyReceiver()
         scope.launch {
+            store.messages.collect { message -> emit(message) }
+        }
+        scope.launch {
             while (isActive) {
                 tick()
                 tickCount++
@@ -145,6 +149,19 @@ class PlaybackManager(
                 delay(250L)
             }
         }
+        scope.launch { validateLocalTracks() }
+    }
+
+    /** UI 每次进入前台只消费一次启动恢复提示。 */
+    fun consumeStartupNotice(): String? {
+        val notice = startupNotice
+        startupNotice = null
+        return notice
+    }
+
+    /** 退到后台、切歌、暂停或服务移除时补一次完整状态，避免只依赖 5 秒节流。 */
+    fun flushPlaybackState() {
+        store.savePlayer(_state.value, forcedNextIndex)
     }
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
@@ -292,6 +309,7 @@ class PlaybackManager(
         _state.update { it.copy(quality = quality) }
         queueVersion++
         invalidatePrefetch()
+        store.saveQuality(quality)
         persist()
         emit("音质偏好：${quality.label}（下一首生效）")
     }
@@ -450,7 +468,6 @@ class PlaybackManager(
         pendingStartMs = 0L
         engine.stop()
         engine.release()
-        closeLocalDescriptor()
         _state.update { it.copy(isPlaying = false, isPaused = false, isBuffering = false) }
         store.savePosition(_state.value.positionMs)
         PlaybackService.stop(appContext)
@@ -571,7 +588,6 @@ class PlaybackManager(
         currentStream = null
         pendingStartMs = startAtMs.coerceAtLeast(0L)
         engine.stop()
-        if (!track.isLocal) closeLocalDescriptor()
         _state.update {
             it.copy(
                 isPlaying = false,
@@ -740,7 +756,6 @@ class PlaybackManager(
         pendingStartMs = 0L
         engine.stop()
         engine.release()
-        closeLocalDescriptor()
         resetDucking()
         _state.update {
             it.copy(
@@ -851,30 +866,72 @@ class PlaybackManager(
     @Synchronized
     private fun resolveLocalLease(track: Track): StreamLease {
         val uri = Uri.parse(track.localUri)
-        val descriptor = appContext.contentResolver.openFileDescriptor(uri, "r")
-            ?: throw KugouException("无法读取本地文件，可能已被删除或授权已失效")
-        try {
-            localDescriptor?.close()
+        val descriptor = try {
+            appContext.contentResolver.openFileDescriptor(uri, "r")
         } catch (_: Throwable) {
-            // 旧描述符可能已由播放器关闭，替换即可。
+            null
         }
-        localDescriptor = descriptor
+        if (descriptor == null) {
+            markLocalAvailability(track.id, false)
+            throw KugouException(LOCAL_UNAVAILABLE_MESSAGE)
+        }
+        runCatching { descriptor.close() }
+        markLocalAvailability(track.id, true)
         return StreamLease(
-            url = "/proc/self/fd/${descriptor.fd}",
+            // 交给 MediaPlayer.setDataSource(Context, Uri) 读取；mediaserver 无法访问本进程的
+            // /proc/self/fd/N，直接传 content:// 才能把已保存的 SAF 授权交给系统播放器。
+            url = track.localUri,
             quality = AudioQuality.STANDARD,
             bitRate = 0,
-            contentType = "audio/*",
+            contentType = runCatching { appContext.contentResolver.getType(uri) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: "audio/*",
         )
     }
 
-    @Synchronized
-    private fun closeLocalDescriptor() {
-        try {
-            localDescriptor?.close()
-        } catch (_: Throwable) {
-            // 忽略已经关闭的描述符。
+    private suspend fun validateLocalTracks() {
+        val candidates = (_state.value.queue + _library.value.favorites + _library.value.recent)
+            .filter { it.isLocal }
+            .distinctBy { it.id }
+        if (candidates.isEmpty()) return
+        val availability = withContext(Dispatchers.IO) {
+            candidates.associate { track ->
+                track.id to runCatching {
+                    appContext.contentResolver.openFileDescriptor(Uri.parse(track.localUri), "r")
+                        ?.use { true } ?: false
+                }.getOrDefault(false)
+            }
         }
-        localDescriptor = null
+        availability.forEach { (id, available) ->
+            if (!available) markLocalAvailability(id, false)
+        }
+        val current = _state.value.current
+        if (current?.isLocal == true && !current.localAvailable) {
+            _state.update { it.copy(lastError = LOCAL_UNAVAILABLE_MESSAGE) }
+        }
+    }
+
+    private fun markLocalAvailability(trackId: String, available: Boolean) {
+        fun List<Track>.updated(): List<Track> = map { track ->
+            if (track.id == trackId && track.isLocal) track.copy(localAvailable = available) else track
+        }
+        _state.update { snapshot ->
+            val queue = snapshot.queue.updated()
+            snapshot.copy(
+                queue = queue,
+                lastError = if (
+                    !available && snapshot.current?.id == trackId
+                ) {
+                    LOCAL_UNAVAILABLE_MESSAGE
+                } else {
+                    snapshot.lastError
+                },
+            )
+        }
+        _library.update {
+            it.copy(favorites = it.favorites.updated(), recent = it.recent.updated())
+        }
     }
 
     private fun handleFailure(message: String, myGeneration: Long) {
@@ -1208,6 +1265,8 @@ class PlaybackManager(
         private const val PREFETCH_TTL_MS = 10 * 60 * 1000L
         private const val DUCK_VOLUME = 0.25f
         private const val AUDIO_FOCUS_UNAVAILABLE = "其他应用正在使用音频，暂时无法播放"
+        private const val LOCAL_UNAVAILABLE_MESSAGE =
+            "本地文件不可用：文件可能已删除，或 SAF 授权已失效，请重新导入"
         private const val TAG = "YanPlayback"
 
         private fun redactMpvLog(text: String?): String {

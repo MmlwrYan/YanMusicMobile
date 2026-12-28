@@ -1,7 +1,9 @@
 package com.yanmusic.engine.app
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 
@@ -14,7 +16,7 @@ import android.util.Log
  * 在线播放先由 Android 系统 MediaPlayer 承担；libmpv 实现保留为实验路径，不参与
  * 发布版的播放关键路径。该决定记录在 docs/ROADMAP.md 的架构调整说明中。
  */
-class PlatformAudioEngine {
+class PlatformAudioEngine(private val context: Context) {
     private var player: MediaPlayer? = null
     private var prepared = false
     private var pendingSeekMs = 0L
@@ -70,7 +72,11 @@ class PlatformAudioEngine {
             pendingSeekMs = startAtMs.coerceAtLeast(0L)
             mp.reset()
             mp.setAudioAttributes(audioAttributes())
-            mp.setDataSource(uri)
+            if (uri.startsWith("content://")) {
+                mp.setDataSource(context, Uri.parse(uri))
+            } else {
+                mp.setDataSource(uri)
+            }
             mp.prepareAsync()
             true
         } catch (error: Throwable) {

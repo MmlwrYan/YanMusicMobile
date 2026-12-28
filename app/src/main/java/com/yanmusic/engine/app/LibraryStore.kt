@@ -1,6 +1,14 @@
 package com.yanmusic.engine.app
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,86 +22,85 @@ data class StoredState(
     val quality: AudioQuality = AudioQuality.HIGH,
     val darkTheme: Boolean = false,
     val forcedNextIndex: Int? = null,
+    val warnings: List<String> = emptyList(),
 )
 
 /**
- * 本地状态仓库。只保存曲目身份、展示快照和偏好，绝不保存播放地址或凭据。
+ * 持久化门面：启动时同步读取一次 Room/DataStore，之后所有写入按顺序异步落到 IO。
+ *
+ * 启动读取阻塞当前主线程等待 IO 线程完成，只涉及本地小表；这样 PlaybackManager 在构造时
+ * 就能拿到完整状态并保持进程级唯一真相。高频进度由调用方节流为 5 秒一次，并在暂停、切歌、
+ * 退到后台时补写。写入失败不会崩溃，只提示“本次改动可能未保存”。
  */
-class LibraryStore(context: Context) {
-    private val prefs = context.applicationContext
-        .getSharedPreferences("yan_music_library", Context.MODE_PRIVATE)
+class LibraryStore(
+    context: Context,
+    private val repository: StateBackend = StateRepository(context),
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages = _messages.asSharedFlow()
+    private var lastWriteErrorAtMs = 0L
 
-    fun load(): StoredState {
-        val favorites = readTracks(KEY_FAVORITES)
-        val recent = readTracks(KEY_RECENT)
-        val queue = readTracks(KEY_QUEUE)
-        val storedIndex = prefs.getInt(KEY_CURRENT_INDEX, -1)
-        val index = if (storedIndex in queue.indices) storedIndex else if (queue.isNotEmpty()) 0 else -1
-        val storedForcedNext = prefs.getInt(KEY_FORCED_NEXT, -1)
-        return StoredState(
-            favorites = favorites,
-            recent = recent,
-            queue = queue,
-            currentIndex = index,
-            positionMs = prefs.getLong(KEY_POSITION, 0L).coerceAtLeast(0L),
-            mode = runCatching { PlayMode.valueOf(prefs.getString(KEY_MODE, PlayMode.LIST_LOOP.name)!!) }
-                .getOrDefault(PlayMode.LIST_LOOP),
-            quality = runCatching { AudioQuality.valueOf(prefs.getString(KEY_QUALITY, AudioQuality.HIGH.name)!!) }
-                .getOrDefault(AudioQuality.HIGH),
-            darkTheme = prefs.getBoolean(KEY_DARK_THEME, false),
-            forcedNextIndex = storedForcedNext.takeIf { it in queue.indices },
-        )
+    private val initial: StoredState = try {
+        runBlocking(Dispatchers.IO) { repository.load() }
+    } catch (_: Throwable) {
+        StoredState(warnings = listOf("本地数据读取失败，已使用空状态启动；旧数据保留在本机"))
     }
 
+    init {
+        scope.launch {
+            for (write in writes) {
+                try {
+                    write()
+                } catch (_: Throwable) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastWriteErrorAtMs >= 5_000L) {
+                        lastWriteErrorAtMs = now
+                        _messages.tryEmit("本地存储写入失败，本次改动可能未保存")
+                    }
+                }
+            }
+        }
+    }
+
+    fun load(): StoredState = initial
+
     fun saveLibrary(favorites: List<Track>, recent: List<Track>) {
-        prefs.edit()
-            .putString(KEY_FAVORITES, encodeTracks(favorites))
-            .putString(KEY_RECENT, encodeTracks(recent))
-            .apply()
+        val favoriteSnapshot = favorites.toList()
+        val recentSnapshot = recent.toList()
+        enqueue { repository.saveLibrary(favoriteSnapshot, recentSnapshot) }
     }
 
     fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int? = null) {
-        prefs.edit()
-            .putString(KEY_QUEUE, encodeTracks(snapshot.queue))
-            .putInt(KEY_CURRENT_INDEX, snapshot.currentIndex)
-            .putLong(KEY_POSITION, snapshot.positionMs.coerceAtLeast(0L))
-            .putString(KEY_MODE, snapshot.mode.name)
-            .putString(KEY_QUALITY, snapshot.quality.name)
-            .putInt(KEY_FORCED_NEXT, forcedNextIndex ?: -1)
-            .apply()
+        val snapshotCopy = snapshot.copy(
+            lyrics = emptyList(),
+            streamLabel = "",
+            audioParamsLabel = "",
+            lastError = null,
+        )
+        enqueue { repository.savePlayer(snapshotCopy, forcedNextIndex) }
     }
 
     fun savePosition(positionMs: Long) {
-        prefs.edit().putLong(KEY_POSITION, positionMs.coerceAtLeast(0L)).apply()
+        enqueue { repository.savePosition(positionMs) }
     }
 
     fun saveTheme(darkTheme: Boolean) {
-        prefs.edit().putBoolean(KEY_DARK_THEME, darkTheme).apply()
+        enqueue { repository.saveTheme(darkTheme) }
     }
 
-    private fun readTracks(key: String): List<Track> {
-        val raw = prefs.getString(key, null) ?: return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    array.optJSONObject(i)?.let(::decodeTrack)?.let(::add)
-                }
-            }
-        }.getOrDefault(emptyList())
+    fun saveQuality(quality: AudioQuality) {
+        enqueue { repository.saveQuality(quality) }
+    }
+
+    private fun enqueue(write: suspend () -> Unit) {
+        if (!writes.trySend(write).isSuccess) {
+            _messages.tryEmit("本地存储繁忙，本次改动可能未保存")
+        }
     }
 
     companion object {
-        private const val KEY_FAVORITES = "favorites_v1"
-        private const val KEY_RECENT = "recent_v1"
-        private const val KEY_QUEUE = "queue_v1"
-        private const val KEY_CURRENT_INDEX = "current_index"
-        private const val KEY_POSITION = "position_ms"
-        private const val KEY_MODE = "play_mode"
-        private const val KEY_QUALITY = "quality"
-        private const val KEY_DARK_THEME = "dark_theme"
-        private const val KEY_FORCED_NEXT = "forced_next_index"
-
         fun encodeTracks(tracks: List<Track>): String {
             val array = JSONArray()
             for (track in tracks) array.put(encodeTrack(track))

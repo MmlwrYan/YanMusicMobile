@@ -2,6 +2,51 @@
 
 本项目从 `v0.1.0` 起按语义化版本记录。v0.x 是预发布阶段，minor 版本可以调整内部结构；patch 版本不破坏已保存的本机数据。
 
+## [0.5.0] - 2026-12-29
+
+记住状态版。把 v0.1–v0.4 的小型 SharedPreferences 快照迁到 Room + DataStore，并补齐真实本地 SAF 播放、进度节流、损坏隔离和多个公开版本覆盖升级验收。
+
+### 新增
+
+- **Room 1 存储**：新增 `tracks`、`favorites`、`recent`、`queue`、`playback_state` 五张表和 `StateDatabase`（version 1，`exportSchema=true`，导出 `app/schemas/.../1.json`）。只存身份/展示快照、顺序和播放状态，绝不存播放地址或账号凭据。
+- **DataStore 1 设置**：主题与音质偏好写入 `yan_music_settings.preferences_pb`；与音乐库分离，迁移和损坏恢复互不连带。
+- **旧数据迁移**：`LegacySnapshotParser` 从 v0.1–v0.4 的 `yan_music_library` 逐表解析；缺 albumId 的 v0.3 记录和带 albumId 的 v0.4 记录都兼容。逐表问题只跳过该表或坏条目，保留其他可读部分并记录 warning；旧 prefs 不删除，迁移成功才写 `migration_v5_done`。
+- **启动恢复为暂停**：首次启动、冷启动、强杀和 Android 重启都从 Room/DataStore 恢复队列顺序、当前曲目、暂停位置、播放模式、音质/主题和强制下一首，但保持暂停，不自动出声。
+- **进度与最近播放**：每 5 秒节流写一次位置；暂停、切歌、退到后台、服务移除时补一次完整状态。最近播放仍只在播放器真正开始播放后记录，点击、取链失败、播放失败都不会新增。
+- **损坏隔离和明确提示**：
+  - Room 读取前先做只读 `integrity_check`，避免底层 SQLite 自动删库造成无声丢失；
+  - 逐表损坏时用 `StateDatabaseSalvager` 抢救其他可读行，只重建损坏表；
+  - 整库无法读取时隔离并重建，主题/音质设置保留，启动弹窗明确说明哪些表无法恢复；
+  - 迁移失败时保留旧 prefs 作为回退并在下次启动重试；DataStore 损坏回退默认设置并提示；
+  - SQLite 写入失败（含模拟磁盘写满）只提示“本次改动可能未保存”，不崩溃。
+- **真实本地 SAF 播放**：修复 MediaPlayer 旧 `/proc/self/fd/N` 路径在 Android 13 上 `EACCES` 的问题，改用 `MediaPlayer.setDataSource(Context, Uri)` 读取持久化 `content://` URI。真实 WAV 导入后可播放，重启后仍可播；文件被删除时曲目保留，界面显示“本地不可用”或“不可用”徽标，并给出重新导入提示。
+- **恢复提示 UI**：启动时的迁移/损坏/写满恢复提示改成一个可确认的 Material 对话框，不再只依赖瞬时 Toast。
+
+### 变更
+
+- 版本提升为 `0.5.0`，`versionCode = 5`，保持 `applicationId = com.yanmusic.mobile`、同一签名。
+- `LibraryStore` 成为持久化门面：启动时阻塞等待一次 Room/DataStore 读取，之后的写入经顺序通道在 IO 线程执行并串行落库；写入失败节流提示。
+- 新增依赖：Room 2.6.1（KSP 2.1.0-1.0.29）、DataStore Preferences 1.1.1；单元测试新增 Robolectric 4.14.1 与 `androidx.test:core` 1.6.1。APK 不包含 libmpv/Rust 原生库，但 DataStore 1.1.1 会带入 `libdatastore_shared_counter.so`（四种 ABI）。
+
+### 验证
+
+- 单元测试 42 例通过：新增 `StorageMigrationTest` 6 例、`StateRepositoryTest` 2 例、`LibraryStoreFailureTest` 1 例；覆盖旧快照全表与坏表/坏条目、v0.3 缺字段、Room/DataStore 往返、删除 favorites 表只重建该表、SQLiteFullException 写失败；`lintVitalRelease` 通过。
+- v0.4 debug → v0.5 debug 真实旧数据迁移：Room 中 8 首队列、1 条收藏、2 条最近、当前索引 4、进度 9845ms、SHUFFLE；DataStore 为 LOSSLESS + 深色；冷启动/强杀后保持不变且暂停。
+- 公开包升级链：v0.3.0→v0.5.0、v0.4.0→v0.5.0 均通过覆盖安装，收藏 1/最近 2/队列 8/进度/模式/无损/深色全部保留并停在暂停态。
+- Android 重启：WSA `adb reboot` 后队列 8 首、当前曲目、进度、随机模式与深色主题恢复为暂停；无 MediaSession、无 PlaybackService、无 `YanMusic:playback` 唤醒锁，不自动播放。
+- 空队列：清空队列并强杀重启不崩溃、不出现迷你播放器；收藏/最近仍在。
+- 损坏：删除 favorites 表后启动只重建收藏并弹窗提示，最近/队列/当前本地曲目均保留；把整个 DB 文件写成非 SQLite 内容时先隔离再重建并弹窗提示，设置仍保留。
+- 本地文件：真实系统文件选择器导入 3 秒 WAV，导入成功并播放，强制停止重启后仍可播；从 Download 删除文件后重启显示“本地不可用”与原因，列表保留。另用无效本地 URI 验证坏条目和收藏徽标。
+- 签名 release：11,886,392 字节，SHA-256 `acf16cd43742b9caa5223bf8157df88019c48d18a7a5a0facc88d77721d23519`，v2 签名与 16KB zipalign 通过，证书 SHA-256 不变。
+
+### 已知限制
+
+- 真实系统级“撤销已持久化 URI 授权”没有单独测试；文件缺失与无效 URI 使用了同一条读取检查路径。
+- 磁盘写满只有故障注入单测，没有把 WSA 磁盘填满做实机压力测试。
+- 表级损坏能保留其他表；如果整个 Room 文件完全无法读取，不可读的 Room 表只能重建，DataStore 设置会保留，并通过对话框提示。
+- v0.1.0/v0.2.0 安装包未再次覆盖到 v0.5.0 实测；同格式旧快照由迁移单测覆盖。v0.4.0 已记录的付费权益、真实试听、真实 `20028` 验证缺口仍未补齐。
+- `LibraryStore` 启动读取会阻塞主线程等待一次本地 IO；数据规模是数百条曲目以内，后续大数据量需改成异步启动状态门。
+
 ## [0.4.0] - 2026-12-29
 
 登录与权益版。在匿名播放保持可用的前提下，补上真实扫码登录、设备注册、按账号权益取链和受限安全验证容器。

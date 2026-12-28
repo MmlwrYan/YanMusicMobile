@@ -20,6 +20,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -82,7 +85,9 @@ class MusicActivity : ComponentActivity() {
             val context = LocalContext.current
             var verificationEventId by remember { mutableStateOf(previewVerification) }
             var verificationTimeoutMs by remember { mutableStateOf(previewTimeoutMs) }
+            var startupNotice by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(manager) {
+                startupNotice = manager.consumeStartupNotice()
                 manager.messages.collect { message ->
                     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                 }
@@ -123,12 +128,29 @@ class MusicActivity : ComponentActivity() {
                     },
                 )
             }
+            startupNotice?.let { notice ->
+                AlertDialog(
+                    onDismissRequest = { startupNotice = null },
+                    title = { Text("本地数据恢复提示") },
+                    text = { Text(notice) },
+                    confirmButton = {
+                        TextButton(onClick = { startupNotice = null }) {
+                            Text("知道了")
+                        }
+                    },
+                )
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
         refreshNotificationState()
+    }
+
+    override fun onStop() {
+        manager.flushPlaybackState()
+        super.onStop()
     }
 
     private fun refreshNotificationState() {
