@@ -1,15 +1,9 @@
 package com.yanmusic.engine.app
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -20,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -48,7 +45,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
 
 private val PlayerWhite = Color.White
@@ -67,9 +63,14 @@ fun PlayerScreen(
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     val favorite = library.favorites.any { it.id == current.id }
     BackHandler(enabled = queueOpen) { queueOpen = false }
+    LaunchedEffect(current.id, current.hash, current.durationMs) {
+        manager.ensureLyricsForCurrent()
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 840.dp
+        // 宽屏但很矮的窗口（横屏小设备）继续用可滚动单列，避免封面/标题挤出歌词或控制区。
+        val wide = maxWidth >= 840.dp && maxHeight >= 560.dp
+        val compactCoverMax = if (maxHeight < 600.dp) 176.dp else 282.dp
         ImmersiveBackdrop(
             coverUrl = current.coverUrl,
             accent = accent,
@@ -85,12 +86,15 @@ fun PlayerScreen(
                 favorite = favorite,
                 onBack = onBack,
                 onToggleFavorite = { manager.toggleFavorite(current) },
+                onRetryLyrics = { manager.retryLyrics() },
+                onClearLyricCache = { manager.clearLyricCache() },
             )
             if (wide) {
                 WidePlayerBody(
                     state = state,
                     current = current,
                     accent = accent,
+                    onRetryLyrics = { manager.retryLyrics() },
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -98,6 +102,8 @@ fun PlayerScreen(
                     state = state,
                     current = current,
                     accent = accent,
+                    compactCoverMax = compactCoverMax,
+                    onRetryLyrics = { manager.retryLyrics() },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -132,6 +138,8 @@ private fun PlayerTopBar(
     favorite: Boolean,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onRetryLyrics: () -> Unit,
+    onClearLyricCache: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
@@ -160,6 +168,35 @@ private fun PlayerTopBar(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        var menuOpen by remember { mutableStateOf(false) }
+        Box {
+            GlassIconButton(
+                icon = Icons.Rounded.MoreVert,
+                contentDescription = "更多播放操作",
+                onClick = { menuOpen = true },
+                size = 40.dp,
+                iconSize = 20.dp,
+            )
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("重新加载歌词", fontSize = 14.sp) },
+                    onClick = {
+                        menuOpen = false
+                        onRetryLyrics()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("清理歌词缓存", fontSize = 14.sp) },
+                    onClick = {
+                        menuOpen = false
+                        onClearLyricCache()
+                    },
+                )
+            }
+        }
         GlassIconButton(
             icon = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             contentDescription = if (favorite) "取消收藏" else "收藏",
@@ -176,6 +213,7 @@ private fun WidePlayerBody(
     state: PlayerSnapshot,
     current: Track,
     accent: Color,
+    onRetryLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -210,6 +248,7 @@ private fun WidePlayerBody(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.4).sp,
                 textAlign = TextAlign.Center,
+                lineHeight = 32.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -221,6 +260,7 @@ private fun WidePlayerBody(
                 color = PlayerSecondary,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
+                lineHeight = 20.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 6.dp),
@@ -232,6 +272,7 @@ private fun WidePlayerBody(
             state = state,
             current = current,
             maxLines = 9,
+            onRetryLyrics = onRetryLyrics,
             modifier = Modifier.weight(0.60f).fillMaxHeight(),
         )
     }
@@ -242,6 +283,8 @@ private fun CompactPlayerBody(
     state: PlayerSnapshot,
     current: Track,
     accent: Color,
+    compactCoverMax: androidx.compose.ui.unit.Dp,
+    onRetryLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -256,7 +299,7 @@ private fun CompactPlayerBody(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            val side = minOf(maxWidth * 0.82f, 282.dp)
+            val side = minOf(maxWidth * 0.82f, compactCoverMax)
             CoverArt(
                 url = current.coverUrl,
                 title = current.title,
@@ -274,6 +317,7 @@ private fun CompactPlayerBody(
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.3).sp,
             textAlign = TextAlign.Center,
+            lineHeight = 27.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -285,6 +329,7 @@ private fun CompactPlayerBody(
             color = PlayerSecondary,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
+            lineHeight = 18.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 5.dp),
@@ -295,6 +340,7 @@ private fun CompactPlayerBody(
             state = state,
             current = current,
             maxLines = 5,
+            onRetryLyrics = onRetryLyrics,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(8.dp))
@@ -354,79 +400,187 @@ private fun LyricPanel(
     state: PlayerSnapshot,
     current: Track,
     maxLines: Int,
+    onRetryLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        if (state.lyrics.isEmpty()) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.07f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lyrics,
-                        contentDescription = null,
-                        tint = PlayerTertiary,
-                        modifier = Modifier.size(25.dp),
+        if (state.lyrics.isNotEmpty()) {
+            LyricWindow(state = state, maxLines = maxLines)
+        } else {
+            when (state.lyricState) {
+                LyricLoadState.IDLE, LyricLoadState.LOADING -> LyricStatus(
+                    title = "歌词加载中",
+                    subtitle = "不影响播放，可继续操作",
+                    loading = true,
+                )
+                LyricLoadState.INSTRUMENTAL -> LyricStatus(
+                    icon = Icons.Rounded.MusicNote,
+                    title = "纯音乐，请欣赏",
+                    subtitle = "这首歌没有歌词",
+                )
+                LyricLoadState.FAILED -> LyricStatus(
+                    icon = Icons.Rounded.Lyrics,
+                    title = "歌词加载失败",
+                    subtitle = "不影响播放，可以稍后重试",
+                    actionLabel = "重试歌词",
+                    onAction = onRetryLyrics,
+                )
+                LyricLoadState.EMPTY, LyricLoadState.LOADED -> if (current.isLocal) {
+                    LyricStatus(
+                        icon = Icons.Rounded.Lyrics,
+                        title = "本地歌曲暂未匹配歌词",
+                        subtitle = "本地文件不请求在线歌词",
+                    )
+                } else {
+                    LyricStatus(
+                        icon = Icons.Rounded.Lyrics,
+                        title = "暂未找到匹配的歌词",
+                        subtitle = "可以继续听歌，或重新加载歌词",
+                        actionLabel = "重新加载歌词",
+                        onAction = onRetryLyrics,
                     )
                 }
-                Text(
-                    text = if (current.isLocal) "本地歌曲暂未匹配歌词" else "歌词加载中，或这首歌暂时没有歌词",
-                    color = PlayerTertiary,
-                    fontSize = 14.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 14.dp),
+            }
+        }
+    }
+}
+
+/**
+ * 只展示当前高亮行附近的若干行；有翻译时减少可见行数，避免翻译把小屏控制区挤掉。
+ * 高亮索引只读 [PlayerSnapshot.lyricIndex]（由 tick/seek 基于播放位置计算），这里不请求网络。
+ */
+@Composable
+private fun LyricWindow(state: PlayerSnapshot, maxLines: Int) {
+    val lines = state.lyrics
+    val roomy = maxLines > 5
+    val hasTranslations = lines.any { it.translation.isNotBlank() }
+    val visibleCount = if (hasTranslations) {
+        if (roomy) 5 else 3
+    } else {
+        maxLines
+    }.coerceAtMost(maxLines)
+    val active = state.lyricIndex.takeIf { it in lines.indices }
+    val center = active ?: 0
+    val halfBefore = (visibleCount - 1) / 2
+    val maxFrom = (lines.size - visibleCount).coerceAtLeast(0)
+    val from = (center - halfBefore).coerceIn(0, maxFrom)
+    val to = min(lines.lastIndex, from + visibleCount - 1)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (roomy) 10.dp else 7.dp),
+    ) {
+        for (index in from..to) {
+            val line = lines[index]
+            val isActive = active != null && index == active
+            val distance = if (active != null) abs(index - active) else index + 1
+            val alpha = when {
+                isActive -> 1f
+                distance == 1 -> 0.70f
+                distance == 2 -> 0.44f
+                distance == 3 -> 0.26f
+                else -> 0.13f
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            ) {
+                if (line.text.isNotBlank()) {
+                    Text(
+                        text = line.text,
+                        color = PlayerWhite.copy(alpha = alpha),
+                        fontSize = if (isActive) {
+                            if (roomy) 23.sp else 18.sp
+                        } else {
+                            if (roomy) 16.sp else 13.5.sp
+                        },
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        lineHeight = if (isActive) (if (roomy) 31.sp else 23.sp) else (if (roomy) 23.sp else 19.sp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (line.translation.isNotBlank()) {
+                    Text(
+                        text = line.translation,
+                        color = PlayerWhite.copy(alpha = if (isActive) 0.84f else alpha * 0.82f),
+                        fontSize = if (isActive) (if (roomy) 14.sp else 12.5.sp) else (if (roomy) 12.sp else 11.sp),
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                        textAlign = TextAlign.Center,
+                        lineHeight = if (roomy) 20.sp else 17.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricStatus(
+    title: String,
+    subtitle: String,
+    icon: ImageVector = Icons.Rounded.Lyrics,
+    loading: Boolean = false,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.07f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.dp,
+                    color = PlayerSecondary,
                 )
-                Text(
-                    text = "纯音乐也可以好好听",
-                    color = PlayerTertiary.copy(alpha = 0.62f),
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 5.dp),
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = PlayerTertiary,
+                    modifier = Modifier.size(25.dp),
                 )
             }
-        } else {
-            val active = state.lyricIndex
-            val center = if (active >= 0) active else 0
-            AnimatedContent(
-                targetState = center,
-                transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(220)) },
-                label = "lyricWindow",
-            ) { lyricCenter ->
-                val half = maxLines / 2
-                val from = max(0, lyricCenter - half)
-                val to = min(state.lyrics.lastIndex, from + maxLines - 1)
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(if (maxLines > 5) 13.dp else 9.dp),
-                ) {
-                    for (index in from..to) {
-                        val line = state.lyrics[index]
-                        val distance = abs(index - lyricCenter)
-                        val isActive = distance == 0
-                        val alpha = when (distance) {
-                            0 -> 1f
-                            1 -> 0.70f
-                            2 -> 0.44f
-                            3 -> 0.26f
-                            4 -> 0.15f
-                            else -> 0.09f
-                        }
-                        Text(
-                            text = line.text,
-                            color = PlayerWhite.copy(alpha = alpha),
-                            fontSize = if (isActive) (if (maxLines > 5) 23.sp else 18.sp) else (if (maxLines > 5) 16.sp else 13.5.sp),
-                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            lineHeight = if (isActive) 31.sp else 23.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                        )
-                    }
-                }
+        }
+        Text(
+            text = title,
+            color = PlayerTertiary,
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 14.dp),
+        )
+        Text(
+            text = subtitle,
+            color = PlayerTertiary.copy(alpha = 0.68f),
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 5.dp),
+        )
+        if (actionLabel != null && onAction != null) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = PlayerWhite,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }
@@ -604,6 +758,12 @@ private fun QueueOverlay(
     accent: Color,
     onClose: () -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.currentIndex, state.queue.size) {
+        if (state.queue.isNotEmpty()) {
+            listState.scrollToItem((state.currentIndex - 1).coerceIn(0, state.queue.lastIndex))
+        }
+    }
     val shape = if (wide) {
         RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
     } else {
@@ -681,6 +841,7 @@ private fun QueueOverlay(
             }
             Spacer(Modifier.height(8.dp))
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -695,7 +856,7 @@ private fun QueueOverlay(
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (index == state.currentIndex) accent.copy(alpha = 0.16f) else Color.Transparent)
                             .clickable {
-                                manager.playQueue(state.queue, index)
+                                manager.playAt(index)
                             }
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,

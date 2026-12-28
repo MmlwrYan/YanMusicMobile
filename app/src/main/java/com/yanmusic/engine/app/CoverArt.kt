@@ -41,14 +41,23 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 internal object CoverCache {
+    private const val MAX_CACHE_BYTES = 32 * 1024 * 1024
+    private const val MAX_IMAGE_BYTES = 6 * 1024 * 1024
+    private const val MAX_DECODE_EDGE_PX = 1024
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
-    private val memory = LruCache<String, ImageBitmap>(120)
+    // 以解码后的位图字节数计量，而不是条目数；避免大量高分辨率封面把进程内存撑满。
+    private val memory = object : LruCache<String, ImageBitmap>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int {
+            return value.asAndroidBitmap().allocationByteCount
+        }
+    }
 
     fun peek(url: String): ImageBitmap? = synchronized(memory) { memory.get(url) }
 
@@ -64,14 +73,29 @@ internal object CoverCache {
                     .build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use null
-                    response.body?.byteStream()?.use { stream ->
-                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                    }
+                    val bytes = response.body?.bytes() ?: return@use null
+                    if (bytes.size > MAX_IMAGE_BYTES) return@use null
+                    decodeCover(bytes)?.asImageBitmap()
                 }
             }.getOrNull()?.also { bitmap ->
                 synchronized(memory) { memory.put(url, bitmap) }
             }
         }
+    }
+
+    private fun decodeCover(bytes: ByteArray): android.graphics.Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sampleSize = 1
+        while (max(bounds.outWidth, bounds.outHeight) / sampleSize > MAX_DECODE_EDGE_PX) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 }
 

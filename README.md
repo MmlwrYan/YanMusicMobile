@@ -1,10 +1,30 @@
 # YanMusicMobile
 
-YanMusic 的 Android 原生移动端。当前发布 **v0.5.0 预览版**：在线内容只接酷狗单音源；在可选账号登录与权益取链基础上，把音乐库和播放状态迁到 Room + DataStore，并补上本地 SAF 文件的真实读取、重启恢复和损坏隔离。
+YanMusic 的 Android 原生移动端。当前发布 **v0.6.0 预览版**：在线内容只接酷狗单音源；在 Room/DataStore 持久化、本地 SAF 播放和可选账号权益取链之上，把全屏播放页补成可用的听歌页面——KRC/LRC 行级歌词与翻译、按曲目缓存、可取消的切换/重试/seek、真实音质徽标和完整的队列管理。
 
-> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)；最新 WSA 真实验证记录见 [v0.5.0 验证记录](docs/VERIFICATION-v0.5.0.md)（旧版见 [v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md) 验证记录）。
+> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)；最新 WSA 真实验证记录见 [v0.6.0 验证记录](docs/VERIFICATION-v0.6.0.md)（旧版见 [v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md) 验证记录）。
 
 ![平板横屏首页](docs/screenshots/tablet-home.png)
+
+## v0.6.0 新增
+
+- **KRC/LRC 行级歌词与翻译**：优先取酷狗 KRC，解码后只解析行级时间和文本（不追求逐字动画/桌面歌词/特效），并从 `[language:...]` 逐行合并翻译；普通 LRC 作为回退。翻译行数与歌词行数不一致、内容损坏或缺失时整段隐藏，避免错位贴词。支持的 LRC/KRC、多时间标签、offset 和纯音乐占位行均有纯函数实现与单测。
+- **歌词身份与时长对齐**：搜索同时带标题、酷狗 hash 与时长；候选按规范化标题、已知歌手（含常见简繁/近似一字差异）、时长容差和上游 `score` 排序。错歌、同名翻唱、时长差异过大的版本会被拒绝并显示“暂未找到匹配的歌词”；明确的伴奏/钢琴曲/纯音乐元数据直接显示“纯音乐，请欣赏”，不拿原曲歌词硬贴。
+- **有界、带期限的歌词缓存**：按 `hash:duration` 以曲目为键保存解析后的行与翻译，默认最多 **80 首 / 72 小时**，存于应用 `cacheDir/lyrics`；超出淘汰最久未用，过期删除，损坏/非本版本文件按未命中处理，`FAILED` 不缓存。播放页菜单提供“重新加载歌词”和“清理歌词缓存”，清理使用 epoch 防止旧请求把结果写回。
+- **取消旧请求，防止串词**：歌词 HTTP 使用可取消的 OkHttp 异步请求；切歌、重试和 seek 都取消旧请求并递增代次，旧请求结果即使晚到也无法覆盖当前曲目。刷新已有歌词失败时保留当前歌词；首次加载失败显示明确失败态与“重试歌词”，不影响音频播放。
+- **播放页状态清晰**：区分加载中、有词、翻译缺失（自动隐藏）、无匹配歌词、纯音乐、本地无歌词和请求失败；高亮行完全由播放位置驱动，暂停/继续/seek/切歌后按当前位置立即重算。长歌词/长翻译有行数上限和省略，不每帧请求网络；暂停时 tick 不再重复写相同状态。
+- **真实封面与真实音质**：封面真实加载，内存缓存改为按解码位图字节数计上限 **32 MiB**（输入 ≤6 MiB、解码长边 ≤1024px），失败统一占位；播放页只显示实际拿到的流档位（例如设置偏好“无损”但匿名免费源只返回 128 kbps 时显示“标准 · 128 kbps”），不把请求档位当结果。
+- **队列面板成形**：点击队列项改为保留队列的 `playAt` 跳转；打开时自动滚动到当前项；移除、清空、跳转均可用。`"播放全部"`的队列与搜索结果一致，`"下一首播放"`插入的曲目会出现在当前项之后并实际优先播放。127 首队列（含长歌名/长歌手、在线+本地）在播放页与面板中可滚动和跳转。
+- **响应式布局修正**：长歌名/长歌手补齐显式行高，避免两行标题重叠；有翻译时减少可见歌词行数，防止挤掉控制区；412dp 窄屏、紧凑横屏和 1280×720dp 宽屏均验证控制条不被遮挡（紧凑布局正文可滚动，控制条固定）。
+- **真实升级验收**：公开 v0.5.0 → v0.6.0 覆盖安装通过（versionCode 5→6，同一签名）。升级后保留 30 首队列、当前索引、暂停进度 73.9s、收藏、LOSSLESS 偏好和深色主题；启动不创建服务/MediaSession、不自动出声，随后播放页以新 KRC 能力加载出翻译歌词。
+
+![v0.6 真实 KRC 歌词和中文翻译](docs/screenshots/v0.6-lyrics-translation.png)
+
+![v0.6 127 首长队列自动定位长标题当前项](docs/screenshots/v0.6-queue-127.png)
+
+![v0.6 离线有歌词缓存、封面缺失时仍可用](docs/screenshots/v0.6-offline-cached.png)
+
+![v0.6 412dp 窄屏播放页不遮挡控制](docs/screenshots/v0.6-compact-phone.png)
 
 ## v0.5.0 新增
 
@@ -101,6 +121,13 @@ YanMusic 的 Android 原生移动端。当前发布 **v0.5.0 预览版**：在�
 - **整库物理损坏会丢失不可读的 Room 表**：表级损坏（如单表丢失）会隔离并只重建该表，其余表已实测保留；整个文件无法读取时只能保留 DataStore 设置并重建 Room 表，并在启动时明确提示。
 - **DataStore 文件损坏未做单独注错**：已配置替换损坏文件的处理器并产生恢复提示，但没有做与 Room 同等级的设备级损坏注入。
 - 已用公开安装包实测 v0.3.0→v0.5.0 与 v0.4.0→v0.5.0 覆盖升级；v0.1.0/v0.2.0 旧包没有再次安装回归，但同一 v1 快照格式（含缺 albumId 的 v0.3 形状）由迁移单测覆盖。
+- **真实在线曲目本轮都返回了 KRC**；KRC 失败回退 LRC 的代码路径与 LRC 解析由单测覆盖，没有遇到自然失败回退 LRC 的在线曲目。翻译来自 KRC 的 `[language:...]`，普通 LRC 本身不含行翻译。
+- **歌词候选匹配是保守的启发式**：过长/未标注的版本后缀可能漏掉某些翻唱或改名版本；带“纯音乐/伴奏/钢琴曲”等标题或专辑标记的曲目会在联网前直接按纯音乐处理，可能把某些合集里的有词曲目误判为纯音乐。异常案例应以实际测试和重试为准。
+- **封面缓存只在内存**，没有磁盘图片缓存；离线重启后封面回退统一占位，但歌词有磁盘缓存可继续显示。歌词缓存位于系统可清理的 `cacheDir`，不代表永久离线歌词库。
+- **离线模拟不是物理断网**：WSA 的虚拟以太网在飞行模式/关闭 Wi-Fi 后仍能连通；本轮通过临时把 Private DNS 指向不存在主机来制造真实 DNS 失败，验证了歌词缺失/缓存命中/重试和失败时播放继续。不能据此宣称已覆盖所有断网形态。
+- **100 首以上队列为 Debug Room 注入验收**：127 首由 30 条真实搜索结果 + 95 条长标题/长歌手合成记录 + 2 条真实本地 WAV 组成，用于验证长文本和滚动/跳转；30 条真实搜索结果的“播放全部”与搜索结果队列另行实测。发布前未把这些合成测试记录留在用户数据中。
+- v0.6.0 覆盖升级只重跑最近的公开 v0.5.0→v0.6.0；v0.3.0/v0.4.0→v0.5.0 链已在 v0.5.0 验证，Room/DataStore schema 未在 v0.6.0 变更，但未再次直接安装 v0.3/v0.4→v0.6。
+- 布局在 WSA 窗口（1280×720dp）、Debug 412dp 窄屏预览和临时 320dpi 紧凑视口上验证；没有实体手机/平板硬件。紧凑横屏下歌词需要滚动正文才能看到，控制条始终固定可见。
 - 没有下载/离线音频缓存、插件、多音源、桌面端歌单同步、评论/MV、音效/EQ。
 
 ## 播放引擎调整（重要）
@@ -116,18 +143,19 @@ YanMusic 的 Android 原生移动端。当前发布 **v0.5.0 预览版**：在�
 
 | 层 | 实现 |
 |---|---|
-| UI | Kotlin + Jetpack Compose Material3；`MusicApp.kt`、`Screens.kt`、`PlayerScreen.kt`、`CoverArt.kt` |
+| UI | Kotlin + Jetpack Compose Material3；`MusicApp.kt`、`Screens.kt`、`PlayerScreen.kt`、`CoverArt.kt`；播放页包含歌词状态/翻译、重试菜单与队列面板 |
 | 页面状态 | `CatalogViewModel` 负责首页榜单、免费可播筛选与搜索分页 |
-| 播放权威 | `PlaybackManager`：队列、模式、取链、自动续播、失败重试、歌词、收藏/最近播放持久化、音频焦点与耳机拔出处理 |
+| 播放权威 | `PlaybackManager`：队列、模式、`playAt`、取链、自动续播、失败重试、歌词加载状态/可取消请求/缓存、收藏/最近播放持久化、音频焦点与耳机拔出处理 |
 | 播放引擎 | `PlatformAudioEngine`：Android `MediaPlayer`，`prepareAsync` + 进度轮询；在线流用 URL，本地曲目把持久化 `content://` URI 交给 `setDataSource(Context, Uri)` |
 | 后台 | `PlaybackService`：前台服务、通知、MediaSession、播放期间的 CPU 锁；不持有第二套队列或播放状态 |
 | 在线数据 | `KugouClient` + `KugouProtocol`：搜索、榜单、歌单、歌词、设备注册、扫码登录、资料查询与权益取链；直连酷狗，不内嵌 Node、不自建中转 |
+| 歌词 | `Lyrics.kt`：KRC 解码（Base64/4 字节/循环 XOR/zlib）、行级时间与翻译对齐、LRC 解析、候选匹配；`LyricCache.kt`：按曲目 80 条/72h/损坏容错/epoch 清理 |
 | 账号 | `AuthManager` + `AuthStore`：可选账号状态、二维码登录轮询、设备注册、登录失效清理；token/设备标识由 Android Keystore AES-GCM 加密保存 |
 | 安全验证 | `KugouVerificationDialog` + `KugouVerificationPolicy`：仅酷狗官方 HTTPS 顶层导航的受限 WebView，无 JS 桥，支持取消、超时与单次重试 |
 | 数据保存 | `LibraryStore` 门面 + `StateRepository`：Room 1 schema 保存曲目、收藏、最近、队列与播放状态；DataStore 1 保存主题/音质；后台按序异步写入，启动同步读取一次；不存播放地址或凭据 |
 | 迁移/恢复 | `LegacySnapshotParser`：逐表读取 v1 SharedPreferences；`StateDatabaseSalvager`：只读逐表抢救损坏库；旧 prefs 保留作回退和下次重试 |
-| 主题 | `Theme.kt`：桌面端色板 + 封面提取的主题色归一化；`CoverArt.kt` 负责封面缓存、取色和沉浸背景 |
-| 实验实现 | `yan-engine-core` / `yan-engine-jni` / `MpvEngine.kt`，不随 v0.5.0 APK 发布 |
+| 主题 | `Theme.kt`：桌面端色板 + 封面提取的主题色归一化；`CoverArt.kt` 负责按位图字节计上限的封面缓存、取色和沉浸背景 |
+| 实验实现 | `yan-engine-core` / `yan-engine-jni` / `MpvEngine.kt`，不随 v0.6.0 APK 发布 |
 
 ### 网络与合规说明
 
@@ -164,25 +192,27 @@ $env:YAN_RELEASE_KEY_PASSWORD = '...'
 
 ### 本次交付
 
-- 产物：[artifacts/YanMusicMobile-v0.5.0.apk](artifacts/YanMusicMobile-v0.5.0.apk)（11,886,392 字节，通用 ABI，含 AndroidX 的 `libandroidx.graphics.path.so` 与 DataStore 1.1.1 的 `libdatastore_shared_counter.so`；不含 libmpv/Rust 原生库）
-- 校验：[artifacts/YanMusicMobile-v0.5.0.apk.sha256](artifacts/YanMusicMobile-v0.5.0.apk.sha256) · `acf16cd43742b9caa5223bf8157df88019c48d18a7a5a0facc88d77721d23519`
-- `applicationId = com.yanmusic.mobile`，`versionCode = 5`，`versionName = 0.5.0`，第一次发布后不再更改标识。
+- 产物：[artifacts/YanMusicMobile-v0.6.0.apk](artifacts/YanMusicMobile-v0.6.0.apk)（11,902,776 字节，通用 ABI，含 AndroidX 的 `libandroidx.graphics.path.so` 与 DataStore 1.1.1 的 `libdatastore_shared_counter.so`；不含 libmpv/Rust 原生库）
+- 校验：[artifacts/YanMusicMobile-v0.6.0.apk.sha256](artifacts/YanMusicMobile-v0.6.0.apk.sha256) · `69c77f4f429d3abf0287f1b28a2e333e449ed5ae5b11e4e67b18c2fa5be5ea7d`
+- `applicationId = com.yanmusic.mobile`，`versionCode = 6`，`versionName = 0.6.0`，第一次发布后不再更改标识。
 - 旧的 `v0.0.1-alpha` 和 `.demo` 技术预发布不继承升级链，需卸载旧包后安装本版。
 
 ## 已验证环境与验证摘要
 
-- WSA `2407.40000.4.0`，Android 13 / API 33，x86_64；宿主窗口 1602×939 横屏。
+- WSA `2407.40000.4.0`，Android 13 / API 33，x86_64；宿主窗口 1602×939（应用窗口约 1280×720dp）。
 - v0.1.0 已验证：首页/搜索/播放/暂停继续/切歌/进度推进/MediaSession/通知与前台服务/后台继续播放/媒体按键/杀进程后恢复队列并暂停；v0.2.0 验证公开歌单与详情、队列操作、预解析、随机历史与 v0.1→v0.2 升级；v0.3.0 验证通知权限全流程、音频焦点抢占与恢复、系统媒体会话控制、CPU 锁、Activity 重建、息屏 32 分钟长播与 v0.2→v0.3 升级。
 - v0.4.0 验证真实二维码登录、设备注册、匿名/登录后免费 128/320/FLAC 取链、实际档位降级、VIP/付费拒绝、退出与登录失效清理、Keystore 密文落盘，以及 v0.3.0 → v0.4.0 覆盖升级；付费权益、真实试听片段与真实 `20028` 验证成功路径未验证，见验证文档。
 - v0.5.0 验证 Room schema 1 与 DataStore 迁移、v0.3.0/v0.4.0 公开包覆盖升级、强杀/冷启动/Android 重启暂停恢复、空队列、单表损坏只重建该表、整库损坏提示、存储写满故障注入、真实 SAF 导入与重启播放、删除文件后不可用标记。详见 [v0.5.0 验证记录](docs/VERIFICATION-v0.5.0.md)。
-- 表格式、逐项证据和命令见 [docs/VERIFICATION-v0.5.0.md](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md) 及 v0.3.0 / v0.2.0 / v0.1.0 旧记录。
-- 单元测试 42 例通过：`KugouClientTest` 7 例、`KugouProtocolTest` 12 例、`StorageMigrationTest` 6 例、`StateRepositoryTest` 2 例、`LibraryStoreFailureTest` 1 例、既有引擎/参数测试 14 例；`lintVitalRelease` 通过。
+- v0.6.0 验证真实 KRC 歌词与翻译（前前前世、Shape of You）、无翻译 KRC（稻香）、无匹配歌词、纯音乐、失败/重试/离线缓存、暂停/继续/seek/切歌与快速切歌不串词、队列移除/清空/跳转/自动定位、`下一首播放`与`播放全部`、127 首队列、混合本地/在线队列、412dp 窄屏与紧凑横屏/宽屏布局，以及 v0.5.0→v0.6.0 公开包覆盖升级。详见 [v0.6.0 验证记录](docs/VERIFICATION-v0.6.0.md)。
+- 表格式、逐项证据和命令见 [docs/VERIFICATION-v0.6.0.md](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md) 及 v0.3.0 / v0.2.0 / v0.1.0 旧记录。
+- 单元测试 61 例通过：`LyricsParserTest` 13 例（KRC 解码/翻译对齐/缺失与错位/候选过滤/简繁与上游 score）、`LyricCacheTest` 6 例（TTL/淘汰/清理/损坏/失败不缓存/键）、`KugouClientTest` 7 例、`KugouProtocolTest` 12 例、`StorageMigrationTest` 6 例、`StateRepositoryTest` 2 例、`LibraryStoreFailureTest` 1 例、既有引擎/参数测试 14 例；`lintVitalRelease` 通过。
 
 ## 文档
 
-- [v0.x 路线图](docs/ROADMAP.md)（含 v0.1.0–v0.5.0 实际实施状态与引擎/会话/登录/存储偏差说明）
+- [v0.x 路线图](docs/ROADMAP.md)（含 v0.1.0–v0.6.0 实际实施状态与引擎/会话/登录/存储/歌词偏差说明）
 - [移动端关键决策记录](docs/DECISIONS.md)
 - [音频焦点测试探针](tools/audio-focus-probe/README.md)（仅本地验证，不随 APK 发布）
+- [v0.6.0 验证记录](docs/VERIFICATION-v0.6.0.md)
 - [v0.5.0 验证记录](docs/VERIFICATION-v0.5.0.md)
 - [v0.4.0 验证记录](docs/VERIFICATION-v0.4.0.md)
 - [v0.3.0 验证记录](docs/VERIFICATION-v0.3.0.md)

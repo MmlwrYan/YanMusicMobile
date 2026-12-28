@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.max
 import kotlin.random.Random
 
@@ -48,6 +49,7 @@ class PlaybackManager(
     private val appContext = context.applicationContext
     private val store = LibraryStore(appContext)
     private val client = KugouClient()
+    private val lyricCache = LyricCache(File(appContext.cacheDir, "lyrics"))
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -89,6 +91,9 @@ class PlaybackManager(
     private var prefetchedLease: StreamLease? = null
     private var prefetchedAtMs = 0L
     private var queueVersion = 0L
+    private var lyricJob: kotlinx.coroutines.Job? = null
+    private var lyricRequestToken = 0L
+    private var lyricTrackKey: String? = null
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var focusRequest: AudioFocusRequest? = null
     private var hasAudioFocus = false
@@ -172,6 +177,7 @@ class PlaybackManager(
         shuffleHistory.clear()
         queueVersion++
         invalidatePrefetch()
+        cancelLyricRequest()
         _state.update {
             it.copy(
                 queue = tracks,
@@ -180,6 +186,7 @@ class PlaybackManager(
                 positionMs = 0L,
                 lyrics = emptyList(),
                 lyricIndex = -1,
+                lyricState = LyricLoadState.IDLE,
                 streamLabel = "",
                 audioParamsLabel = "",
                 lastError = null,
@@ -187,6 +194,22 @@ class PlaybackManager(
         }
         persist()
         loadCurrent(0L, skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
+    }
+
+    /**
+     * 从队列面板跳到指定曲目，保留队列顺序、随机历史与仍然有效的最多一个“下一首播放”标记。
+     * 不再走 playQueue，否则点击队列会把面板里看到的整条队列重建并清掉用户排好的下一首。
+     */
+    fun playAt(index: Int) {
+        val snapshot = _state.value
+        if (index !in snapshot.queue.indices) return
+        if (index != snapshot.currentIndex && snapshot.mode == PlayMode.SHUFFLE) {
+            recordShuffleCurrent()
+        }
+        if (forcedNextIndex != null && forcedNextIndex != index + 1) {
+            forcedNextIndex = null
+        }
+        switchTo(index, skipOnFailure = false, resetFailureBudget = true)
     }
 
     fun togglePlayback() {
@@ -282,6 +305,10 @@ class PlaybackManager(
             )
         }
         store.savePosition(target)
+        val after = _state.value
+        if (after.lyricState == LyricLoadState.LOADING || after.lyricState == LyricLoadState.IDLE) {
+            after.current?.let { startLyricLoad(it, forceRefresh = false) }
+        }
     }
 
     fun seekToFraction(fraction: Float) {
@@ -384,6 +411,7 @@ class PlaybackManager(
         if (queue.isEmpty()) {
             forcedNextIndex = null
             shuffleHistory.clear()
+            cancelLyricRequest()
             _state.update {
                 it.copy(
                     queue = emptyList(),
@@ -392,6 +420,7 @@ class PlaybackManager(
                     durationMs = 0L,
                     lyrics = emptyList(),
                     lyricIndex = -1,
+                    lyricState = LyricLoadState.IDLE,
                     isPlaying = false,
                     isPaused = false,
                     isBuffering = false,
@@ -420,14 +449,26 @@ class PlaybackManager(
         var newIndex = snapshot.currentIndex
         if (removedCurrent) {
             newIndex = index.coerceAtMost(queue.lastIndex)
+            cancelLyricRequest()
         } else if (index < snapshot.currentIndex) {
             newIndex--
         }
-        _state.update { it.copy(queue = queue, currentIndex = newIndex) }
+        _state.update { current ->
+            val updated = current.copy(queue = queue, currentIndex = newIndex)
+            if (removedCurrent) {
+                updated.copy(
+                    durationMs = queue[newIndex].durationMs,
+                    positionMs = 0L,
+                    lyrics = emptyList(),
+                    lyricIndex = -1,
+                    lyricState = LyricLoadState.IDLE,
+                )
+            } else {
+                updated
+            }
+        }
         persist()
         if (removedCurrent) {
-            val track = queue[newIndex]
-            _state.update { it.copy(durationMs = track.durationMs, positionMs = 0L, lyrics = emptyList(), lyricIndex = -1) }
             loadCurrent(0L, skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
         }
     }
@@ -437,6 +478,7 @@ class PlaybackManager(
         shuffleHistory.clear()
         queueVersion++
         invalidatePrefetch()
+        cancelLyricRequest()
         _state.update {
             it.copy(
                 queue = emptyList(),
@@ -445,6 +487,7 @@ class PlaybackManager(
                 durationMs = 0L,
                 lyrics = emptyList(),
                 lyricIndex = -1,
+                lyricState = LyricLoadState.IDLE,
                 isPlaying = false,
                 isPaused = false,
                 isBuffering = false,
@@ -536,6 +579,7 @@ class PlaybackManager(
 
     private fun switchTo(index: Int, skipOnFailure: Boolean, resetFailureBudget: Boolean) {
         val track = _state.value.queue.getOrNull(index) ?: return
+        cancelLyricRequest()
         _state.update {
             it.copy(
                 currentIndex = index,
@@ -543,6 +587,7 @@ class PlaybackManager(
                 durationMs = track.durationMs,
                 lyrics = emptyList(),
                 lyricIndex = -1,
+                lyricState = LyricLoadState.IDLE,
                 streamLabel = "",
                 audioParamsLabel = "",
             )
@@ -559,6 +604,8 @@ class PlaybackManager(
     ) {
         val snapshot = _state.value
         val track = snapshot.current ?: return
+        // 歌词与取链/播放器准备相互独立：网络慢或失败只影响歌词区域。
+        ensureLyricsForCurrent()
         if (!acquireAudioFocus()) {
             // 不能把上一首仍加载着的引擎留给新曲目：切歌发生在焦点暂失期间时，
             // 先清掉旧流，等焦点恢复后从新曲目的暂停位置重新取链。
@@ -597,8 +644,6 @@ class PlaybackManager(
                 durationMs = if (track.durationMs > 0L) track.durationMs else it.durationMs,
                 streamLabel = "",
                 audioParamsLabel = "",
-                lyrics = emptyList(),
-                lyricIndex = -1,
                 lastError = null,
             )
         }
@@ -627,7 +672,6 @@ class PlaybackManager(
                     handleFailure("播放器没有接受这个音频地址", myGeneration)
                     return@launch
                 }
-                loadLyrics(track, myGeneration)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (expired: KugouAuthExpiredException) {
@@ -656,21 +700,139 @@ class PlaybackManager(
         }
     }
 
-    private fun loadLyrics(track: Track, myGeneration: Long) {
+    /** 进入播放页或开始播放时按需加载；已有结果/正在加载/失败均不会自动重发网络请求。 */
+    fun ensureLyricsForCurrent() {
+        val track = _state.value.current ?: return
+        val identity = lyricIdentity(track)
+        if (lyricTrackKey == identity && _state.value.lyricState != LyricLoadState.IDLE) return
+        startLyricLoad(track, forceRefresh = false)
+    }
+
+    /** 用户显式重试：取消旧请求；已有歌词时刷新失败会保留旧歌词，不把页面清空。 */
+    fun retryLyrics() {
+        val track = _state.value.current ?: return
+        startLyricLoad(track, forceRefresh = true)
+    }
+
+    /** 清空全部歌词缓存并重新加载当前曲目；清理后旧请求不能把结果写回缓存。 */
+    fun clearLyricCache() {
+        lyricJob?.cancel()
+        lyricJob = null
+        lyricRequestToken++
+        lyricTrackKey = null
+        _state.update {
+            it.copy(
+                lyrics = emptyList(),
+                lyricIndex = -1,
+                lyricState = LyricLoadState.IDLE,
+            )
+        }
         scope.launch {
-            val lines = try {
+            withContext(Dispatchers.IO) { lyricCache.clear() }
+            if (_state.value.current != null) ensureLyricsForCurrent()
+            emit("歌词缓存已清理")
+        }
+    }
+
+    private fun cancelLyricRequest() {
+        lyricJob?.cancel()
+        lyricJob = null
+        lyricRequestToken++
+        lyricTrackKey = null
+    }
+
+    private fun lyricIdentity(track: Track): String =
+        "${track.id}|${track.hash}|${track.durationMs}|${track.localUri}"
+
+    private fun startLyricLoad(track: Track, forceRefresh: Boolean) {
+        if (_state.value.current?.id != track.id) return
+        lyricJob?.cancel()
+        lyricJob = null
+        val myToken = ++lyricRequestToken
+        val identity = lyricIdentity(track)
+        lyricTrackKey = identity
+        val cacheKey = lyricCache.keyFor(track)
+        if (track.isLocal || cacheKey == null) {
+            _state.update {
+                it.copy(lyrics = emptyList(), lyricIndex = -1, lyricState = LyricLoadState.EMPTY)
+            }
+            return
+        }
+        if (LyricParser.looksLikeInstrumentalTrack(track)) {
+            _state.update {
+                it.copy(lyrics = emptyList(), lyricIndex = -1, lyricState = LyricLoadState.INSTRUMENTAL)
+            }
+            return
+        }
+        val keepLines = _state.value.lyrics
+        _state.update {
+            it.copy(
+                lyrics = keepLines,
+                lyricState = LyricLoadState.LOADING,
+                lyricIndex = if (keepLines.isEmpty()) -1 else KugouClient.activeLyricIndex(keepLines, it.positionMs),
+            )
+        }
+        lyricJob = scope.launch {
+            val epoch = withContext(Dispatchers.IO) { lyricCache.epoch() }
+            if (!forceRefresh) {
+                val cached = withContext(Dispatchers.IO) { lyricCache.get(cacheKey) }
+                if (myToken != lyricRequestToken) return@launch
+                if (cached != null) {
+                    _state.update { current ->
+                        current.copy(
+                            lyrics = cached.lines,
+                            lyricState = cached.state,
+                            lyricIndex = KugouClient.activeLyricIndex(cached.lines, current.positionMs),
+                        )
+                    }
+                    return@launch
+                }
+            }
+            val result = try {
                 withContext(Dispatchers.IO) { client.lyrics(track) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Throwable) {
-                emptyList()
+            } catch (error: Throwable) {
+                Log.w(TAG, "lyrics failed title=${track.title} type=${error.javaClass.simpleName}")
+                if (myToken == lyricRequestToken) {
+                    onLyricsFailure(identity)
+                }
+                return@launch
             }
-            if (myGeneration != generation || _state.value.current?.id != track.id) return@launch
+            if (myToken != lyricRequestToken) return@launch
+            val currentNow = _state.value.current
+            if (currentNow == null || lyricIdentity(currentNow) != identity) return@launch
+            if (result.state == LyricLoadState.LOADED || result.state == LyricLoadState.EMPTY ||
+                result.state == LyricLoadState.INSTRUMENTAL
+            ) {
+                withContext(Dispatchers.IO) {
+                    lyricCache.put(cacheKey, result.state, result.lines, epoch)
+                }
+            }
+            if (myToken != lyricRequestToken) return@launch
+            _state.update { current ->
+                if (current.current?.let(::lyricIdentity) != identity) {
+                    current
+                } else {
+                    current.copy(
+                        lyrics = result.lines,
+                        lyricState = result.state,
+                        lyricIndex = KugouClient.activeLyricIndex(result.lines, current.positionMs),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun onLyricsFailure(identity: String) {
+        val current = _state.value.current
+        if (current == null || lyricIdentity(current) != identity) return
+        if (_state.value.lyrics.isNotEmpty()) {
+            _state.update { it.copy(lyricState = LyricLoadState.LOADED) }
+            emit("歌词刷新失败，已保留当前歌词")
+        } else {
             _state.update {
-                it.copy(
-                    lyrics = lines,
-                    lyricIndex = KugouClient.activeLyricIndex(lines, it.positionMs),
-                )
+                it.copy(lyrics = emptyList(), lyricIndex = -1, lyricState = LyricLoadState.FAILED)
             }
         }
     }
@@ -1116,6 +1278,8 @@ class PlaybackManager(
 
     private fun tick() {
         if (!engine.isReady || !loadedCurrent) return
+        // 暂停时位置不变，不重复写同一份播放状态；恢复播放后下一拍立即追上。
+        if (!_state.value.isPlaying) return
         val duration = engine.durationMs()
         val rawPosition = engine.positionMs().coerceAtLeast(0L)
         val position = if (duration > 0L) rawPosition.coerceAtMost(duration) else rawPosition

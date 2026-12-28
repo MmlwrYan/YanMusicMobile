@@ -45,7 +45,18 @@ enum class PlayMode(val label: String) {
 data class LyricLine(
     val timeMs: Long,
     val text: String,
+    val translation: String = "",
 )
+
+/** 播放页歌词区的运行时状态；不写入 Room，重启后按需重新加载。 */
+enum class LyricLoadState {
+    IDLE,
+    LOADING,
+    LOADED,
+    EMPTY,
+    INSTRUMENTAL,
+    FAILED,
+}
 
 data class PublicPlaylist(
     val specialId: String,
@@ -84,6 +95,7 @@ data class PlayerSnapshot(
     val streamLabel: String = "",
     val lyrics: List<LyricLine> = emptyList(),
     val lyricIndex: Int = -1,
+    val lyricState: LyricLoadState = LyricLoadState.IDLE,
     val audioParamsLabel: String = "",
     val lastError: String? = null,
 ) {

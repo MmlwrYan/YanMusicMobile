@@ -2,13 +2,17 @@ package com.yanmusic.engine.app
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -16,13 +20,19 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class KugouException(message: String) : Exception(message)
 
 private data class TextResponse(
     val body: String,
     val ssaCode: String,
+)
+
+private data class DownloadedLyrics(
+    val content: String,
+    val contentType: Int,
 )
 
 /**
@@ -378,43 +388,173 @@ class KugouClient(
         }
     }
 
-    suspend fun lyrics(track: Track): List<LyricLine> = withContext(Dispatchers.IO) {
-        if (track.hash.isBlank()) return@withContext emptyList()
-        val keyword = URLEncoder.encode(track.title, Charsets.UTF_8.name())
-        val searchUrl = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc" +
-            "&keyword=$keyword&duration=${track.durationMs}&hash=${track.hash}"
-        val root = JSONObject(getText(searchUrl))
-        val candidates = root.optJSONArray("candidates") ?: return@withContext emptyList()
-        if (candidates.length() == 0) return@withContext emptyList()
-
-        var best: JSONObject? = null
-        var bestScore = Long.MAX_VALUE
-        for (i in 0 until candidates.length()) {
-            val c = candidates.optJSONObject(i) ?: continue
-            val song = c.optString("song")
-            val titlePenalty = if (
-                song.isNotBlank() &&
-                (song.contains(track.title, ignoreCase = true) || track.title.contains(song, ignoreCase = true))
-            ) 0L else 1_000_000L
-            val score = titlePenalty + abs(c.optLong("duration", 0L) - track.durationMs)
-            if (score < bestScore) {
-                bestScore = score
-                best = c
+    /**
+     * 按曲目身份搜索歌词并优先取 KRC（含行级翻译），KRC 不可用时回退 LRC。
+     *
+     * 搜索参数同时带标题、酷狗 hash 和歌曲时长；候选还要通过 [LyricMatcher] 的歌手/时长校验，
+     * 宁可不显示歌词也不把错歌或翻唱的歌词贴到当前歌曲。网络错误会抛出，由播放层转成 FAILED，
+     * 不影响音频播放；没有匹配候选则返回 EMPTY/INSTRUMENTAL。
+     */
+    suspend fun lyrics(track: Track): LyricResult = withContext(Dispatchers.IO) {
+        if (track.isLocal || track.hash.isBlank()) {
+            return@withContext LyricResult(LyricLoadState.EMPTY)
+        }
+        if (LyricParser.looksLikeInstrumentalTrack(track)) {
+            return@withContext LyricResult(LyricLoadState.INSTRUMENTAL)
+        }
+        val searchUrl = "https://lyrics.kugou.com/search".toHttpUrl().newBuilder()
+            .addQueryParameter("ver", "1")
+            .addQueryParameter("man", "yes")
+            .addQueryParameter("client", "pc")
+            .addQueryParameter("keyword", track.title)
+            .addQueryParameter("duration", track.durationMs.toString())
+            .addQueryParameter("hash", track.hash)
+            .build()
+        val root = JSONObject(getLyricsText(searchUrl.toString()))
+        if (root.optInt("status", 0) != 200) {
+            throw KugouException("歌词搜索暂时不可用，请稍后重试")
+        }
+        val candidatesJson = root.optJSONArray("candidates") ?: JSONArray()
+        val candidates = buildList {
+            for (i in 0 until candidatesJson.length()) {
+                val item = candidatesJson.optJSONObject(i) ?: continue
+                add(
+                    LyricCandidate(
+                        id = item.optString("id").trim(),
+                        accessKey = item.optString("accesskey").trim(),
+                        song = item.optString("song"),
+                        singer = item.optString("singer"),
+                        durationMs = item.optLong("duration", 0L),
+                        score = item.optInt("score", 0),
+                        krcType = item.optInt("krctype", 0),
+                    ),
+                )
             }
         }
-        val chosen = best ?: return@withContext emptyList()
-        val id = chosen.optString("id")
-        val accessKey = chosen.optString("accesskey")
-        if (id.isBlank() || accessKey.isBlank()) return@withContext emptyList()
+        val ranked = LyricMatcher.select(track, candidates, limit = 3)
+        if (ranked.isEmpty()) {
+            val state = if (LyricParser.looksLikeInstrumentalTrack(track)) {
+                LyricLoadState.INSTRUMENTAL
+            } else {
+                LyricLoadState.EMPTY
+            }
+            return@withContext LyricResult(state)
+        }
 
-        val downloadUrl = "https://lyrics.kugou.com/download?ver=1&client=pc" +
-            "&id=$id&accesskey=$accessKey&fmt=lrc&charset=utf8"
-        val downloaded = JSONObject(getText(downloadUrl))
-        if (downloaded.optInt("status", 0) != 200) return@withContext emptyList()
-        val content = downloaded.optString("content")
-        if (content.isBlank()) return@withContext emptyList()
-        val text = String(Base64.getDecoder().decode(content), Charsets.UTF_8)
-        parseLrc(text)
+        var sawContent = false
+        for (candidate in ranked) {
+            val krc = downloadLyrics(candidate, "krc")
+            if (krc != null && krc.content.isNotBlank()) {
+                sawContent = true
+                val text = if (krc.contentType == 0) {
+                    LyricParser.decodeKrc(krc.content)
+                } else {
+                    decodePlainLyrics(krc.content)
+                }
+                if (text != null) {
+                    val lines = if (krc.contentType == 0) {
+                        LyricParser.parseKrc(text)
+                    } else {
+                        LyricParser.parseLrc(text)
+                    }
+                    val result = resultForLines(lines)
+                    if (result != null) return@withContext result
+                }
+            }
+            val lrc = downloadLyrics(candidate, "lrc")
+            if (lrc != null && lrc.content.isNotBlank()) {
+                sawContent = true
+                val text = decodePlainLyrics(lrc.content)
+                if (text != null) {
+                    val result = resultForLines(LyricParser.parseLrc(text))
+                    if (result != null) return@withContext result
+                }
+            }
+        }
+        LyricResult(if (sawContent) LyricLoadState.FAILED else LyricLoadState.EMPTY)
+    }
+
+    private suspend fun downloadLyrics(candidate: LyricCandidate, format: String): DownloadedLyrics? {
+        val url = "https://lyrics.kugou.com/download".toHttpUrl().newBuilder()
+            .addQueryParameter("ver", "1")
+            .addQueryParameter("client", "pc")
+            .addQueryParameter("id", candidate.id)
+            .addQueryParameter("accesskey", candidate.accessKey)
+            .addQueryParameter("fmt", format)
+            .addQueryParameter("charset", "utf8")
+            .build()
+        val root = JSONObject(getLyricsText(url.toString()))
+        if (root.optInt("status", 0) != 200) {
+            throw KugouException("歌词服务暂时不可用，请稍后重试")
+        }
+        val content = root.optString("content")
+        if (content.isBlank()) return null
+        return DownloadedLyrics(content = content, contentType = root.optInt("contenttype", 0))
+    }
+
+    private fun decodePlainLyrics(content: String): String? {
+        return runCatching {
+            String(Base64.getDecoder().decode(content.trim()), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    private fun resultForLines(lines: List<LyricLine>): LyricResult? {
+        if (lines.isEmpty()) return null
+        return if (LyricParser.isInstrumentalLines(lines)) {
+            LyricResult(LyricLoadState.INSTRUMENTAL)
+        } else {
+            LyricResult(LyricLoadState.LOADED, lines)
+        }
+    }
+
+    /**
+     * 歌词请求使用可取消的 OkHttp enqueue：切歌、重试或 seek 取消旧协程时会同步取消底层 Call，
+     * 而不是让阻塞 IO 在后台继续跑完。
+     */
+    private suspend fun getLyricsText(url: String): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json,text/plain,*/*")
+            .build()
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation {
+                runCatching { call.cancel() }
+            }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!continuation.isActive) return
+                    Log.w("KugouClient", "lyrics request failed host=${request.url.host} type=${e.javaClass.simpleName}")
+                    continuation.resumeWithException(
+                        KugouException("歌词服务连接失败，请检查网络后重试"),
+                    )
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        response.use { result ->
+                            if (!result.isSuccessful) {
+                                if (continuation.isActive) {
+                                    continuation.resumeWithException(
+                                        KugouException("歌词服务暂时不可用（HTTP ${result.code}）"),
+                                    )
+                                }
+                                return
+                            }
+                            val body = result.body?.string().orEmpty()
+                            if (continuation.isActive) continuation.resume(body)
+                        }
+                    } catch (error: Throwable) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(
+                                KugouException("读取歌词响应失败，请稍后重试"),
+                            )
+                        }
+                    }
+                }
+            })
+        }
     }
 
     private fun parseSearchItem(item: JSONObject): Track? {
@@ -792,46 +932,9 @@ class KugouClient(
             }
         }
 
-        private val timeTag = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?]")
+        fun parseLrc(text: String): List<LyricLine> = LyricParser.parseLrc(text)
 
-        fun parseLrc(text: String): List<LyricLine> {
-            val lines = mutableListOf<LyricLine>()
-            for (raw in text.lineSequence()) {
-                val tags = timeTag.findAll(raw).toList()
-                if (tags.isEmpty()) continue
-                val lyric = raw.replace(timeTag, "").trim()
-                if (lyric.isBlank()) continue
-                for (tag in tags) {
-                    val minutes = tag.groupValues[1].toLongOrNull() ?: continue
-                    val seconds = tag.groupValues[2].toLongOrNull() ?: continue
-                    val fraction = tag.groupValues[3]
-                    val millis = when (fraction.length) {
-                        0 -> 0L
-                        1 -> (fraction + "00").toLong()
-                        2 -> (fraction + "0").toLong()
-                        else -> fraction.take(3).toLong()
-                    }
-                    lines += LyricLine((minutes * 60_000L) + (seconds * 1000L) + millis, lyric)
-                }
-            }
-            return lines.sortedBy { it.timeMs }
-        }
-
-        fun activeLyricIndex(lines: List<LyricLine>, positionMs: Long): Int {
-            if (lines.isEmpty()) return -1
-            var low = 0
-            var high = lines.lastIndex
-            var answer = -1
-            while (low <= high) {
-                val mid = (low + high) ushr 1
-                if (lines[mid].timeMs <= positionMs) {
-                    answer = mid
-                    low = mid + 1
-                } else {
-                    high = mid - 1
-                }
-            }
-            return answer
-        }
+        fun activeLyricIndex(lines: List<LyricLine>, positionMs: Long): Int =
+            LyricParser.activeLyricIndex(lines, positionMs)
     }
 }
