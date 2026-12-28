@@ -55,6 +55,53 @@ class KugouClient(
         }
     }
 
+    suspend fun playlists(): List<PublicPlaylist> = withContext(Dispatchers.IO) {
+        val root = JSONObject(getText("https://m.kugou.com/plist/index?json=true"))
+        val info = root.optJSONObject("plist")
+            ?.optJSONObject("list")
+            ?.optJSONArray("info") ?: JSONArray()
+        buildList {
+            for (i in 0 until info.length()) {
+                val item = info.optJSONObject(i) ?: continue
+                val specialId = item.optString("specialid").trim()
+                val name = item.optString("specialname").trim()
+                if (specialId.isBlank() || name.isBlank()) continue
+                val creator = item.optString("nickname").ifBlank {
+                    item.optString("username").ifBlank { item.optString("singername") }
+                }
+                add(
+                    PublicPlaylist(
+                        specialId = specialId,
+                        name = name,
+                        coverUrl = cleanCoverUrl(item.optString("imgurl")),
+                        creator = creator.ifBlank { "酷狗精选" },
+                        intro = item.optString("intro"),
+                        songCount = item.optInt("songcount", 0),
+                        playCount = item.optLong("playcount", 0L),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun playlistSongs(
+        specialId: String,
+        page: Int = 1,
+    ): PlaylistSongsPage = withContext(Dispatchers.IO) {
+        val url = "http://mobilecdn.kugou.com/api/v3/special/song" +
+            "?specialid=$specialId&page=${page.coerceAtLeast(1)}&pagesize=30&version=1"
+        val root = JSONObject(getText(url))
+        val data = root.optJSONObject("data")
+        val info = data?.optJSONArray("info") ?: JSONArray()
+        val tracks = buildList {
+            for (i in 0 until info.length()) {
+                val item = info.optJSONObject(i) ?: continue
+                parsePlaylistSong(item)?.let(::add)
+            }
+        }
+        PlaylistSongsPage(tracks = tracks, total = data?.optInt("total", tracks.size) ?: tracks.size)
+    }
+
     /**
      * 依次尝试用户想要的音质、较低的可用音质；实际档位以 CDN 返回为准。
      */
@@ -159,6 +206,33 @@ class KugouClient(
             id = "kugou:$hash",
             title = title,
             artist = artists.ifBlank { fallbackArtist }.ifBlank { "未知歌手" },
+            album = item.optString("album_name"),
+            durationMs = item.optLong("duration", 0L) * 1000L,
+            hash = hash,
+            highHash = item.optString("320hash").trim().lowercase(),
+            losslessHash = item.optString("sqhash").trim().lowercase(),
+            coverUrl = cleanCoverUrl(unionCover(item)),
+            freeHint = item.optInt("pay_type", 3) == 0 || item.optInt("privilege", 10) == 0,
+        )
+    }
+
+    private fun parsePlaylistSong(item: JSONObject): Track? {
+        val hash = item.optString("hash").trim().lowercase()
+        if (hash.isBlank()) return null
+        val filename = item.optString("filename")
+        val songName = item.optString("songname")
+        val singer = item.optString("singername")
+        val combined = when {
+            songName.isNotBlank() && singer.isNotBlank() -> "$singer - $songName"
+            songName.isNotBlank() -> songName
+            else -> filename
+        }
+        val (artist, title) = splitArtistTitle(combined, singer)
+        if (title.isBlank()) return null
+        return Track(
+            id = "kugou:$hash",
+            title = title,
+            artist = artist.ifBlank { "未知歌手" },
             album = item.optString("album_name"),
             durationMs = item.optLong("duration", 0L) * 1000L,
             hash = hash,

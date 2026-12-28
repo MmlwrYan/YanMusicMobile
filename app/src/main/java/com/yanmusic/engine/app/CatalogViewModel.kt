@@ -58,14 +58,35 @@ class CatalogViewModel : ViewModel() {
         private set
     var search by mutableStateOf(SearchUi())
         private set
+    var playlists by mutableStateOf<List<PublicPlaylist>>(emptyList())
+        private set
+    var playlistsLoading by mutableStateOf(false)
+        private set
+    var playlistsError by mutableStateOf<String?>(null)
+        private set
+    var openedPlaylist by mutableStateOf<PublicPlaylist?>(null)
+        private set
+    var playlistTracks by mutableStateOf<List<Track>>(emptyList())
+        private set
+    var playlistLoading by mutableStateOf(false)
+        private set
+    var playlistError by mutableStateOf<String?>(null)
+        private set
+    var playlistPage by mutableStateOf(0)
+        private set
+    var playlistHasMore by mutableStateOf(false)
+        private set
 
     private var chartJob: Job? = null
     private var freeJob: Job? = null
     private var searchJob: Job? = null
+    private var playlistsJob: Job? = null
+    private var playlistJob: Job? = null
 
     init {
         selectChart(0, force = true)
         loadFreePicks()
+        loadPlaylists()
     }
 
     fun selectChart(index: Int, force: Boolean = false) {
@@ -146,6 +167,81 @@ class CatalogViewModel : ViewModel() {
                 throw cancelled
             } catch (error: Throwable) {
                 search = SearchUi(query = query, loading = false, error = error.message ?: "搜索失败")
+            }
+        }
+    }
+
+    fun loadPlaylists() {
+        playlistsJob?.cancel()
+        playlistsLoading = true
+        playlistsError = null
+        playlistsJob = viewModelScope.launch {
+            try {
+                playlists = client.playlists().take(12)
+                playlistsLoading = false
+                if (playlists.isEmpty()) playlistsError = "暂时没有加载到公开歌单"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                playlistsLoading = false
+                playlistsError = error.message ?: "公开歌单暂时加载失败"
+            }
+        }
+    }
+
+    fun openPlaylist(playlist: PublicPlaylist) {
+        playlistJob?.cancel()
+        openedPlaylist = playlist
+        playlistTracks = emptyList()
+        playlistLoading = false
+        playlistError = null
+        playlistPage = 0
+        playlistHasMore = false
+        loadPlaylistPage(playlist, 1)
+    }
+
+    fun closePlaylist() {
+        playlistJob?.cancel()
+        openedPlaylist = null
+        playlistTracks = emptyList()
+        playlistLoading = false
+        playlistError = null
+        playlistPage = 0
+        playlistHasMore = false
+    }
+
+    fun loadMorePlaylist() {
+        val playlist = openedPlaylist ?: return
+        if (playlistLoading || !playlistHasMore) return
+        loadPlaylistPage(playlist, playlistPage + 1)
+    }
+
+    fun retryPlaylist() {
+        val playlist = openedPlaylist ?: return
+        loadPlaylistPage(playlist, if (playlistPage == 0) 1 else playlistPage + 1)
+    }
+
+    private fun loadPlaylistPage(playlist: PublicPlaylist, page: Int) {
+        playlistJob?.cancel()
+        playlistLoading = true
+        playlistError = null
+        playlistJob = viewModelScope.launch {
+            try {
+                val result = client.playlistSongs(playlist.specialId, page)
+                if (openedPlaylist?.specialId != playlist.specialId) return@launch
+                playlistTracks = if (page == 1) {
+                    result.tracks
+                } else {
+                    (playlistTracks + result.tracks).distinctBy { it.id }
+                }
+                playlistPage = page
+                playlistHasMore = playlistTracks.size < result.total && result.tracks.isNotEmpty()
+                playlistLoading = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                playlistLoading = false
+                playlistError = error.message ?: "歌单歌曲暂时加载失败"
             }
         }
     }

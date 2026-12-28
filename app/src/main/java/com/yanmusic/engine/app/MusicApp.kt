@@ -48,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yanmusic.engine.demo.BuildConfig
@@ -89,8 +91,12 @@ fun MusicApp(
 
     YanMusicTheme(darkTheme = darkTheme, accent = accent) {
         val palette = YanTheme.palette
-        BackHandler(enabled = showPlayer || tab != MusicTab.Home) {
-            if (showPlayer) showPlayer = false else tab = MusicTab.Home
+        BackHandler(enabled = showPlayer || tab != MusicTab.Home || catalog.openedPlaylist != null) {
+            when {
+                showPlayer -> showPlayer = false
+                catalog.openedPlaylist != null -> catalog.closePlaylist()
+                else -> tab = MusicTab.Home
+            }
         }
         Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
             YanBackdrop(
@@ -126,7 +132,10 @@ fun MusicApp(
                                 manager = manager,
                                 catalog = catalog,
                                 tab = tab,
-                                onSelectTab = { tab = it },
+                                onSelectTab = { selected ->
+                                    catalog.closePlaylist()
+                                    tab = selected
+                                },
                                 darkTheme = darkTheme,
                                 onOpenPlayer = { showPlayer = true },
                                 onImportLocal = onImportLocal,
@@ -759,6 +768,7 @@ internal fun YanSongRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     showAlbum: Boolean = false,
+    onMore: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = YanTheme.palette
@@ -815,7 +825,23 @@ internal fun YanSongRow(
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
-        if (trailing != null) {
+        if (onMore != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = formatDuration(track.durationMs),
+                    color = palette.textTertiary,
+                    fontSize = 11.5.sp,
+                )
+                IconButton(onClick = onMore, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "《${track.title}》的更多操作",
+                        tint = palette.textTertiary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+        } else if (trailing != null) {
             trailing()
         } else {
             Text(
@@ -833,6 +859,7 @@ internal fun YanSongCard(
     track: Track,
     current: Boolean,
     playing: Boolean = current,
+    onMore: (() -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -856,6 +883,26 @@ internal fun YanSongCard(
             )
             Box(modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
                 TrackBadges(track, max = 1)
+            }
+            if (onMore != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(palette.chrome.copy(alpha = 0.90f))
+                        .border(1.dp, palette.border.copy(alpha = 0.72f), CircleShape)
+                        .clickable(onClick = onMore),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreHoriz,
+                        contentDescription = "《${track.title}》的更多操作",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
             }
             Box(
                 modifier = Modifier
@@ -906,6 +953,7 @@ internal fun YanSongGrid(
     columns: Int,
     currentId: String?,
     isPlaying: Boolean = false,
+    onMore: ((Track) -> Unit)? = null,
     onPlay: (Int) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -920,6 +968,7 @@ internal fun YanSongGrid(
                         track = track,
                         current = currentId == track.id,
                         playing = isPlaying && currentId == track.id,
+                        onMore = onMore?.let { more -> { more(track) } },
                         onClick = { onPlay(index) },
                         modifier = Modifier.weight(1f),
                     )
@@ -997,4 +1046,154 @@ internal fun formatDuration(ms: Long): String {
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return "%02d:%02d".format(minutes, seconds)
+}
+
+@Composable
+internal fun TrackActionDialog(
+    track: Track?,
+    manager: PlaybackManager,
+    onDismiss: () -> Unit,
+) {
+    if (track == null) return
+    val palette = YanTheme.palette
+    val favorite = manager.library.value.favorites.any { it.id == track.id }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 430.dp)
+                    .fillMaxWidth()
+                    .shadow(24.dp, RoundedCornerShape(22.dp), clip = false)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(palette.elevated)
+                    .border(1.dp, palette.border, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CoverArt(
+                        url = track.coverUrl,
+                        title = track.title,
+                        modifier = Modifier.size(54.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(
+                            text = track.title,
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = track.artist,
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                TrackMenuAction(
+                    icon = Icons.Rounded.PlaylistPlay,
+                    title = "下一首播放",
+                    subtitle = "排在当前歌曲之后，随机模式也优先",
+                    onClick = {
+                        manager.playNext(track)
+                        onDismiss()
+                    },
+                )
+                TrackMenuAction(
+                    icon = Icons.Rounded.QueueMusic,
+                    title = "加入播放队列",
+                    subtitle = "追加到队列末尾",
+                    onClick = {
+                        manager.addToQueue(listOf(track))
+                        onDismiss()
+                    },
+                )
+                TrackMenuAction(
+                    icon = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    title = if (favorite) "取消收藏" else "收藏",
+                    subtitle = if (favorite) "从“我的收藏”移除" else "保存到本机音乐库",
+                    onClick = {
+                        manager.toggleFavorite(track)
+                        onDismiss()
+                    },
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onDismiss)
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "取消",
+                        color = palette.textSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackMenuAction(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(palette.accentSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = palette.accent, modifier = Modifier.size(19.dp))
+        }
+        Column(modifier = Modifier.weight(1f).padding(start = 11.dp)) {
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = subtitle,
+                color = palette.textSecondary,
+                fontSize = 11.5.sp,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = palette.textTertiary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
 }

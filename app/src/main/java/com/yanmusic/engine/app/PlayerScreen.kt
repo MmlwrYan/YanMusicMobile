@@ -651,6 +651,24 @@ private fun QueueOverlay(
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            manager.clearQueue()
+                            onClose()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "清空",
+                        color = Color(0xFFFF8A95),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 GlassIconButton(
                     icon = Icons.Rounded.Close,
                     contentDescription = "收起播放队列",

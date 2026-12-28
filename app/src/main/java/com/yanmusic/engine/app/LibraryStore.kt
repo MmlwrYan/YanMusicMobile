@@ -13,6 +13,7 @@ data class StoredState(
     val mode: PlayMode = PlayMode.LIST_LOOP,
     val quality: AudioQuality = AudioQuality.HIGH,
     val darkTheme: Boolean = false,
+    val forcedNextIndex: Int? = null,
 )
 
 /**
@@ -28,6 +29,7 @@ class LibraryStore(context: Context) {
         val queue = readTracks(KEY_QUEUE)
         val storedIndex = prefs.getInt(KEY_CURRENT_INDEX, -1)
         val index = if (storedIndex in queue.indices) storedIndex else if (queue.isNotEmpty()) 0 else -1
+        val storedForcedNext = prefs.getInt(KEY_FORCED_NEXT, -1)
         return StoredState(
             favorites = favorites,
             recent = recent,
@@ -39,6 +41,7 @@ class LibraryStore(context: Context) {
             quality = runCatching { AudioQuality.valueOf(prefs.getString(KEY_QUALITY, AudioQuality.HIGH.name)!!) }
                 .getOrDefault(AudioQuality.HIGH),
             darkTheme = prefs.getBoolean(KEY_DARK_THEME, false),
+            forcedNextIndex = storedForcedNext.takeIf { it in queue.indices },
         )
     }
 
@@ -49,13 +52,14 @@ class LibraryStore(context: Context) {
             .apply()
     }
 
-    fun savePlayer(snapshot: PlayerSnapshot) {
+    fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int? = null) {
         prefs.edit()
             .putString(KEY_QUEUE, encodeTracks(snapshot.queue))
             .putInt(KEY_CURRENT_INDEX, snapshot.currentIndex)
             .putLong(KEY_POSITION, snapshot.positionMs.coerceAtLeast(0L))
             .putString(KEY_MODE, snapshot.mode.name)
             .putString(KEY_QUALITY, snapshot.quality.name)
+            .putInt(KEY_FORCED_NEXT, forcedNextIndex ?: -1)
             .apply()
     }
 
@@ -88,6 +92,7 @@ class LibraryStore(context: Context) {
         private const val KEY_MODE = "play_mode"
         private const val KEY_QUALITY = "quality"
         private const val KEY_DARK_THEME = "dark_theme"
+        private const val KEY_FORCED_NEXT = "forced_next_index"
 
         fun encodeTracks(tracks: List<Track>): String {
             val array = JSONArray()

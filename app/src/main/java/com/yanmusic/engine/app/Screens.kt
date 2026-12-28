@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -56,7 +57,19 @@ fun HomeScreen(
     onOpenPlayer: () -> Unit,
     onOpenSearch: () -> Unit,
 ) {
+    catalog.openedPlaylist?.let { playlist ->
+        PlaylistDetailScreen(
+            playlist = playlist,
+            catalog = catalog,
+            state = state,
+            manager = manager,
+            horizontalPadding = horizontalPadding,
+            onOpenPlayer = onOpenPlayer,
+        )
+        return
+    }
     val palette = YanTheme.palette
+    var actionTrack by remember { mutableStateOf<Track?>(null) }
     val browse = catalog.browse
     val chart = catalog.charts[browse.selectedChart.coerceIn(0, catalog.charts.lastIndex)]
     val freeTracks = remember(catalog.freePicks) { catalog.freePicks.take(8) }
@@ -65,7 +78,13 @@ fun HomeScreen(
     val greeting = remember { greetingForNow() }
     val hasFreeStatus = catalog.freePicksLoading || catalog.freePicksError != null
     val chartHeaderIndex = 4 + if (hasFreeStatus) 1 else 0
+    val playlistCardWidth = when {
+        columns >= 4 -> 190.dp
+        columns == 3 -> 172.dp
+        else -> 150.dp
+    }
 
+    TrackActionDialog(track = actionTrack, manager = manager, onDismiss = { actionTrack = null })
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -155,6 +174,7 @@ fun HomeScreen(
                     columns = columns,
                     currentId = state.current?.id,
                     isPlaying = state.isPlaying,
+                    onMore = { actionTrack = it },
                     onPlay = { index ->
                         manager.playQueue(freeTracks, index)
                         onOpenPlayer()
@@ -223,6 +243,7 @@ fun HomeScreen(
                     columns = columns,
                     currentId = state.current?.id,
                     isPlaying = state.isPlaying,
+                    onMore = { actionTrack = it },
                     onPlay = { index ->
                         manager.playQueue(browse.tracks, index)
                         onOpenPlayer()
@@ -230,7 +251,343 @@ fun HomeScreen(
                 )
             }
         }
+        item(key = "playlistsTitle") {
+            YanSectionTitle(
+                title = "推荐歌单",
+                subtitle = "来自酷狗精选歌单，点开查看完整曲目",
+            )
+        }
+        if (catalog.playlistsLoading) {
+            item(key = "playlistsLoading") { PlaylistShelfSkeleton(columns) }
+        }
+        catalog.playlistsError?.let { error ->
+            item(key = "playlistsError") {
+                YanInlineMessage(
+                    text = error,
+                    actionLabel = "重试",
+                    onAction = { catalog.loadPlaylists() },
+                )
+            }
+        }
+        if (catalog.playlists.isNotEmpty()) {
+            item(key = "playlistShelf") {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 4.dp),
+                ) {
+                    itemsIndexed(
+                        items = catalog.playlists,
+                        key = { _, playlist -> "playlist:${playlist.specialId}" },
+                    ) { _, playlist ->
+                        YanPlaylistCard(
+                            playlist = playlist,
+                            width = playlistCardWidth,
+                            onClick = { catalog.openPlaylist(playlist) },
+                        )
+                    }
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun PlaylistShelfSkeleton(columns: Int) {
+    val count = minOf(columns, 4).coerceAtLeast(2)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        repeat(count) {
+            Column(modifier = Modifier.weight(1f)) {
+                ShimmerBox(
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                    shape = RoundedCornerShape(16.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                ShimmerBox(modifier = Modifier.fillMaxWidth(0.82f).height(13.dp), shape = CircleShape)
+                Spacer(Modifier.height(6.dp))
+                ShimmerBox(modifier = Modifier.fillMaxWidth(0.52f).height(10.dp), shape = CircleShape)
+            }
+        }
+    }
+}
+
+@Composable
+private fun YanPlaylistCard(
+    playlist: PublicPlaylist,
+    width: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier
+            .width(width)
+            .shadow(if (palette.isDark) 10.dp else 6.dp, shape, clip = false)
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.94f))
+            .border(1.dp, palette.border.copy(alpha = 0.64f), shape)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+    ) {
+        Box {
+            CoverArt(
+                url = playlist.coverUrl,
+                title = playlist.name,
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                shape = RoundedCornerShape(12.dp),
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Headphones,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = formatPlayCount(playlist.playCount),
+                    color = Color.White,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(palette.accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "打开歌单《${playlist.name}》",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = playlist.name,
+            color = palette.textPrimary,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 18.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = playlist.creator,
+            color = palette.textSecondary,
+            fontSize = 11.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 3.dp),
+        )
+    }
+}
+
+@Composable
+private fun PlaylistDetailScreen(
+    playlist: PublicPlaylist,
+    catalog: CatalogViewModel,
+    state: PlayerSnapshot,
+    manager: PlaybackManager,
+    horizontalPadding: androidx.compose.ui.unit.Dp,
+    onOpenPlayer: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    var actionTrack by remember { mutableStateOf<Track?>(null) }
+    val tracks = catalog.playlistTracks
+    TrackActionDialog(track = actionTrack, manager = manager, onDismiss = { actionTrack = null })
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = horizontalPadding,
+            end = horizontalPadding,
+            top = 4.dp,
+            bottom = 24.dp,
+        ),
+    ) {
+        item(key = "playlistDetailHeader") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { catalog.closePlaylist() }) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回推荐页", tint = palette.textPrimary)
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "歌单",
+                    color = palette.textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        item(key = "playlistDetailHero") {
+            PlaylistHeroCard(playlist)
+        }
+        item(key = "playlistDetailSection") {
+            YanSectionTitle(
+                title = "歌单歌曲",
+                subtitle = buildString {
+                    append("${tracks.size} 首")
+                    if (catalog.playlistLoading) append(" · 正在加载…")
+                },
+                actionLabel = if (tracks.isNotEmpty()) "播放全部" else null,
+                onAction = if (tracks.isNotEmpty()) {
+                    {
+                        manager.playQueue(tracks, 0)
+                        onOpenPlayer()
+                    }
+                } else null,
+            )
+        }
+        if (catalog.playlistLoading && tracks.isEmpty()) {
+            item(key = "playlistDetailLoading") { YanLoadingRows(rows = 5) }
+        }
+        catalog.playlistError?.let { error ->
+            item(key = "playlistDetailError") {
+                YanInlineMessage(
+                    text = error,
+                    actionLabel = "重试",
+                    onAction = { catalog.retryPlaylist() },
+                )
+            }
+        }
+        if (!catalog.playlistLoading && catalog.playlistError == null && tracks.isEmpty()) {
+            item(key = "playlistDetailEmpty") {
+                YanInlineMessage("这个歌单暂时没有可显示的歌曲。")
+            }
+        }
+        itemsIndexed(
+            items = tracks,
+            key = { _, track -> "playlistSong:${track.id}" },
+        ) { index, track ->
+            YanSongRow(
+                track = track,
+                current = state.current?.id == track.id,
+                showAlbum = true,
+                onMore = { actionTrack = track },
+                onClick = {
+                    manager.playQueue(tracks, index)
+                    onOpenPlayer()
+                },
+            )
+        }
+        if (tracks.isNotEmpty()) {
+            item(key = "playlistDetailFooter") {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        catalog.playlistLoading -> CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.accent,
+                        )
+                        catalog.playlistHasMore -> YanPillButton(
+                            text = "加载更多",
+                            filled = false,
+                            onClick = { catalog.loadMorePlaylist() },
+                        )
+                        else -> Text("已显示全部歌曲", color = palette.textTertiary, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistHeroCard(playlist: PublicPlaylist) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(20.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(if (palette.isDark) 12.dp else 6.dp, shape, clip = false)
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        palette.accent.copy(alpha = 0.24f),
+                        palette.card.copy(alpha = 0.94f),
+                        palette.secondary.copy(alpha = 0.14f),
+                    ),
+                ),
+            )
+            .border(1.dp, palette.border.copy(alpha = 0.72f), shape)
+            .padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            CoverArt(
+                url = playlist.coverUrl,
+                title = playlist.name,
+                modifier = Modifier.size(132.dp),
+                shape = RoundedCornerShape(16.dp),
+            )
+            Column(modifier = Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(
+                    text = playlist.name,
+                    color = palette.textPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 25.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = playlist.creator,
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 5.dp),
+                )
+                Row(
+                    modifier = Modifier.padding(top = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    YanBadge("${playlist.songCount} 首", palette.accent)
+                    YanBadge("${formatPlayCount(playlist.playCount)} 播放", palette.secondary)
+                }
+                if (playlist.intro.isNotBlank()) {
+                    Text(
+                        text = playlist.intro,
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 9.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatPlayCount(count: Long): String = when {
+    count >= 100_000_000L -> "%.1f亿".format(count / 100_000_000.0)
+    count >= 10_000L -> "%.1f万".format(count / 10_000.0)
+    else -> count.toString()
 }
 
 private fun greetingForNow(): String {
@@ -334,11 +691,13 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val result = catalog.search
     var query by rememberSaveable { mutableStateOf(result.query) }
+    var actionTrack by remember { mutableStateOf<Track?>(null) }
     val runSearch: () -> Unit = {
         focusManager.clearFocus()
         catalog.search(query)
     }
 
+    TrackActionDialog(track = actionTrack, manager = manager, onDismiss = { actionTrack = null })
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -484,6 +843,7 @@ fun SearchScreen(
                         track = track,
                         current = state.current?.id == track.id,
                         showAlbum = true,
+                        onMore = { actionTrack = track },
                         onClick = {
                             manager.playQueue(result.results, index)
                             onOpenPlayer()

@@ -66,9 +66,20 @@ class PlaybackManager(context: Context) {
     private var localDescriptor: ParcelFileDescriptor? = null
     private var loadedAtMs = 0L
     private val engine = PlatformAudioEngine()
+    private var forcedNextIndex: Int? = null
+    private val shuffleHistory = ArrayDeque<Int>()
+    private var endedGeneration = -1L
+    private var prefetchJob: kotlinx.coroutines.Job? = null
+    private var prefetchingTrackId: String? = null
+    private var prefetchedTrackId: String? = null
+    private var prefetchedQuality: AudioQuality? = null
+    private var prefetchedLease: StreamLease? = null
+    private var prefetchedAtMs = 0L
+    private var queueVersion = 0L
 
     init {
         val stored = store.load()
+        forcedNextIndex = stored.forcedNextIndex
         val current = stored.queue.getOrNull(stored.currentIndex)
         _state.value = PlayerSnapshot(
             queue = stored.queue,
@@ -110,6 +121,10 @@ class PlaybackManager(context: Context) {
         if (tracks.isEmpty()) return
         val index = startIndex.coerceIn(0, tracks.lastIndex)
         val track = tracks[index]
+        forcedNextIndex = null
+        shuffleHistory.clear()
+        queueVersion++
+        invalidatePrefetch()
         _state.update {
             it.copy(
                 queue = tracks,
@@ -160,7 +175,24 @@ class PlaybackManager(context: Context) {
             seekToMs(0L)
             return
         }
-        advance(forward = false, auto = false)
+        if (snapshot.mode == PlayMode.SHUFFLE) {
+            var target: Int? = null
+            while (shuffleHistory.isNotEmpty()) {
+                val candidate = shuffleHistory.removeLast()
+                if (candidate in snapshot.queue.indices && candidate != snapshot.currentIndex) {
+                    target = candidate
+                    break
+                }
+            }
+            val resolved = target ?: if (snapshot.queue.size == 1) {
+                0
+            } else {
+                randomIndexExcluding(snapshot.queue.size, snapshot.currentIndex)
+            }
+            switchTo(resolved, skipOnFailure = false, resetFailureBudget = true)
+        } else {
+            advance(forward = false, auto = false)
+        }
     }
 
     fun seekToMs(ms: Long) {
@@ -188,8 +220,14 @@ class PlaybackManager(context: Context) {
     }
 
     fun cycleMode() {
+        val previousMode = _state.value.mode
         val mode = _state.value.mode.next()
         _state.update { it.copy(mode = mode) }
+        if (previousMode != mode) {
+            if (previousMode == PlayMode.SHUFFLE || mode == PlayMode.SHUFFLE) shuffleHistory.clear()
+            queueVersion++
+            invalidatePrefetch()
+        }
         persist()
         emit("播放模式：${mode.label}")
     }
@@ -197,8 +235,46 @@ class PlaybackManager(context: Context) {
     fun cycleQuality() {
         val quality = _state.value.quality.next()
         _state.update { it.copy(quality = quality) }
+        queueVersion++
+        invalidatePrefetch()
         persist()
         emit("音质偏好：${quality.label}（下一首生效）")
+    }
+
+    fun playNext(track: Track) {
+        val snapshot = _state.value
+        if (snapshot.current == null || snapshot.queue.isEmpty()) {
+            playQueue(listOf(track), 0)
+            return
+        }
+        val queue = snapshot.queue.toMutableList()
+        val insertAt = (snapshot.currentIndex + 1).coerceIn(0, queue.size)
+        queue.add(insertAt, track)
+        forcedNextIndex?.let { old ->
+            if (old >= insertAt) forcedNextIndex = old + 1
+        }
+        forcedNextIndex = insertAt
+        remapHistoryForInsert(insertAt)
+        _state.update { it.copy(queue = queue) }
+        queueVersion++
+        invalidatePrefetch()
+        persist()
+        emit("下一首播放：${track.title}")
+    }
+
+    fun addToQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val snapshot = _state.value
+        if (snapshot.current == null || snapshot.queue.isEmpty()) {
+            playQueue(tracks, 0)
+            return
+        }
+        val queue = snapshot.queue + tracks
+        _state.update { it.copy(queue = queue) }
+        queueVersion++
+        invalidatePrefetch()
+        persist()
+        emit("已加入播放队列：${tracks.size} 首")
     }
 
     fun toggleFavorite(track: Track? = _state.value.current) {
@@ -227,10 +303,14 @@ class PlaybackManager(context: Context) {
     fun removeFromQueue(index: Int) {
         val snapshot = _state.value
         if (index !in snapshot.queue.indices) return
+        queueVersion++
+        invalidatePrefetch()
         val queue = snapshot.queue.toMutableList()
         val removedCurrent = index == snapshot.currentIndex
         queue.removeAt(index)
         if (queue.isEmpty()) {
+            forcedNextIndex = null
+            shuffleHistory.clear()
             _state.update {
                 it.copy(
                     queue = emptyList(),
@@ -251,6 +331,19 @@ class PlaybackManager(context: Context) {
             stopPlayback()
             return
         }
+        forcedNextIndex = when (val forced = forcedNextIndex) {
+            null -> null
+            index -> null
+            else -> if (forced > index) forced - 1 else forced
+        }
+        val remappedHistory = ArrayDeque<Int>()
+        for (entry in shuffleHistory) {
+            if (entry == index) continue
+            val next = if (entry > index) entry - 1 else entry
+            if (next in queue.indices) remappedHistory.addLast(next)
+        }
+        shuffleHistory.clear()
+        shuffleHistory.addAll(remappedHistory)
         var newIndex = snapshot.currentIndex
         if (removedCurrent) {
             newIndex = index.coerceAtMost(queue.lastIndex)
@@ -267,6 +360,10 @@ class PlaybackManager(context: Context) {
     }
 
     fun clearQueue() {
+        forcedNextIndex = null
+        shuffleHistory.clear()
+        queueVersion++
+        invalidatePrefetch()
         _state.update {
             it.copy(
                 queue = emptyList(),
@@ -289,6 +386,7 @@ class PlaybackManager(context: Context) {
 
     fun stopPlayback() {
         playJob?.cancel()
+        invalidatePrefetch()
         generation++
         loadedCurrent = false
         currentStream = null
@@ -309,14 +407,27 @@ class PlaybackManager(context: Context) {
             loadCurrent(0L, skipOnFailure = true, resetRetryBudget = true, resetFailureBudget = false)
             return
         }
-        val index = if (snapshot.mode == PlayMode.SHUFFLE) {
-            if (snapshot.queue.size == 1) 0 else randomIndexExcluding(snapshot.queue.size, snapshot.currentIndex)
-        } else if (forward) {
-            (snapshot.currentIndex + 1) % snapshot.queue.size
+        if (forward) {
+            val forced = forcedNextIndex?.takeIf {
+                it in snapshot.queue.indices && it == snapshot.currentIndex + 1
+            }
+            if (forced != null) {
+                if (snapshot.mode == PlayMode.SHUFFLE) recordShuffleCurrent()
+                forcedNextIndex = null
+                switchTo(forced, skipOnFailure = auto, resetFailureBudget = !auto)
+                return
+            }
+            if (snapshot.mode == PlayMode.SHUFFLE) recordShuffleCurrent()
+            val index = if (snapshot.mode == PlayMode.SHUFFLE) {
+                if (snapshot.queue.size == 1) 0 else randomIndexExcluding(snapshot.queue.size, snapshot.currentIndex)
+            } else {
+                (snapshot.currentIndex + 1) % snapshot.queue.size
+            }
+            switchTo(index, skipOnFailure = auto, resetFailureBudget = !auto)
         } else {
-            (snapshot.currentIndex - 1 + snapshot.queue.size) % snapshot.queue.size
+            val index = (snapshot.currentIndex - 1 + snapshot.queue.size) % snapshot.queue.size
+            switchTo(index, skipOnFailure = false, resetFailureBudget = true)
         }
-        switchTo(index, skipOnFailure = auto, resetFailureBudget = !auto)
     }
 
     private fun advanceAfterFailure() {
@@ -325,7 +436,13 @@ class PlaybackManager(context: Context) {
             stopAfterFailure()
             return
         }
-        val index = if (snapshot.mode == PlayMode.SHUFFLE) {
+        val forced = forcedNextIndex?.takeIf {
+            it in snapshot.queue.indices && it == snapshot.currentIndex + 1
+        }
+        val index = if (forced != null) {
+            forcedNextIndex = null
+            forced
+        } else if (snapshot.mode == PlayMode.SHUFFLE) {
             randomIndexExcluding(snapshot.queue.size, snapshot.currentIndex)
         } else {
             (snapshot.currentIndex + 1) % snapshot.queue.size
@@ -358,6 +475,8 @@ class PlaybackManager(context: Context) {
     ) {
         val snapshot = _state.value
         val track = snapshot.current ?: return
+        val prefetched = takeValidPrefetch(track, snapshot.quality)
+        if (prefetched == null) invalidatePrefetch()
         if (resetRetryBudget) urlRetryUsed = false
         if (resetFailureBudget) consecutiveFailures = 0
         currentSkipOnFailure = skipOnFailure
@@ -388,9 +507,14 @@ class PlaybackManager(context: Context) {
         playJob = scope.launch {
             try {
                 val lease = withContext(Dispatchers.IO) {
-                    if (track.isLocal) resolveLocalLease(track) else client.resolve(track, snapshot.quality)
+                    if (track.isLocal) {
+                        resolveLocalLease(track)
+                    } else {
+                        prefetched ?: client.resolve(track, snapshot.quality)
+                    }
                 }
                 if (myGeneration != generation) return@launch
+                if (prefetched != null) Log.i(TAG, "using prefetched stream title=${track.title}")
                 Log.i(TAG, "resolved title=${track.title} label=${leaseLabel(lease, track)}")
                 if (!ensureEngine()) {
                     handleFailure("播放引擎初始化失败", myGeneration)
@@ -645,6 +769,8 @@ class PlaybackManager(context: Context) {
     }
 
     private fun onTrackEnded() {
+        if (endedGeneration == generation) return
+        endedGeneration = generation
         loadedCurrent = false
         val snapshot = _state.value
         if (snapshot.current == null) return
@@ -677,6 +803,7 @@ class PlaybackManager(context: Context) {
                 lyricIndex = lyricIndex,
             )
         }
+        if (position > PREFETCH_AFTER_MS) maybePrefetchNext(position)
     }
 
     private fun refreshAudioParams() {
@@ -695,7 +822,7 @@ class PlaybackManager(context: Context) {
     }
 
     private fun persist() {
-        store.savePlayer(_state.value)
+        store.savePlayer(_state.value, forcedNextIndex)
     }
 
     private fun emit(message: String) {
@@ -715,9 +842,100 @@ class PlaybackManager(context: Context) {
         return index
     }
 
+    private fun recordShuffleCurrent() {
+        val current = _state.value.currentIndex
+        if (current !in _state.value.queue.indices) return
+        shuffleHistory.addLast(current)
+        while (shuffleHistory.size > MAX_SHUFFLE_HISTORY) shuffleHistory.removeFirst()
+    }
+
+    private fun remapHistoryForInsert(insertAt: Int) {
+        if (shuffleHistory.isEmpty()) return
+        val remapped = ArrayDeque<Int>()
+        for (entry in shuffleHistory) {
+            remapped.addLast(if (entry >= insertAt) entry + 1 else entry)
+        }
+        shuffleHistory.clear()
+        shuffleHistory.addAll(remapped)
+    }
+
+    private fun takeValidPrefetch(track: Track, quality: AudioQuality): StreamLease? {
+        val lease = prefetchedLease ?: return null
+        val fresh = prefetchedTrackId == track.id &&
+            prefetchedQuality == quality &&
+            SystemClock.elapsedRealtime() - prefetchedAtMs <= PREFETCH_TTL_MS
+        if (!fresh) return null
+        prefetchedLease = null
+        prefetchedTrackId = null
+        prefetchedQuality = null
+        prefetchedAtMs = 0L
+        prefetchJob = null
+        prefetchingTrackId = null
+        return lease
+    }
+
+    private fun invalidatePrefetch() {
+        prefetchJob?.cancel()
+        prefetchJob = null
+        prefetchingTrackId = null
+        prefetchedTrackId = null
+        prefetchedQuality = null
+        prefetchedLease = null
+        prefetchedAtMs = 0L
+    }
+
+    private fun maybePrefetchNext(positionMs: Long) {
+        if (positionMs < PREFETCH_AFTER_MS || !loadedCurrent) return
+        if (prefetchedLease != null || prefetchingTrackId != null) return
+        val snapshot = _state.value
+        val queue = snapshot.queue
+        if (queue.size <= 1) return
+        val current = snapshot.currentIndex
+        val forced = forcedNextIndex?.takeIf { it in queue.indices && it == current + 1 }
+        val targetIndex = when {
+            forced != null -> forced
+            snapshot.mode == PlayMode.LIST_LOOP -> (current + 1) % queue.size
+            else -> return
+        }
+        if (targetIndex == current) return
+        val track = queue.getOrNull(targetIndex) ?: return
+        if (track.isLocal || track.hash.isBlank()) return
+        val quality = snapshot.quality
+        val version = queueVersion
+        val currentId = snapshot.current?.id
+        val myGeneration = generation
+        prefetchingTrackId = track.id
+        prefetchJob = scope.launch {
+            try {
+                val lease = withContext(Dispatchers.IO) { client.resolve(track, quality) }
+                if (
+                    myGeneration == generation &&
+                    version == queueVersion &&
+                    _state.value.current?.id == currentId &&
+                    _state.value.quality == quality
+                ) {
+                    prefetchedTrackId = track.id
+                    prefetchedQuality = quality
+                    prefetchedLease = lease
+                    prefetchedAtMs = SystemClock.elapsedRealtime()
+                    Log.i(TAG, "prefetched next title=${track.title}")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // 预解析失败不打扰当前播放；真正切歌时会再解析并走正常失败路径。
+            } finally {
+                if (prefetchingTrackId == track.id) prefetchingTrackId = null
+            }
+        }
+    }
+
     companion object {
         private const val MAX_RECENT = 100
         private const val MAX_AUTO_FAILURES = 3
+        private const val MAX_SHUFFLE_HISTORY = 100
+        private const val PREFETCH_AFTER_MS = 8_000L
+        private const val PREFETCH_TTL_MS = 10 * 60 * 1000L
         private const val TAG = "YanPlayback"
 
         private fun redactMpvLog(text: String?): String {

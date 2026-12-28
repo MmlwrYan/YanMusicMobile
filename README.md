@@ -1,12 +1,27 @@
 # YanMusicMobile
 
-YanMusic 的 Android 原生移动端。当前发布 **v0.1.0 预览版**：在线内容只接酷狗单音源，先把“搜到真实歌曲 → 播出声音 → 连续播放 → 锁屏后台可控”这条链路做完整；不包含多音源、插件和离线音频库。
+YanMusic 的 Android 原生移动端。当前发布 **v0.2.0 预览版**：在线内容只接酷狗单音源，先把“搜到真实歌曲 → 播出声音 → 连续播放 → 锁屏后台可控”这条链路做完整；不包含多音源、插件和离线音频库。
 
-> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)；本次在 WSA 中的真实验证记录见 [v0.1.0 验证记录](docs/VERIFICATION-v0.1.0.md)。
+> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)；最新 WSA 真实验证记录见 [v0.2.0 验证记录](docs/VERIFICATION-v0.2.0.md)（上一版见 [v0.1.0 验证记录](docs/VERIFICATION-v0.1.0.md)）。
 
 ![平板横屏首页](docs/screenshots/tablet-home.png)
 
-## v0.1.0 已实现
+## v0.2.0 新增
+
+- **真实公开歌单**：首页新增酷狗推荐歌单货架（真实封面、创建者、播放量），点开进入歌单详情，支持分页加载完整歌曲列表。
+- **完整队列操作**：首页卡片、搜索与歌单列表的“更多”菜单支持“下一首播放”“加入播放队列”“收藏/取消收藏”；队列面板新增“清空”。下一首播放优先于随机模式，队列顺序可见。
+- **随机播放历史**：随机模式下上一首优先回到实际听过的上一首，不再重新随机；移除曲目会重映射或清空历史。
+- **下一首预解析**：当前曲目稳定播放 8 秒后，最多预解析一首下一首（列表循环的下一首或“下一首播放”指定的曲目），10 分钟过期，切歌/队列/音质/模式变化时作废；切歌优先使用预解析结果。
+- **自动续播防重入**：按加载代次去重，加载后立刻结束的曲目走失败重试/跳过上限，不再无限循环。
+- **真实升级验收**：签名 `v0.1.0 → v0.2.0` 覆盖安装通过，versionCode 1→2，队列/最近播放/当前曲目/主题在升级后保留并保持暂停态。
+
+![v0.2 首页推荐歌单](docs/screenshots/v0.2-home-playlists.png)
+
+![v0.2 歌单详情](docs/screenshots/v0.2-playlist-detail.png)
+
+![v0.2 队列覆盖层](docs/screenshots/v0.2-queue.png)
+
+## v0.1.0 已实现的基础
 
 - **真实酷狗曲库**：歌曲搜索（含分页加载）、酷狗实时榜单（TOP500 / 内地榜 / 电音榜），以及从实时搜索里筛出的匿名可播推荐；主路径没有虚构歌曲。
 - **真实在线播放**：逐首取链后流式播放，拿不到所选音质时按酷狗返回的实际档位降级；支持暂停 / 继续、拖动进度、上一首 / 下一首、列表循环 / 单曲循环 / 随机播放和自动续播。
@@ -27,14 +42,14 @@ YanMusic 的 Android 原生移动端。当前发布 **v0.1.0 预览版**：在�
 
 ![手机竖屏播放页](docs/screenshots/phone-player.png)
 
-## v0.1.0 尚未完成 / 已知限制
+## 尚未完成 / 已知限制
 
 - **未做酷狗账号登录、扫码/短信验证、会员与试听权益映射**。目前只保证“此刻匿名取链能成功”的曲目可播；VIP/地区受限曲目会如实失败，不会绕过权益，也不会换源。
 - 登录、账号礼包和完整音质矩阵属于后续 **v0.4.0**；本轮没有用假登录入口占位。
 - 仅在 **WSA 2407（Android 13 / API 33，x86_64）** 真机环境中验证；没有在实体 Android 手机、平板、蓝牙耳机或真实来电场景上跑完硬件矩阵。手机竖屏布局通过调试专用的 412dp 窄屏预览验证，见“验证”一节。
 - 通知栏按钮由系统媒体样式承载，实体/蓝牙媒体按键已实测；通知栏按钮的直接点击、真实耳机拔出广播、系统来电抢占尚未在硬件上逐项验收。
 - 本地导入文件选择器需要人工操作，本轮只验证了代码路径能编译，未在 WSA 完成导入后的出声验收。
-- 尚未实现 Room/DataStore 数据库迁移体系（当前用 SharedPreferences 保存小型 JSON 快照），也没有跨版本升级测试；这些在 v0.5.0 / v0.9.0 继续。
+- 尚未实现 Room/DataStore 数据库迁移体系（当前用 SharedPreferences 保存小型 JSON 快照）；目前只验证了 v0.1.0 → v0.2.0 的覆盖升级，多版本迁移链在 v0.5.0 / v0.9.0 继续。
 - 没有下载/离线音频缓存、插件、多音源、桌面端歌单同步、评论/MV、音效/EQ。
 
 ## 播放引擎调整（重要）
@@ -58,7 +73,7 @@ YanMusic 的 Android 原生移动端。当前发布 **v0.1.0 预览版**：在�
 | 在线数据 | `KugouClient`：搜索、榜单、CDN 取链（签名 key = MD5(hash + `kgcloudv2`)）、歌词；直连酷狗，不内嵌 Node、不自建中转 |
 | 数据保存 | `LibraryStore`：SharedPreferences 中的 JSON 快照，只存曲目身份/展示信息，不存播放地址 |
 | 主题 | `Theme.kt`：桌面端色板 + 封面提取的主题色归一化；`CoverArt.kt` 负责封面缓存、取色和沉浸背景 |
-| 实验实现 | `yan-engine-core` / `yan-engine-jni` / `MpvEngine.kt`，不随 v0.1.0 APK 发布 |
+| 实验实现 | `yan-engine-core` / `yan-engine-jni` / `MpvEngine.kt`，不随 v0.2.0 APK 发布 |
 
 ### 网络与合规说明
 
@@ -94,21 +109,22 @@ $env:YAN_RELEASE_KEY_PASSWORD = '...'
 
 ### 本次交付
 
-- 产物：[artifacts/YanMusicMobile-v0.1.0.apk](artifacts/YanMusicMobile-v0.1.0.apk)（11,250,283 字节，通用 ABI，仅含 AndroidX 自带的 `libandroidx.graphics.path.so`）
-- 校验：[artifacts/YanMusicMobile-v0.1.0.apk.sha256](artifacts/YanMusicMobile-v0.1.0.apk.sha256) · `928cfba9a735874ffdde2cd6779ce9e4fe58eb6b2f116286bb552a53e5dce78b`
-- `applicationId = com.yanmusic.mobile`，`versionCode = 1`，`versionName = 0.1.0`，第一次发布后不再更改标识。
+- 产物：[artifacts/YanMusicMobile-v0.2.0.apk](artifacts/YanMusicMobile-v0.2.0.apk)（11,283,055 字节，通用 ABI，仅含 AndroidX 自带的 `libandroidx.graphics.path.so`）
+- 校验：[artifacts/YanMusicMobile-v0.2.0.apk.sha256](artifacts/YanMusicMobile-v0.2.0.apk.sha256) · `b4c40994de300bdd450da7354f3e5f1d87338f810e1a0d35f58814f936cc78c`
+- `applicationId = com.yanmusic.mobile`，`versionCode = 2`，`versionName = 0.2.0`，第一次发布后不再更改标识。
 - 旧的 `v0.0.1-alpha` 和 `.demo` 技术预发布不继承升级链，需卸载旧包后安装本版。
 
 ## 已验证环境与验证摘要
 
 - WSA `2407.40000.4.0`，Android 13 / API 33，x86_64；宿主窗口 1602×939 横屏。
-- 使用 ADB 安装签名 release APK，启动首页、打开真实搜索、播放推荐曲目、暂停/继续、切歌、进度推进、MediaSession `PLAYING`、通知与前台服务、后台继续播放、媒体按键、杀进程后恢复队列并暂停。
-- 表格式、逐项证据和命令见 [docs/VERIFICATION-v0.1.0.md](docs/VERIFICATION-v0.1.0.md)。
+- v0.1.0 已验证：首页/搜索/播放/暂停继续/切歌/进度推进/MediaSession/通知与前台服务/后台继续播放/媒体按键/杀进程后恢复队列并暂停；v0.2.0 新增验证公开歌单与详情、下一首播放/追加队列/清空、预解析命中、随机历史上一首、v0.1.0→v0.2.0 覆盖升级。
+- 表格式、逐项证据和命令见 [docs/VERIFICATION-v0.2.0.md](docs/VERIFICATION-v0.2.0.md) 与 [docs/VERIFICATION-v0.1.0.md](docs/VERIFICATION-v0.1.0.md)。
 - 单元测试 21 例通过：`KugouClientTest` 7 例 + 既有引擎/参数测试 14 例。
 
 ## 文档
 
-- [v0.x 路线图](docs/ROADMAP.md)（含 v0.1.0 实际实施状态与引擎偏差说明）
+- [v0.x 路线图](docs/ROADMAP.md)（含 v0.1.0/v0.2.0 实际实施状态与引擎偏差说明）
+- [v0.2.0 验证记录](docs/VERIFICATION-v0.2.0.md)
 - [v0.1.0 验证记录](docs/VERIFICATION-v0.1.0.md)
 - [变更记录](CHANGELOG.md)
 

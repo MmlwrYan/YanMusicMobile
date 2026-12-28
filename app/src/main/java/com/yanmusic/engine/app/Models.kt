@@ -43,6 +43,21 @@ data class LyricLine(
     val text: String,
 )
 
+data class PublicPlaylist(
+    val specialId: String,
+    val name: String,
+    val coverUrl: String = "",
+    val creator: String = "",
+    val intro: String = "",
+    val songCount: Int = 0,
+    val playCount: Long = 0L,
+)
+
+data class PlaylistSongsPage(
+    val tracks: List<Track>,
+    val total: Int,
+)
+
 /** 一次取链的结果。它只在本次播放/重试期间有效。 */
 data class StreamLease(
     val url: String,
