@@ -37,8 +37,8 @@ android {
         applicationId = "com.yanmusic.mobile"
         minSdk = 26          // AAudio 需要 26+；libmpv 的 AAudio 输出也要求 26+
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
     }
 

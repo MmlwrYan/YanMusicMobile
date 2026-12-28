@@ -1,7 +1,14 @@
 package com.yanmusic.engine.app
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -76,6 +83,21 @@ class PlaybackManager(context: Context) {
     private var prefetchedLease: StreamLease? = null
     private var prefetchedAtMs = 0L
     private var queueVersion = 0L
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var focusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+    private var ducked = false
+    private var resumeOnFocusGain = false
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        handleAudioFocusChange(change)
+    }
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            emit("音频输出设备已断开，已暂停播放")
+            pauseForSystem()
+        }
+    }
 
     init {
         val stored = store.load()
@@ -105,6 +127,7 @@ class PlaybackManager(context: Context) {
         engine.onBuffering = { buffering ->
             if (loadedCurrent) _state.update { it.copy(isBuffering = buffering) }
         }
+        registerNoisyReceiver()
         scope.launch {
             while (isActive) {
                 tick()
@@ -144,25 +167,50 @@ class PlaybackManager(context: Context) {
 
     fun togglePlayback() {
         val snapshot = _state.value
-        if (snapshot.current == null || snapshot.isBuffering) return
-        if (loadedCurrent) {
-            if (snapshot.isPaused) resumeEngine() else pauseEngine()
-        } else {
-            loadCurrent(resumePosition(snapshot), skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
-        }
+        if (snapshot.current == null) return
+        if (snapshot.isPlaying || snapshot.isBuffering) pauseForSystem() else resumeForSystem()
     }
 
     fun pauseForSystem() {
-        if (loadedCurrent && _state.value.isPlaying) pauseEngine()
+        resumeOnFocusGain = false
+        val snapshot = _state.value
+        if (snapshot.current == null) {
+            abandonAudioFocus()
+            return
+        }
+        if (snapshot.isBuffering && !loadedCurrent) {
+            cancelLoadingAsPaused()
+        } else if (loadedCurrent && (snapshot.isPlaying || snapshot.isBuffering)) {
+            pauseEngineInternal(releaseFocus = false)
+        } else if (!snapshot.isPaused && snapshot.isPlaying) {
+            _state.update { it.copy(isPlaying = false, isPaused = true) }
+        }
+        resetDucking()
+        abandonAudioFocus()
     }
 
     fun resumeForSystem() {
         val snapshot = _state.value
-        if (snapshot.current == null || snapshot.isBuffering) return
+        if (snapshot.current == null || snapshot.isBuffering || snapshot.isPlaying) return
+        if (!acquireAudioFocus()) {
+            emit(
+                if (focusRequest != null && resumeOnFocusGain) {
+                    "音频暂时被其他应用占用，恢复后会自动继续"
+                } else {
+                    AUDIO_FOCUS_UNAVAILABLE
+                },
+            )
+            return
+        }
+        resumeOnFocusGain = false
+        resetDucking()
         if (loadedCurrent && snapshot.isPaused) {
-            resumeEngine()
+            engine.play()
+            _state.update { it.copy(isPaused = false, isPlaying = true) }
         } else if (!loadedCurrent) {
             loadCurrent(resumePosition(snapshot), skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
+        } else {
+            abandonAudioFocus()
         }
     }
 
@@ -385,6 +433,7 @@ class PlaybackManager(context: Context) {
     }
 
     fun stopPlayback() {
+        abandonAudioFocus()
         playJob?.cancel()
         invalidatePrefetch()
         generation++
@@ -475,6 +524,23 @@ class PlaybackManager(context: Context) {
     ) {
         val snapshot = _state.value
         val track = snapshot.current ?: return
+        if (!acquireAudioFocus()) {
+            // 不能把上一首仍加载着的引擎留给新曲目：切歌发生在焦点暂失期间时，
+            // 先清掉旧流，等焦点恢复后从新曲目的暂停位置重新取链。
+            cancelLoadingAsPaused()
+            val message = AUDIO_FOCUS_UNAVAILABLE
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isPaused = true,
+                    isBuffering = false,
+                    lastError = message,
+                )
+            }
+            store.savePosition(_state.value.positionMs)
+            emit(message)
+            return
+        }
         val prefetched = takeValidPrefetch(track, snapshot.quality)
         if (prefetched == null) invalidatePrefetch()
         if (resetRetryBudget) urlRetryUsed = false
@@ -568,17 +634,136 @@ class PlaybackManager(context: Context) {
         return true
     }
 
-    private fun resumeEngine() {
-        if (!loadedCurrent || !engine.isReady) return
-        engine.play()
-        _state.update { it.copy(isPaused = false, isPlaying = true) }
+    private fun pauseEngineInternal(releaseFocus: Boolean) {
+        if (loadedCurrent && engine.isReady) {
+            engine.pause()
+            _state.update { it.copy(isPaused = true, isPlaying = false, isBuffering = false) }
+            store.savePosition(_state.value.positionMs)
+        }
+        resetDucking()
+        if (releaseFocus) abandonAudioFocus()
     }
 
-    private fun pauseEngine() {
-        if (!loadedCurrent || !engine.isReady) return
-        engine.pause()
-        _state.update { it.copy(isPaused = true, isPlaying = false) }
+    /**
+     * 缓冲阶段被暂停（用户操作或焦点被系统收回）时取消当前加载并把可用位置留在暂停态。
+     * 不停止前台服务：暂停后的通知、锁屏和蓝牙媒体键仍要能恢复这一首。
+     */
+    private fun cancelLoadingAsPaused() {
+        playJob?.cancel()
+        generation++
+        invalidatePrefetch()
+        loadedCurrent = false
+        currentStream = null
+        retryPending = false
+        pendingStartMs = 0L
+        engine.stop()
+        engine.release()
+        closeLocalDescriptor()
+        resetDucking()
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                isPaused = true,
+                isBuffering = false,
+                streamLabel = "",
+                audioParamsLabel = "",
+                lastError = null,
+            )
+        }
         store.savePosition(_state.value.positionMs)
+    }
+
+    private fun registerNoisyReceiver() {
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= 33) {
+            appContext.registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            appContext.registerReceiver(noisyReceiver, filter)
+        }
+    }
+
+    /**
+     * 所有继续/开始播放的入口（界面、通知、MediaSession、蓝牙媒体键）都先经过这里。
+     * 临时失焦期间保留原 AudioFocusRequest，等系统发回 GAIN 后再恢复，不会重复申请。
+     */
+    private fun acquireAudioFocus(): Boolean {
+        if (hasAudioFocus) return true
+        if (focusRequest != null) return false
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attributes)
+            .setAcceptsDelayedFocusGain(false)
+            .setOnAudioFocusChangeListener(audioFocusListener)
+            .build()
+        return when (audioManager.requestAudioFocus(request)) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                focusRequest = request
+                hasAudioFocus = true
+                true
+            }
+            else -> {
+                hasAudioFocus = false
+                false
+            }
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        focusRequest = null
+        hasAudioFocus = false
+        resumeOnFocusGain = false
+        resetDucking()
+    }
+
+    private fun resetDucking() {
+        if (!ducked) return
+        ducked = false
+        engine.setVolume(1f)
+    }
+
+    private fun handleAudioFocusChange(change: Int) {
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (focusRequest == null) return
+                hasAudioFocus = true
+                resetDucking()
+                val shouldResume = resumeOnFocusGain
+                resumeOnFocusGain = false
+                if (shouldResume) resumeForSystem()
+                val after = _state.value
+                if (!after.isPlaying && !after.isBuffering) abandonAudioFocus()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val snapshot = _state.value
+                hasAudioFocus = false
+                if (snapshot.isPlaying && loadedCurrent) {
+                    // 只记录“失去焦点的确是正在播放的曲目”，恢复时才允许自动继续。
+                    resumeOnFocusGain = true
+                    pauseEngineInternal(releaseFocus = false)
+                } else if (snapshot.isPlaying || snapshot.isBuffering) {
+                    // 仅在加载/缓冲时被打断：停下当前加载，不承诺自动续播。
+                    pauseForSystem()
+                } else if (focusRequest != null) {
+                    abandonAudioFocus()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (hasAudioFocus && _state.value.isPlaying && loadedCurrent) {
+                    ducked = true
+                    engine.setVolume(DUCK_VOLUME)
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                resumeOnFocusGain = false
+                pauseForSystem()
+            }
+        }
     }
 
     @Synchronized
@@ -653,6 +838,7 @@ class PlaybackManager(context: Context) {
     }
 
     private fun stopAfterFailure() {
+        abandonAudioFocus()
         loadedCurrent = false
         _state.update { it.copy(isPlaying = false, isPaused = false, isBuffering = false, streamLabel = "") }
         store.savePosition(_state.value.positionMs)
@@ -936,6 +1122,8 @@ class PlaybackManager(context: Context) {
         private const val MAX_SHUFFLE_HISTORY = 100
         private const val PREFETCH_AFTER_MS = 8_000L
         private const val PREFETCH_TTL_MS = 10 * 60 * 1000L
+        private const val DUCK_VOLUME = 0.25f
+        private const val AUDIO_FOCUS_UNAVAILABLE = "其他应用正在使用音频，暂时无法播放"
         private const val TAG = "YanPlayback"
 
         private fun redactMpvLog(text: String?): String {

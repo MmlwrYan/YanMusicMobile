@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,8 +17,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.yanmusic.engine.demo.BuildConfig
@@ -27,6 +29,10 @@ import kotlinx.coroutines.withContext
 
 class MusicActivity : ComponentActivity() {
     private lateinit var manager: PlaybackManager
+    private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, MODE_PRIVATE) }
+    private val notificationsEnabled = mutableStateOf(true)
+    private val notificationPermissionMissing = mutableStateOf(false)
+    private val notificationPrompted = mutableStateOf(false)
 
     private val pickAudio = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -34,26 +40,28 @@ class MusicActivity : ComponentActivity() {
         importLocalTracks(uris)
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        refreshNotificationState()
+        if (!granted) {
+            Toast.makeText(
+                this,
+                "通知未开启：通知栏播放控制不可用，播放仍会继续。可在“我的”中重新开启。",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         manager = (application as YanApplication).manager
+        refreshNotificationState()
+        notificationPrompted.value = uiPrefs.getBoolean(KEY_NOTIFICATION_PROMPTED, false)
         setContent {
             val darkTheme by manager.darkTheme.collectAsState()
             val context = LocalContext.current
-            val notificationPermission = androidx.activity.compose.rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.RequestPermission(),
-            ) { /* 拒绝通知权限时播放仍继续，服务与系统仍然可用 */ }
-
-            LaunchedEffect(Unit) {
-                if (
-                    Build.VERSION.SDK_INT >= 33 &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                    PackageManager.PERMISSION_GRANTED
-                ) {
-                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }
             LaunchedEffect(manager) {
                 manager.messages.collect { message ->
                     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -64,7 +72,60 @@ class MusicActivity : ComponentActivity() {
                 darkTheme = darkTheme,
                 onImportLocal = { pickAudio.launch(arrayOf("audio/*")) },
                 phonePreview = BuildConfig.DEBUG && intent?.getBooleanExtra("phone_preview", false) == true,
+                notificationsEnabled = notificationsEnabled.value,
+                notificationPermissionMissing = notificationPermissionMissing.value,
+                notificationPrompted = notificationPrompted.value,
+                onRequestNotificationPermission = ::requestNotificationPermission,
+                onDismissNotificationPrompt = ::dismissNotificationPrompt,
+                onOpenNotificationSettings = ::openNotificationSettings,
             )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshNotificationState()
+    }
+
+    private fun refreshNotificationState() {
+        notificationsEnabled.value = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        notificationPermissionMissing.value = Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun markNotificationPrompted() {
+        if (notificationPrompted.value) return
+        notificationPrompted.value = true
+        uiPrefs.edit().putBoolean(KEY_NOTIFICATION_PROMPTED, true).apply()
+    }
+
+    private fun requestNotificationPermission() {
+        markNotificationPrompted()
+        if (Build.VERSION.SDK_INT < 33) {
+            openNotificationSettings()
+            return
+        }
+        if (
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            refreshNotificationState()
+            return
+        }
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun dismissNotificationPrompt() {
+        markNotificationPrompted()
+    }
+
+    private fun openNotificationSettings() {
+        markNotificationPrompted()
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        runCatching { startActivity(intent) }.onFailure {
+            Toast.makeText(this, "无法打开系统通知设置", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -126,5 +187,10 @@ class MusicActivity : ComponentActivity() {
             durationMs = durationMs,
             localUri = uri.toString(),
         )
+    }
+
+    private companion object {
+        const val UI_PREFS = "yan_music_ui"
+        const val KEY_NOTIFICATION_PROMPTED = "notification_prompted"
     }
 }

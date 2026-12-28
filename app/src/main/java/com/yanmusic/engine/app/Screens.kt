@@ -1204,6 +1204,8 @@ fun MeScreen(
     darkTheme: Boolean,
     horizontalPadding: androidx.compose.ui.unit.Dp,
     onImportLocal: () -> Unit,
+    notificationsEnabled: Boolean,
+    onOpenNotificationSettings: () -> Unit,
 ) {
     val palette = YanTheme.palette
     val current = state.current
@@ -1280,6 +1282,15 @@ fun MeScreen(
                     subtitle = "保留的本地播放能力，不计入在线音源",
                     onClick = onImportLocal,
                 )
+                if (!notificationsEnabled) {
+                    MeDivider()
+                    MeActionRow(
+                        icon = Icons.Rounded.NotificationsOff,
+                        title = "通知栏控制未开启",
+                        subtitle = "通知栏播放/停止按钮不可用，播放仍会继续。点击前往系统设置开启。",
+                        onClick = onOpenNotificationSettings,
+                    )
+                }
             }
         }
         item(key = "diagTitle") {
@@ -1329,7 +1340,7 @@ fun MeScreen(
             Text(
                 text = "YanMusicMobile 是第三方客户端，不是酷狗官方产品。在线曲库、搜索与播放地址来自酷狗公开接口；" +
                     "版权、会员与地区限制由上游决定，应用不会绕过付费权益，也不会自动切换到其他音源。\n\n" +
-                    "本机播放内核：libmpv（经 Rust/JNI） · 当前版本：0.x 预发布",
+                    "本机播放内核：Android MediaPlayer（系统媒体框架） · 当前版本：${BuildConfig.VERSION_NAME}",
                 color = palette.textSecondary,
                 fontSize = 13.sp,
                 lineHeight = 20.sp,

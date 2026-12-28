@@ -106,6 +106,16 @@ class PlatformAudioEngine {
         }
     }
 
+    /**
+     * 供音频焦点抢占时压低音量（CAN_DUCK），不会改动播放状态。
+     * 引擎未准备好时忽略，下一次 prepare 会使用 MediaPlayer 的默认满音量。
+     */
+    fun setVolume(level: Float) {
+        if (!prepared) return
+        val safeLevel = level.coerceIn(0f, 1f)
+        runCatching { player?.setVolume(safeLevel, safeLevel) }
+    }
+
     fun stop() {
         if (prepared) runCatching { player?.stop() }
         prepared = false

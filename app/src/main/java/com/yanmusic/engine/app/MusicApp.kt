@@ -73,11 +73,18 @@ fun MusicApp(
     catalog: CatalogViewModel = viewModel(),
     onImportLocal: () -> Unit,
     phonePreview: Boolean = false,
+    notificationsEnabled: Boolean,
+    notificationPermissionMissing: Boolean,
+    notificationPrompted: Boolean,
+    onRequestNotificationPermission: () -> Unit,
+    onDismissNotificationPrompt: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
 ) {
     val state by manager.state.collectAsState()
     val library by manager.library.collectAsState()
     var tab by rememberSaveable { mutableStateOf(MusicTab.Home) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
+    var showNotificationPrompt by rememberSaveable { mutableStateOf(false) }
     var accent by remember { mutableStateOf(DefaultAccent) }
     val coverUrl = state.current?.coverUrl.orEmpty()
 
@@ -86,6 +93,15 @@ fun MusicApp(
     }
     LaunchedEffect(state.current == null && showPlayer) {
         if (state.current == null) showPlayer = false
+    }
+    LaunchedEffect(
+        notificationPermissionMissing,
+        notificationPrompted,
+        state.isPlaying || state.isBuffering,
+    ) {
+        showNotificationPrompt = notificationPermissionMissing &&
+            !notificationPrompted &&
+            (state.isPlaying || state.isBuffering)
     }
     SystemBarsAppearance(darkTheme)
 
@@ -139,10 +155,24 @@ fun MusicApp(
                                 darkTheme = darkTheme,
                                 onOpenPlayer = { showPlayer = true },
                                 onImportLocal = onImportLocal,
+                                notificationsEnabled = notificationsEnabled,
+                                onOpenNotificationSettings = onOpenNotificationSettings,
                             )
                         }
                     }
                 }
+            }
+            if (showNotificationPrompt) {
+                NotificationPermissionDialog(
+                    onAllow = {
+                        showNotificationPrompt = false
+                        onRequestNotificationPermission()
+                    },
+                    onDismiss = {
+                        showNotificationPrompt = false
+                        onDismissNotificationPrompt()
+                    },
+                )
             }
         }
     }
@@ -172,6 +202,8 @@ private fun RegularShell(
     darkTheme: Boolean,
     onOpenPlayer: () -> Unit,
     onImportLocal: () -> Unit,
+    notificationsEnabled: Boolean,
+    onOpenNotificationSettings: () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -230,6 +262,8 @@ private fun RegularShell(
                                     darkTheme = darkTheme,
                                     horizontalPadding = horizontal,
                                     onImportLocal = onImportLocal,
+                                    notificationsEnabled = notificationsEnabled,
+                                    onOpenNotificationSettings = onOpenNotificationSettings,
                                 )
                             }
                         }
@@ -1046,6 +1080,85 @@ internal fun formatDuration(ms: Long): String {
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return "%02d:%02d".format(minutes, seconds)
+}
+
+@Composable
+private fun NotificationPermissionDialog(
+    onAllow: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(22.dp)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 430.dp)
+                    .fillMaxWidth()
+                    .shadow(24.dp, shape, clip = false)
+                    .clip(shape)
+                    .background(palette.elevated)
+                    .border(1.dp, palette.border, shape)
+                    .padding(18.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(palette.accentSoft),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Text(
+                        text = "开启通知栏控制",
+                        color = palette.textPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 12.dp),
+                    )
+                }
+                Text(
+                    text = "允许通知后，可从通知栏和系统媒体控件暂停、继续、切歌。" +
+                        "拒绝后播放仍会继续，但通知栏的播放/停止按钮不可用；" +
+                        "之后可在“我的”里前往系统设置重新开启。",
+                    color = palette.textSecondary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 21.sp,
+                    modifier = Modifier.padding(top = 13.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    YanPillButton(
+                        text = "暂不",
+                        onClick = onDismiss,
+                        filled = false,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    YanPillButton(
+                        text = "允许通知",
+                        icon = Icons.Rounded.NotificationsActive,
+                        onClick = onAllow,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

@@ -5,19 +5,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.yanmusic.engine.demo.R
 import kotlinx.coroutines.CoroutineScope
@@ -28,50 +24,18 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * 前台媒体服务：持有通知、锁屏媒体会话、音频焦点与耳机拔出处理。
- * 真正的播放状态仍只由 [PlaybackManager] 持有。
+ * 前台媒体服务：持有通知、锁屏媒体会话和播放期间的 CPU 锁。
+ *
+ * 播放、队列、引擎、音频焦点与耳机拔出处理都在进程级的 [PlaybackManager] 中，
+ * 界面、通知和 MediaSession 只发同一套播放意图，不创建第二套播放逻辑。
+ * 暂停时保留低优先级媒体通知和会话（保证锁屏/蓝牙可恢复），但释放音频焦点与 CPU 锁；
+ * 只有用户停止、清空队列或最终播放失败才销毁服务与通知。
  */
 class PlaybackService : Service() {
     private lateinit var manager: PlaybackManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var session: MediaSession
-    private lateinit var audioManager: AudioManager
-    private var focusRequest: AudioFocusRequest? = null
-    private var hasAudioFocus = false
-    private var resumeOnFocusGain = false
-
-    private val noisyReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                resumeOnFocusGain = false
-                manager.pauseForSystem()
-            }
-        }
-    }
-
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        when (change) {
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                hasAudioFocus = true
-                if (resumeOnFocusGain) {
-                    resumeOnFocusGain = false
-                    manager.resumeForSystem()
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                if (manager.state.value.isPlaying) {
-                    resumeOnFocusGain = true
-                    manager.pauseForSystem()
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> Unit
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                hasAudioFocus = false
-                resumeOnFocusGain = false
-                manager.pauseForSystem()
-            }
-        }
-    }
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -88,22 +52,22 @@ class PlaybackService : Service() {
             })
             isActive = true
         }
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        requestAudioFocus()
-        registerNoisyReceiver()
-        startForeground(NOTIFICATION_ID, buildNotification(manager.state.value))
+        startForegroundCompat(buildNotification(manager.state.value))
         scope.launch {
             manager.state.collectLatest { snapshot ->
                 updateMediaSession(snapshot)
                 val notification = buildNotification(snapshot)
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 nm.notify(NOTIFICATION_ID, notification)
+                updateWakeLock(snapshot.isPlaying || snapshot.isBuffering)
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_PLAY -> manager.resumeForSystem()
+            ACTION_PAUSE -> manager.pauseForSystem()
             ACTION_TOGGLE -> manager.togglePlayback()
             ACTION_NEXT -> manager.next()
             ACTION_PREVIOUS -> manager.previous()
@@ -115,12 +79,10 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        resumeOnFocusGain = false
-        if (hasAudioFocus) {
-            focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-            hasAudioFocus = false
-        }
-        runCatching { unregisterReceiver(noisyReceiver) }
+        updateWakeLock(false)
+        wakeLock = null
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
         session.isActive = false
         session.release()
         scope.cancel()
@@ -141,27 +103,35 @@ class PlaybackService : Service() {
         nm.createNotificationChannel(channel)
     }
 
-    private fun requestAudioFocus() {
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(attributes)
-            .setAcceptsDelayedFocusGain(false)
-            .setOnAudioFocusChangeListener(focusListener)
-            .build()
-        focusRequest = request
-        hasAudioFocus = audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    private fun startForegroundCompat(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
     }
 
-    private fun registerNoisyReceiver() {
-        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    /**
+     * CPU 锁只在真正播放或缓冲时持有。暂停、停止、失败、服务销毁都会释放，
+     * 避免息屏后无法继续流媒体，也避免暂停后长期耗电。
+     */
+    private fun updateWakeLock(active: Boolean) {
+        if (active) {
+            if (wakeLock == null) {
+                val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).apply {
+                    setReferenceCounted(false)
+                }
+            }
+            val lock = wakeLock
+            if (lock != null && !lock.isHeld) lock.acquire()
         } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(noisyReceiver, filter)
+            val lock = wakeLock
+            if (lock != null && lock.isHeld) lock.release()
         }
     }
 
@@ -175,17 +145,18 @@ class PlaybackService : Service() {
             snapshot.isPaused -> "已暂停"
             else -> "等待播放"
         }
-        val playOrPause = if (snapshot.isPlaying) {
+        val active = snapshot.isPlaying || snapshot.isBuffering
+        val playOrPause = if (active) {
             Notification.Action.Builder(
                 android.R.drawable.ic_media_pause,
                 "暂停",
-                servicePendingIntent(ACTION_TOGGLE, REQUEST_TOGGLE),
+                servicePendingIntent(ACTION_PAUSE, REQUEST_PAUSE),
             ).build()
         } else {
             Notification.Action.Builder(
                 android.R.drawable.ic_media_play,
                 "播放",
-                servicePendingIntent(ACTION_TOGGLE, REQUEST_TOGGLE),
+                servicePendingIntent(ACTION_PLAY, REQUEST_PLAY),
             ).build()
         }
         val builder = Notification.Builder(this, CHANNEL_ID)
@@ -198,7 +169,8 @@ class PlaybackService : Service() {
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setOngoing(snapshot.isPlaying || snapshot.isBuffering)
+            // 暂停后仍保留会话，只有“停止”或队列清空才移除通知。
+            .setOngoing(snapshot.current != null)
             .addAction(
                 Notification.Action.Builder(
                     android.R.drawable.ic_media_previous,
@@ -286,12 +258,16 @@ class PlaybackService : Service() {
     companion object {
         const val ACTION_START = "com.yanmusic.engine.app.action.START"
         const val ACTION_TOGGLE = "com.yanmusic.engine.app.action.TOGGLE"
+        const val ACTION_PLAY = "com.yanmusic.engine.app.action.PLAY"
+        const val ACTION_PAUSE = "com.yanmusic.engine.app.action.PAUSE"
         const val ACTION_NEXT = "com.yanmusic.engine.app.action.NEXT"
         const val ACTION_PREVIOUS = "com.yanmusic.engine.app.action.PREVIOUS"
         const val ACTION_STOP = "com.yanmusic.engine.app.action.STOP"
         private const val CHANNEL_ID = "yanmusic_playback"
         private const val NOTIFICATION_ID = 1001
-        private const val REQUEST_TOGGLE = 11
+        private const val WAKE_LOCK_TAG = "YanMusic:playback"
+        private const val REQUEST_PLAY = 16
+        private const val REQUEST_PAUSE = 17
         private const val REQUEST_NEXT = 12
         private const val REQUEST_PREVIOUS = 13
         private const val REQUEST_STOP = 14
