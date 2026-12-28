@@ -112,6 +112,8 @@ class LibraryStore(context: Context) {
             .put("coverUrl", track.coverUrl)
             .put("localUri", track.localUri)
             .put("freeHint", track.freeHint)
+            .put("albumId", track.albumId)
+            .put("albumAudioId", track.albumAudioId)
 
         fun decodeTrack(obj: JSONObject): Track? {
             val id = obj.optString("id")
@@ -129,6 +131,8 @@ class LibraryStore(context: Context) {
                 coverUrl = obj.optString("coverUrl"),
                 localUri = obj.optString("localUri"),
                 freeHint = obj.optBoolean("freeHint"),
+                albumId = obj.optString("albumId"),
+                albumAudioId = obj.optString("albumAudioId"),
             )
         }
     }

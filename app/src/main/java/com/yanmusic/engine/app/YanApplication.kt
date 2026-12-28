@@ -5,9 +5,15 @@ import android.app.Application
 class YanApplication : Application() {
     lateinit var manager: PlaybackManager
         private set
+    lateinit var auth: AuthManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
-        manager = PlaybackManager(this)
+        auth = AuthManager(this)
+        manager = PlaybackManager(this, auth)
+        auth.onSessionChanged = {
+            manager.onAccountChanged()
+        }
     }
 }

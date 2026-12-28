@@ -18,6 +18,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -29,6 +31,7 @@ import kotlinx.coroutines.withContext
 
 class MusicActivity : ComponentActivity() {
     private lateinit var manager: PlaybackManager
+    private lateinit var auth: AuthManager
     private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, MODE_PRIVATE) }
     private val notificationsEnabled = mutableStateOf(true)
     private val notificationPermissionMissing = mutableStateOf(false)
@@ -57,18 +60,48 @@ class MusicActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         manager = (application as YanApplication).manager
+        auth = (application as YanApplication).auth
         refreshNotificationState()
         notificationPrompted.value = uiPrefs.getBoolean(KEY_NOTIFICATION_PROMPTED, false)
+        val previewVerification = if (BuildConfig.DEBUG) {
+            intent?.getStringExtra(EXTRA_VERIFICATION_PREVIEW)
+        } else {
+            null
+        }
+        val previewTimeoutMs = if (BuildConfig.DEBUG) {
+            intent?.getLongExtra(EXTRA_VERIFICATION_TIMEOUT_MS, KugouVerificationPolicy.TIMEOUT_MS)
+                ?.coerceIn(2_000L, KugouVerificationPolicy.TIMEOUT_MS)
+                ?: KugouVerificationPolicy.TIMEOUT_MS
+        } else {
+            KugouVerificationPolicy.TIMEOUT_MS
+        }
+        val previewExpireSession = BuildConfig.DEBUG &&
+            intent?.getBooleanExtra(EXTRA_EXPIRE_SESSION_PREVIEW, false) == true
         setContent {
             val darkTheme by manager.darkTheme.collectAsState()
             val context = LocalContext.current
+            var verificationEventId by remember { mutableStateOf(previewVerification) }
+            var verificationTimeoutMs by remember { mutableStateOf(previewTimeoutMs) }
             LaunchedEffect(manager) {
                 manager.messages.collect { message ->
                     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                 }
             }
+            LaunchedEffect(manager) {
+                manager.verificationRequests.collect { eventId ->
+                    verificationTimeoutMs = KugouVerificationPolicy.TIMEOUT_MS
+                    verificationEventId = eventId
+                }
+            }
+            LaunchedEffect(auth) {
+                if (previewExpireSession) auth.debugSimulateExpiredSession()
+                auth.messages.collect { message ->
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                }
+            }
             MusicApp(
                 manager = manager,
+                auth = auth,
                 darkTheme = darkTheme,
                 onImportLocal = { pickAudio.launch(arrayOf("audio/*")) },
                 phonePreview = BuildConfig.DEBUG && intent?.getBooleanExtra("phone_preview", false) == true,
@@ -79,6 +112,17 @@ class MusicActivity : ComponentActivity() {
                 onDismissNotificationPrompt = ::dismissNotificationPrompt,
                 onOpenNotificationSettings = ::openNotificationSettings,
             )
+            verificationEventId?.let { eventId ->
+                KugouVerificationDialog(
+                    eventId = eventId,
+                    timeoutMs = verificationTimeoutMs,
+                    onCancel = { verificationEventId = null },
+                    onRetryOnce = {
+                        verificationEventId = null
+                        manager.retryAfterVerification(eventId)
+                    },
+                )
+            }
         }
     }
 
@@ -192,5 +236,8 @@ class MusicActivity : ComponentActivity() {
     private companion object {
         const val UI_PREFS = "yan_music_ui"
         const val KEY_NOTIFICATION_PROMPTED = "notification_prompted"
+        const val EXTRA_VERIFICATION_PREVIEW = "verification_preview"
+        const val EXTRA_VERIFICATION_TIMEOUT_MS = "verification_timeout_ms"
+        const val EXTRA_EXPIRE_SESSION_PREVIEW = "expire_session_preview"
     }
 }

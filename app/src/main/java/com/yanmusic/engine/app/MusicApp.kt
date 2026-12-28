@@ -1,7 +1,9 @@
 package com.yanmusic.engine.app
 
 import android.app.Activity
+import android.graphics.BitmapFactory
 import android.content.ContextWrapper
+import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -19,6 +21,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,9 +44,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -69,6 +75,7 @@ internal enum class MusicTab(val label: String, val icon: ImageVector) {
 @Composable
 fun MusicApp(
     manager: PlaybackManager,
+    auth: AuthManager,
     darkTheme: Boolean,
     catalog: CatalogViewModel = viewModel(),
     onImportLocal: () -> Unit,
@@ -82,9 +89,11 @@ fun MusicApp(
 ) {
     val state by manager.state.collectAsState()
     val library by manager.library.collectAsState()
+    val authState by auth.state.collectAsState()
     var tab by rememberSaveable { mutableStateOf(MusicTab.Home) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var showNotificationPrompt by rememberSaveable { mutableStateOf(false) }
+    var showLogin by rememberSaveable { mutableStateOf(false) }
     var accent by remember { mutableStateOf(DefaultAccent) }
     val coverUrl = state.current?.coverUrl.orEmpty()
 
@@ -102,6 +111,17 @@ fun MusicApp(
         showNotificationPrompt = notificationPermissionMissing &&
             !notificationPrompted &&
             (state.isPlaying || state.isBuffering)
+    }
+    LaunchedEffect(showLogin) {
+        if (showLogin && authState.qr.phase == QrLoginPhase.IDLE) {
+            auth.startQrLogin()
+        }
+    }
+    LaunchedEffect(authState.qr.phase) {
+        if (authState.qr.phase == QrLoginPhase.SUCCESS) {
+            showLogin = false
+            auth.cancelQrLogin()
+        }
     }
     SystemBarsAppearance(darkTheme)
 
@@ -157,6 +177,14 @@ fun MusicApp(
                                 onImportLocal = onImportLocal,
                                 notificationsEnabled = notificationsEnabled,
                                 onOpenNotificationSettings = onOpenNotificationSettings,
+                                authState = authState,
+                                onLogin = { showLogin = true },
+                                onLogout = { auth.logout() },
+                                onSwitchAccount = {
+                                    auth.logout()
+                                    showLogin = true
+                                },
+                                onRefreshProfile = { auth.refreshProfile() },
                             )
                         }
                     }
@@ -171,6 +199,16 @@ fun MusicApp(
                     onDismiss = {
                         showNotificationPrompt = false
                         onDismissNotificationPrompt()
+                    },
+                )
+            }
+            if (showLogin) {
+                KugouLoginDialog(
+                    state = authState.qr,
+                    onRefresh = { auth.startQrLogin() },
+                    onDismiss = {
+                        showLogin = false
+                        auth.cancelQrLogin()
                     },
                 )
             }
@@ -204,6 +242,11 @@ private fun RegularShell(
     onImportLocal: () -> Unit,
     notificationsEnabled: Boolean,
     onOpenNotificationSettings: () -> Unit,
+    authState: AuthUiState,
+    onLogin: () -> Unit,
+    onLogout: () -> Unit,
+    onSwitchAccount: () -> Unit,
+    onRefreshProfile: () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -264,6 +307,11 @@ private fun RegularShell(
                                     onImportLocal = onImportLocal,
                                     notificationsEnabled = notificationsEnabled,
                                     onOpenNotificationSettings = onOpenNotificationSettings,
+                                    authState = authState,
+                                    onLogin = onLogin,
+                                    onLogout = onLogout,
+                                    onSwitchAccount = onSwitchAccount,
+                                    onRefreshProfile = onRefreshProfile,
                                 )
                             }
                         }
@@ -620,7 +668,8 @@ private fun YanMiniPlayerBar(
             }
             if (!compact) {
                 Text(
-                    text = state.streamLabel.ifBlank { state.quality.label },
+                    // 没有有效流时不能把“音质偏好”当成实际档位展示。
+                    text = state.streamLabel.ifBlank { "未取链" },
                     color = palette.accent,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1080,6 +1129,152 @@ internal fun formatDuration(ms: Long): String {
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return "%02d:%02d".format(minutes, seconds)
+}
+
+@Composable
+private fun KugouLoginDialog(
+    state: QrLoginUiState,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(24.dp)
+    val qrImage = remember(state.imageDataUrl) { decodeQrImage(state.imageDataUrl) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 450.dp)
+                    .fillMaxWidth()
+                    .shadow(24.dp, shape, clip = false)
+                    .clip(shape)
+                    .background(palette.elevated)
+                    .border(1.dp, palette.border, shape)
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(palette.accentSoft),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCode2,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.padding(start = 12.dp)) {
+                        Text(
+                            text = "登录酷狗账号",
+                            color = palette.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "可选 · 不登录也可以匿名播放",
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .padding(top = 18.dp)
+                        .size(232.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        qrImage != null -> Image(
+                            bitmap = qrImage,
+                            contentDescription = "酷狗登录二维码",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().padding(10.dp),
+                        )
+                        state.phase == QrLoginPhase.LOADING -> CircularProgressIndicator(
+                            modifier = Modifier.size(32.dp),
+                            strokeWidth = 3.dp,
+                            color = palette.accent,
+                        )
+                        else -> Text(
+                            text = "二维码暂时不可用",
+                            color = Color(0xFF4D4D55),
+                            fontSize = 12.5.sp,
+                        )
+                    }
+                }
+                Text(
+                    text = state.message.ifBlank {
+                        when (state.phase) {
+                            QrLoginPhase.LOADING -> "正在获取登录二维码…"
+                            QrLoginPhase.WAITING -> "请使用酷狗 App 扫码登录"
+                            QrLoginPhase.SCANNED -> "已扫码，请在酷狗 App 中确认登录"
+                            QrLoginPhase.EXPIRED -> "二维码已过期，请刷新"
+                            QrLoginPhase.ERROR -> "登录暂时不可用，请稍后重试"
+                            else -> ""
+                        }
+                    },
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 14.dp),
+                )
+                Text(
+                    text = "在酷狗 App 中扫码并确认。登录后只使用本账号原本拥有的播放权益；" +
+                        "没有权益的歌曲会如实说明，不会绕过付费限制或切换音源。",
+                    color = palette.textSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 17.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 15.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.phase == QrLoginPhase.EXPIRED || state.phase == QrLoginPhase.ERROR) {
+                        YanPillButton(
+                            text = "刷新二维码",
+                            icon = Icons.Rounded.Refresh,
+                            filled = false,
+                            onClick = onRefresh,
+                        )
+                    }
+                    YanPillButton(
+                        text = "取消",
+                        filled = false,
+                        onClick = onDismiss,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun decodeQrImage(dataUrl: String): androidx.compose.ui.graphics.ImageBitmap? {
+    val comma = dataUrl.indexOf(',')
+    if (comma < 0) return null
+    return runCatching {
+        val bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    }.getOrNull()
 }
 
 @Composable

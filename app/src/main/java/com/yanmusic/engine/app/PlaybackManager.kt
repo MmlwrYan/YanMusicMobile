@@ -41,7 +41,10 @@ import kotlin.random.Random
  *
  * UI 和通知只发意图、收状态；队列、取链、引擎和重试都在这里。播放地址只在一次加载期间有效。
  */
-class PlaybackManager(context: Context) {
+class PlaybackManager(
+    context: Context,
+    private val auth: AuthManager? = null,
+) {
     private val appContext = context.applicationContext
     private val store = LibraryStore(appContext)
     private val client = KugouClient()
@@ -57,6 +60,9 @@ class PlaybackManager(context: Context) {
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages = _messages.asSharedFlow()
 
+    private val _verificationRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val verificationRequests = _verificationRequests.asSharedFlow()
+
     private val _darkTheme = MutableStateFlow(false)
     val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
 
@@ -66,6 +72,7 @@ class PlaybackManager(context: Context) {
     private var currentStream: StreamLease? = null
     private var urlRetryUsed = false
     private var retryPending = false
+    private var verificationRetriedEventId: String? = null
     private var consecutiveFailures = 0
     private var currentSkipOnFailure = false
     private var pendingStartMs = 0L
@@ -449,6 +456,17 @@ class PlaybackManager(context: Context) {
         PlaybackService.stop(appContext)
     }
 
+    /**
+     * 登录、退出或切换账号后调用：保留收藏/队列/当前曲目，但丢弃旧会话下取得的流与
+     * 预解析结果，重新播放时必须按新会话重新判断权益。
+     */
+    fun onAccountChanged() {
+        invalidatePrefetch()
+        if (_state.value.current != null) {
+            stopPlayback()
+        }
+    }
+
     private fun advance(forward: Boolean, auto: Boolean) {
         val snapshot = _state.value
         if (snapshot.queue.isEmpty()) return
@@ -576,7 +594,7 @@ class PlaybackManager(context: Context) {
                     if (track.isLocal) {
                         resolveLocalLease(track)
                     } else {
-                        prefetched ?: client.resolve(track, snapshot.quality)
+                        prefetched ?: resolveTrack(track, snapshot.quality)
                     }
                 }
                 if (myGeneration != generation) return@launch
@@ -596,6 +614,24 @@ class PlaybackManager(context: Context) {
                 loadLyrics(track, myGeneration)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                if (myGeneration == generation) {
+                    auth?.onAuthExpired()
+                    handleFailure(expired.message ?: "登录已失效，请重新扫码登录", myGeneration)
+                }
+            } catch (verification: KugouSongUrlException) {
+                if (myGeneration == generation && verification.failure == SongUrlFailure.VERIFICATION) {
+                    val eventId = verification.verificationEventId
+                    if (!eventId.isNullOrBlank() && eventId != verificationRetriedEventId) {
+                        showVerification(eventId, verification.message ?: "需要完成酷狗安全验证", myGeneration)
+                    } else {
+                        // 验证后只允许重放一次；仍要求验证时不再自动弹页或循环重试。
+                        urlRetryUsed = true
+                        handleFailure("需要完成酷狗安全验证，请稍后重试", myGeneration)
+                    }
+                } else if (myGeneration == generation) {
+                    handleFailure(verification.message ?: "这首歌暂时无法播放", myGeneration)
+                }
             } catch (error: Throwable) {
                 if (myGeneration == generation) {
                     handleFailure(error.message ?: "播放失败", myGeneration)
@@ -623,6 +659,31 @@ class PlaybackManager(context: Context) {
         }
     }
 
+    /**
+     * 酷狗要求安全验证时停止当前加载并请求界面打开受限官方页面。
+     * 这里不自动重试；只有用户在验证页明确选择重试一次后才重新取链。
+     */
+    private fun showVerification(eventId: String, message: String, myGeneration: Long) {
+        if (myGeneration != generation) return
+        retryPending = false
+        stopAfterFailure()
+        _state.update { it.copy(lastError = message) }
+        _messages.tryEmit("需要完成酷狗安全验证")
+        _verificationRequests.tryEmit(eventId)
+    }
+
+    /** 用户在官方验证页选择“已完成，重试一次”后，对当前曲目重放一次取链。 */
+    fun retryAfterVerification(eventId: String) {
+        if (_state.value.current == null || eventId.isBlank()) return
+        verificationRetriedEventId = eventId
+        loadCurrent(
+            startAtMs = 0L,
+            skipOnFailure = false,
+            resetRetryBudget = true,
+            resetFailureBudget = true,
+        )
+    }
+
     private fun ensureEngine(): Boolean {
         if (engine.isReady) return true
         if (!engine.create()) {
@@ -632,6 +693,27 @@ class PlaybackManager(context: Context) {
         }
         Log.i(TAG, "engine ready platform=MediaPlayer")
         return true
+    }
+
+    private suspend fun resolveTrack(track: Track, quality: AudioQuality): StreamLease {
+        val auth = auth ?: return client.resolve(track, quality)
+        val session = auth.sessionSnapshot()
+        val device = if (session == null) {
+            // 匿名播放：设备注册失败时仍走旧的公开取链，登录后的取链不能这样绕回。
+            runCatching { auth.ensureDeviceRegistered() }.getOrNull()
+        } else {
+            try {
+                auth.ensureDeviceRegistered()
+            } catch (expired: KugouAuthExpiredException) {
+                throw expired
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        if (session != null && device?.readyForSongUrl != true) {
+            throw KugouException("设备标识注册失败，暂时无法按账号权益取链，请检查网络后重试")
+        }
+        return client.resolve(track, quality, device?.takeIf { it.readyForSongUrl }, session)
     }
 
     private fun pauseEngineInternal(releaseFocus: Boolean) {
@@ -1093,7 +1175,7 @@ class PlaybackManager(context: Context) {
         prefetchingTrackId = track.id
         prefetchJob = scope.launch {
             try {
-                val lease = withContext(Dispatchers.IO) { client.resolve(track, quality) }
+                val lease = withContext(Dispatchers.IO) { resolveTrack(track, quality) }
                 if (
                     myGeneration == generation &&
                     version == queueVersion &&
@@ -1106,6 +1188,8 @@ class PlaybackManager(context: Context) {
                     prefetchedAtMs = SystemClock.elapsedRealtime()
                     Log.i(TAG, "prefetched next title=${track.title}")
                 }
+            } catch (expired: KugouAuthExpiredException) {
+                auth?.onAuthExpired()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
@@ -1138,7 +1222,8 @@ class PlaybackManager(context: Context) {
                 AudioQuality.HIGH -> "HQ"
                 AudioQuality.LOSSLESS -> "无损"
             }
-            return if (lease.bitRate > 0) "$base · ${lease.bitRate / 1000} kbps" else base
+            val label = if (lease.bitRate > 0) "$base · ${lease.bitRate / 1000} kbps" else base
+            return if (lease.isTrialHint) "$label · 试听片段" else label
         }
 
         private fun audioParamsLabel(params: AudioParams): String {

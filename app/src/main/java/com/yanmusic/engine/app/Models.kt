@@ -26,6 +26,8 @@ data class Track(
     val coverUrl: String = "",
     val localUri: String = "",
     val freeHint: Boolean = false,
+    val albumId: String = "",
+    val albumAudioId: String = "",
 ) {
     val isLocal: Boolean get() = localUri.isNotBlank()
 }

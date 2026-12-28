@@ -1206,6 +1206,11 @@ fun MeScreen(
     onImportLocal: () -> Unit,
     notificationsEnabled: Boolean,
     onOpenNotificationSettings: () -> Unit,
+    authState: AuthUiState,
+    onLogin: () -> Unit,
+    onLogout: () -> Unit,
+    onSwitchAccount: () -> Unit,
+    onRefreshProfile: () -> Unit,
 ) {
     val palette = YanTheme.palette
     val current = state.current
@@ -1233,7 +1238,16 @@ fun MeScreen(
                 modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
             )
         }
-        item(key = "meHero") { ProfileHeroCard(state = state) }
+        item(key = "meHero") {
+            ProfileHeroCard(
+                state = state,
+                authState = authState,
+                onLogin = onLogin,
+                onLogout = onLogout,
+                onSwitchAccount = onSwitchAccount,
+                onRefreshProfile = onRefreshProfile,
+            )
+        }
         item(key = "settingsTitle") {
             YanSectionTitle(title = "播放与外观", subtitle = "和桌面端一致：主题色跟随当前封面")
         }
@@ -1356,9 +1370,17 @@ fun MeScreen(
 }
 
 @Composable
-private fun ProfileHeroCard(state: PlayerSnapshot) {
+private fun ProfileHeroCard(
+    state: PlayerSnapshot,
+    authState: AuthUiState,
+    onLogin: () -> Unit,
+    onLogout: () -> Unit,
+    onSwitchAccount: () -> Unit,
+    onRefreshProfile: () -> Unit,
+) {
     val palette = YanTheme.palette
     val current = state.current
+    val session = authState.session
     val shape = RoundedCornerShape(20.dp)
     Box(
         modifier = Modifier
@@ -1377,47 +1399,137 @@ private fun ProfileHeroCard(state: PlayerSnapshot) {
             .border(1.dp, palette.border.copy(alpha = 0.72f), shape)
             .padding(18.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(62.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(palette.accent, palette.secondary))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Headphones,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp),
-                )
-            }
-            Column(modifier = Modifier.padding(start = 14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "YanMusic Mobile",
-                        color = palette.textPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp,
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!session?.avatarUrl.isNullOrBlank()) {
+                    CoverArt(
+                        url = session.avatarUrl,
+                        title = session.nickname.ifBlank { "酷狗账号" },
+                        modifier = Modifier.size(62.dp),
+                        shape = CircleShape,
                     )
-                    Spacer(Modifier.width(8.dp))
-                    YanBadge("预览版", palette.accent)
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(palette.accent, palette.secondary))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (session == null) Icons.Rounded.Headphones else Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
                 }
-                Text(
-                    text = "酷狗单音源 · 无多音源 · 无插件",
-                    color = palette.textSecondary,
-                    fontSize = 12.5.sp,
-                    modifier = Modifier.padding(top = 5.dp),
-                )
-                Text(
-                    text = if (current == null) "还没有在播放的歌" else "正在听：${current.title}",
-                    color = palette.textTertiary,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+                Column(modifier = Modifier.weight(1f).padding(start = 14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = session?.nickname?.ifBlank { "酷狗账号" } ?: "YanMusic Mobile",
+                            color = palette.textPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        if (session == null) {
+                            YanBadge("未登录", palette.secondary)
+                        } else {
+                            YanBadge(
+                                if (session.vipType > 0) "会员" else "已登录",
+                                if (session.vipType > 0) palette.accent else palette.secondary,
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (session == null) {
+                            "登录可选 · 匿名可播免费曲目"
+                        } else {
+                            "酷狗账号 · ${if (session.vipType > 0) "会员" else "未开通会员"} · 权益以酷狗返回为准"
+                        },
+                        color = palette.textSecondary,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(top = 5.dp),
+                    )
+                    Text(
+                        text = if (current == null) "还没有在播放的歌" else "正在听：${current.title}",
+                        color = palette.textTertiary,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+            if (authState.profileError != null || authState.profileLoading) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (authState.profileLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.accent,
+                        )
+                        Text(
+                            text = "正在获取账号资料…",
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    } else {
+                        Text(
+                            text = authState.profileError.orEmpty(),
+                            color = palette.danger,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (session != null) {
+                            Text(
+                                text = "重试",
+                                color = palette.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable(onClick = onRefreshProfile)
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (session == null) {
+                    YanPillButton(
+                        text = "扫码登录",
+                        icon = Icons.Rounded.Login,
+                        onClick = onLogin,
+                    )
+                } else {
+                    YanPillButton(
+                        text = "切换账号",
+                        icon = Icons.Rounded.SwapHoriz,
+                        filled = false,
+                        onClick = onSwitchAccount,
+                    )
+                    YanPillButton(
+                        text = "退出登录",
+                        icon = Icons.Rounded.Logout,
+                        filled = false,
+                        onClick = onLogout,
+                    )
+                }
             }
         }
     }

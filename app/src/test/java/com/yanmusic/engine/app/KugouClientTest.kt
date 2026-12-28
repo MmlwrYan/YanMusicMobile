@@ -84,6 +84,8 @@ class KugouClientTest {
             losslessHash = "ghi",
             coverUrl = "https://imge.kugou.com/a.jpg",
             freeHint = true,
+            albumId = "966846",
+            albumAudioId = "20505418",
         )
         val encoded = LibraryStore.encodeTrack(track)
         val decoded = LibraryStore.decodeTrack(encoded)!!

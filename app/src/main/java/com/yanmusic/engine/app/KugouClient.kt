@@ -3,8 +3,12 @@ package com.yanmusic.engine.app
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -15,6 +19,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 class KugouException(message: String) : Exception(message)
+
+private data class TextResponse(
+    val body: String,
+    val ssaCode: String,
+)
 
 /**
  * 酷狗单音源的最小直连客户端。
@@ -105,8 +114,19 @@ class KugouClient(
     /**
      * 依次尝试用户想要的音质、较低的可用音质；实际档位以 CDN 返回为准。
      */
-    suspend fun resolve(track: Track, wanted: AudioQuality): StreamLease = withContext(Dispatchers.IO) {
+    suspend fun resolve(
+        track: Track,
+        wanted: AudioQuality,
+        device: KugouDevice? = null,
+        session: KugouSession? = null,
+    ): StreamLease = withContext(Dispatchers.IO) {
         if (track.hash.isBlank()) throw KugouException("这不是一首可播放的在线歌曲")
+        if (device?.readyForSongUrl == true) {
+            return@withContext resolveWithRights(track, wanted, device, session)
+        }
+        if (session != null) {
+            throw KugouException("设备标识尚未注册，暂时无法按账号权益取链")
+        }
         val candidates = when (wanted) {
             AudioQuality.LOSSLESS -> listOfNotNull(
                 track.losslessHash.takeIf { it.isNotBlank() }?.let { it to "flac" },
@@ -124,6 +144,238 @@ class KugouClient(
             if (lease != null) return@withContext lease
         }
         throw KugouException("这首歌暂时没有可用的播放地址，可能需要登录、会员，或已下架")
+    }
+
+    private fun resolveWithRights(
+        track: Track,
+        wanted: AudioQuality,
+        device: KugouDevice,
+        session: KugouSession?,
+    ): StreamLease {
+        val candidates = qualityCandidates(track, wanted)
+        var lastFailure: KugouSongUrlException? = null
+        for (candidate in candidates) {
+            try {
+                val result = requestSongUrl(
+                    device = device,
+                    session = session,
+                    hash = candidate.hash,
+                    quality = candidate.quality,
+                    albumId = track.albumId.toLongOrNull() ?: 0L,
+                    albumAudioId = track.albumAudioId.toLongOrNull() ?: 0L,
+                    freePart = false,
+                    expectedDurationMs = track.durationMs,
+                )
+                val url = result.urls.firstOrNull().orEmpty()
+                if (url.isBlank()) {
+                    lastFailure = KugouSongUrlException(
+                        "这首歌暂时没有可用的播放地址，可能已下架或受版权限制",
+                        SongUrlFailure.UNAVAILABLE,
+                    )
+                    continue
+                }
+                return StreamLease(
+                    url = url,
+                    quality = actualQuality(result.bitRate, result.extName),
+                    bitRate = result.bitRate,
+                    contentType = contentTypeFor(result.extName),
+                    isTrialHint = result.isTrial,
+                )
+            } catch (expired: KugouAuthExpiredException) {
+                throw expired
+            } catch (failure: KugouSongUrlException) {
+                if (failure.failure == SongUrlFailure.VERIFICATION) throw failure
+                lastFailure = failure
+            }
+        }
+        // 完整播放拿不到时才尝试上游的试听部分；只有上游明确标记为非完整音频才接受，
+        // 不把完整文件伪装成“试听”，也不使用试听入口绕过权益。
+        val trial = tryTrial(device, session, track)
+        if (trial != null) return trial
+        if (lastFailure?.failure == SongUrlFailure.VERIFICATION) throw lastFailure
+        throw KugouException(lastFailure?.message ?: "这首歌暂时没有可用的播放地址，可能需要登录、会员，或已下架")
+    }
+
+    internal fun qualityCandidates(track: Track, wanted: AudioQuality): List<QualityCandidate> = when (wanted) {
+        AudioQuality.LOSSLESS -> listOfNotNull(
+            track.losslessHash.takeIf { it.isNotBlank() }?.let { QualityCandidate("flac", it.lowercase()) },
+            track.highHash.takeIf { it.isNotBlank() }?.let { QualityCandidate("320", it.lowercase()) },
+            track.hash.takeIf { it.isNotBlank() }?.let { QualityCandidate("128", it.lowercase()) },
+        )
+        AudioQuality.HIGH -> listOfNotNull(
+            track.highHash.takeIf { it.isNotBlank() }?.let { QualityCandidate("320", it.lowercase()) },
+            track.hash.takeIf { it.isNotBlank() }?.let { QualityCandidate("128", it.lowercase()) },
+        )
+        AudioQuality.STANDARD -> listOf(QualityCandidate("128", track.hash.lowercase()))
+    }.distinctBy { it.hash to it.quality }
+
+    private fun tryTrial(
+        device: KugouDevice,
+        session: KugouSession?,
+        track: Track,
+    ): StreamLease? {
+        val result = try {
+            requestSongUrl(
+                device = device,
+                session = session,
+                hash = track.hash,
+                quality = "128",
+                albumId = track.albumId.toLongOrNull() ?: 0L,
+                albumAudioId = track.albumAudioId.toLongOrNull() ?: 0L,
+                freePart = true,
+                expectedDurationMs = track.durationMs,
+            )
+        } catch (expired: KugouAuthExpiredException) {
+            throw expired
+        } catch (verification: KugouSongUrlException) {
+            if (verification.failure == SongUrlFailure.VERIFICATION) throw verification
+            return null
+        } catch (_: Throwable) {
+            return null
+        }
+        val url = result.urls.firstOrNull().orEmpty()
+        if (!result.isTrial || url.isBlank()) return null
+        return StreamLease(
+            url = url,
+            quality = actualQuality(result.bitRate, result.extName),
+            bitRate = result.bitRate,
+            contentType = contentTypeFor(result.extName),
+            isTrialHint = true,
+        )
+    }
+
+    suspend fun loginQrKey(device: KugouDevice): QrLoginChallenge = withContext(Dispatchers.IO) {
+        val now = nowSeconds()
+        val params = KugouProtocol.qrKeyParams(device, now).apply {
+            put("signature", KugouProtocol.signatureWeb(this))
+        }
+        val root = JSONObject(getText(buildUrl("https://login-user.kugou.com/v2/qrcode", params), protocolHeaders(device, now)))
+        if (root.optInt("status", 0) != 1) {
+            throw KugouException(apiErrorMessage(root, "登录服务暂时不可用，请稍后再试"))
+        }
+        val data = root.optJSONObject("data")
+            ?: throw KugouException("酷狗没有返回登录二维码，请稍后重试")
+        parseQrChallenge(data) ?: throw KugouException("酷狗没有返回登录二维码，请稍后重试")
+    }
+
+    suspend fun pollQrLogin(device: KugouDevice, qrKey: String): QrLoginStatus = withContext(Dispatchers.IO) {
+        val now = nowSeconds()
+        val params = KugouProtocol.qrCheckParams(device, qrKey, now).apply {
+            put("signature", KugouProtocol.signatureWeb(this))
+        }
+        val root = JSONObject(
+            getText(
+                buildUrl("https://login-user.kugou.com/v2/get_userinfo_qrcode", params),
+                protocolHeaders(device, now),
+            ),
+        )
+        if (root.optInt("status", 0) != 1) {
+            throw KugouException(apiErrorMessage(root, "扫码状态检查失败，请稍后重试"))
+        }
+        val data = root.optJSONObject("data")
+            ?: throw KugouException("扫码状态检查失败，请稍后重试")
+        parseQrLoginStatus(data)
+    }
+
+    suspend fun registerDevice(device: KugouDevice, session: KugouSession? = null): String =
+        withContext(Dispatchers.IO) {
+            val now = nowSeconds()
+            val payload = KugouProtocol.registerDevicePayload(device, session)
+            val params = KugouProtocol.registerDeviceQuery(device, session, payload.rsa, now).apply {
+                put("signature", KugouProtocol.signatureAndroid(this, payload.encryptedBody))
+            }
+            val builder = Request.Builder()
+                .url(buildUrl("https://userservice.kugou.com/risk/v2/r_register_dev", params))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .post(payload.encryptedBody.toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+            protocolHeaders(device, now).forEach { (key, value) -> builder.header(key, value) }
+            val bytes = executeBytes(builder.build())
+            val text = runCatching { KugouProtocol.aesCbcDecrypt(bytes, payload.aesKey) }
+                .getOrElse { bytes.toString(Charsets.UTF_8) }
+            val root = runCatching { JSONObject(text) }.getOrNull()
+                ?: throw KugouException("设备注册失败，请稍后再试")
+            if (root.optInt("error_code", 0) == 20018) {
+                throw KugouAuthExpiredException()
+            }
+            if (root.optInt("status", 0) != 1) {
+                throw KugouException(apiErrorMessage(root, "设备注册失败，请稍后再试"))
+            }
+            val dfid = root.optJSONObject("data")?.optString("dfid").orEmpty()
+            if (dfid.isBlank()) throw KugouException("设备注册没有返回有效设备标识，请稍后再试")
+            dfid
+        }
+
+    suspend fun userDetail(device: KugouDevice, session: KugouSession): KugouProfile =
+        withContext(Dispatchers.IO) {
+            val now = nowSeconds()
+            val body = KugouProtocol.userDetailBody(session, now)
+            val params = KugouProtocol.userDetailQuery(device, session, now).apply {
+                put("signature", KugouProtocol.signatureAndroid(this, body))
+            }
+            val builder = Request.Builder()
+                .url(buildUrl("https://gateway.kugou.com/v3/get_my_info", params))
+                .header("x-router", "usercenter.kugou.com")
+                .header("Content-Type", "application/json; charset=utf-8")
+                .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            protocolHeaders(device, now).forEach { (key, value) -> builder.header(key, value) }
+            val root = JSONObject(executeText(builder.build()))
+            if (root.optInt("error_code", 0) == 20018) {
+                throw KugouAuthExpiredException()
+            }
+            if (root.optInt("status", 0) != 1) {
+                throw KugouException(apiErrorMessage(root, "获取账号信息失败，请稍后重试"))
+            }
+            val data = root.optJSONObject("data")
+                ?: throw KugouException("账号信息暂时不可用，请稍后重试")
+            KugouProfile(
+                userId = data.optLong("userid", session.userId),
+                nickname = data.optString("nickname").ifBlank { session.nickname },
+                avatarUrl = cleanCoverUrl(data.optString("pic")).ifBlank { session.avatarUrl },
+                vipType = data.optInt("vip_type", session.vipType),
+            )
+        }
+
+    private fun requestSongUrl(
+        device: KugouDevice,
+        session: KugouSession?,
+        hash: String,
+        quality: String,
+        albumId: Long,
+        albumAudioId: Long,
+        freePart: Boolean,
+        expectedDurationMs: Long,
+    ): SongUrlResult {
+        val now = nowSeconds()
+        val params = KugouProtocol.songUrlParams(
+            device = device,
+            session = session,
+            hash = hash,
+            quality = quality,
+            albumId = albumId,
+            albumAudioId = albumAudioId,
+            freePart = freePart,
+            nowSeconds = now,
+        )
+        val headers = protocolHeaders(device, now) + ("x-router" to "trackercdn.kugou.com")
+        // 概念版取链实际会校验 Android 签名（参考实现的 notSign 字段并未生效）。
+        // 签名覆盖包括 key 在内的全部查询参数，请求体为空。
+        params["signature"] = KugouProtocol.signatureAndroid(params)
+        val builder = Request.Builder()
+            .url(buildUrl("https://gateway.kugou.com/v5/url", params))
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json,text/plain,*/*")
+        headers.forEach { (key, value) -> builder.header(key, value) }
+        val payload = executeTextWithHeaders(builder.build())
+        val root = JSONObject(payload.body)
+        return try {
+            parseSongUrlResult(root, quality, expectedDurationMs, payload.ssaCode)
+        } catch (failure: KugouSongUrlException) {
+            Log.w(
+                "KugouClient",
+                "song url rejected quality=$quality failure=${failure.failure} code=${failure.upstreamCode}",
+            )
+            throw failure
+        }
     }
 
     suspend fun lyrics(track: Track): List<LyricLine> = withContext(Dispatchers.IO) {
@@ -183,6 +435,8 @@ class KugouClient(
             losslessHash = item.optString("sqhash").trim().lowercase(),
             coverUrl = cleanCoverUrl(unionCover(item)),
             freeHint = item.optInt("pay_type", 3) == 0 || item.optInt("privilege", 10) == 0,
+            albumId = item.optString("album_id").trim(),
+            albumAudioId = item.optString("album_audio_id").trim().ifBlank { item.optString("audio_id").trim() },
         )
     }
 
@@ -213,6 +467,8 @@ class KugouClient(
             losslessHash = item.optString("sqhash").trim().lowercase(),
             coverUrl = cleanCoverUrl(unionCover(item)),
             freeHint = item.optInt("pay_type", 3) == 0 || item.optInt("privilege", 10) == 0,
+            albumId = item.optString("album_id").trim(),
+            albumAudioId = item.optString("album_audio_id").trim().ifBlank { item.optString("audio_id").trim() },
         )
     }
 
@@ -240,6 +496,8 @@ class KugouClient(
             losslessHash = item.optString("sqhash").trim().lowercase(),
             coverUrl = cleanCoverUrl(unionCover(item)),
             freeHint = item.optInt("pay_type", 3) == 0 || item.optInt("privilege", 10) == 0,
+            albumId = item.optString("album_id").trim(),
+            albumAudioId = item.optString("album_audio_id").trim().ifBlank { item.optString("audio_id").trim() },
         )
     }
 
@@ -294,23 +552,107 @@ class KugouClient(
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json,text/plain,*/*")
             .build()
+        return executeText(request)
+    }
+
+    private fun executeText(request: Request): String = executeTextWithHeaders(request).body
+
+    private fun executeTextWithHeaders(request: Request): TextResponse {
         try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     throw KugouException("酷狗服务暂时不可用（HTTP ${response.code}）")
                 }
-                return response.body?.string().orEmpty()
+                return TextResponse(
+                    body = response.body?.string().orEmpty(),
+                    ssaCode = response.header("ssa-code").orEmpty().trim(),
+                )
             }
         } catch (e: IOException) {
-            val host = url.substringAfter("://").substringBefore("/")
-            Log.w("KugouClient", "request failed host=$host type=${e.javaClass.simpleName} message=${e.message}")
+            val host = request.url.host
+            Log.w("KugouClient", "request failed host=$host type=${e.javaClass.simpleName}")
             throw KugouException("网络连接失败，请检查网络后重试")
         }
+    }
+
+    private fun executeBytes(request: Request): ByteArray {
+        try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw KugouException("酷狗服务暂时不可用（HTTP ${response.code}）")
+                }
+                return response.body?.bytes() ?: ByteArray(0)
+            }
+        } catch (e: IOException) {
+            val host = request.url.host
+            Log.w("KugouClient", "request failed host=$host type=${e.javaClass.simpleName}")
+            throw KugouException("网络连接失败，请检查网络后重试")
+        }
+    }
+
+    private fun getText(url: HttpUrl, headers: Map<String, String>): String {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json,text/plain,*/*")
+        headers.forEach { (key, value) -> builder.header(key, value) }
+        return executeText(builder.build())
+    }
+
+    private fun buildUrl(base: String, params: Map<String, String>): HttpUrl {
+        val builder = base.toHttpUrl().newBuilder()
+        params.forEach { (key, value) -> builder.addQueryParameter(key, value) }
+        return builder.build()
+    }
+
+    private fun protocolHeaders(device: KugouDevice, nowSeconds: Long): Map<String, String> = mapOf(
+        "User-Agent" to REFERENCE_USER_AGENT,
+        "dfid" to device.dfid.ifBlank { "-" },
+        "clienttime" to nowSeconds.toString(),
+        "mid" to device.mid,
+        "kg-rc" to "1",
+        "kg-thash" to "5d816a0",
+        "kg-rec" to "1",
+        "kg-rf" to "B9EDA08A64250DEFFBCADDEE00F8F25F",
+    )
+
+    private fun nowSeconds(): Long = System.currentTimeMillis() / 1000L
+
+    private fun apiErrorMessage(root: JSONObject, fallback: String): String = when (root.optInt("error_code", 0)) {
+        20018 -> "登录已失效，请重新扫码登录"
+        20028 -> "需要完成酷狗安全验证"
+        35104 -> "这首歌需要会员或购买权益，当前账号暂时无法播放"
+        31863 -> "当前账号暂时无法播放所请求的音质，可能需要会员或购买权益"
+        else -> fallback
+    }
+
+    private fun qualityDisplayName(quality: String): String = when (quality) {
+        "flac" -> "无损"
+        "320" -> "HQ"
+        else -> "标准"
+    }
+
+    private fun actualQuality(bitRate: Int, extName: String): AudioQuality {
+        val ext = extName.lowercase()
+        return when {
+            ext == "flac" || bitRate >= 700_000 -> AudioQuality.LOSSLESS
+            bitRate >= 200_000 -> AudioQuality.HIGH
+            else -> AudioQuality.STANDARD
+        }
+    }
+
+    private fun contentTypeFor(extName: String): String = when (extName.lowercase()) {
+        "flac" -> "audio/flac"
+        "mp3" -> "audio/mpeg"
+        "m4a" -> "audio/mp4"
+        else -> "audio/*"
     }
 
     companion object {
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; YanMusic) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+        private const val REFERENCE_USER_AGENT =
+            "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
@@ -322,6 +664,112 @@ class KugouClient(
         fun md5Hex(text: String): String {
             val digest = MessageDigest.getInstance("MD5").digest(text.toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        internal fun parseQrChallenge(data: JSONObject): QrLoginChallenge? {
+            val key = data.optString("qrcode").ifBlank { data.optString("key") }
+            val image = data.optString("qrcode_img")
+            if (key.isBlank() || !image.startsWith("data:image/")) return null
+            return QrLoginChallenge(key = key, imageDataUrl = image)
+        }
+
+        internal fun parseQrLoginStatus(data: JSONObject): QrLoginStatus = QrLoginStatus(
+            status = data.optInt("status", -1),
+            token = data.optString("token"),
+            userId = data.optLong("userid", 0L),
+            nickname = data.optString("nickname").ifBlank { data.optString("userName") },
+            avatarUrl = cleanCoverUrl(data.optString("pic")),
+            vipType = data.optInt("vip_type", 0),
+        )
+
+        /**
+         * 把酷狗取链响应统一映射成权益/登录/验证/不可用失败或一次可用流。
+         * 只有上游明确标记非完整音频、或返回时长短于曲目时长时，才允许标成试听片段。
+         */
+        internal fun parseSongUrlResult(
+            root: JSONObject,
+            quality: String,
+            expectedDurationMs: Long,
+            ssaCode: String = "",
+        ): SongUrlResult {
+            val errorCode = upstreamErrorCode(root)
+            val qualityLabel = when (quality) {
+                "flac" -> "无损"
+                "320" -> "HQ"
+                else -> "标准"
+            }
+            val verificationEventId = ssaCode.ifBlank {
+                root.optString("eventid").ifBlank { root.optString("ssaCode") }
+            }.trim().takeIf { it.isNotBlank() }
+            when (errorCode) {
+                0 -> Unit
+                20018 -> throw KugouAuthExpiredException()
+                20028 -> throw KugouSongUrlException(
+                    "需要完成酷狗安全验证",
+                    SongUrlFailure.VERIFICATION,
+                    errorCode,
+                    verificationEventId,
+                )
+                35104 -> throw KugouSongUrlException(
+                    "这首歌需要会员或购买权益，当前账号暂时无法播放",
+                    SongUrlFailure.RIGHTS,
+                    errorCode,
+                )
+                31863 -> throw KugouSongUrlException(
+                    "当前账号暂时无法播放$qualityLabel 音质，可能需要会员或购买权益",
+                    SongUrlFailure.RIGHTS,
+                    errorCode,
+                )
+                20006 -> throw KugouSongUrlException(
+                    "酷狗服务校验未通过，请稍后重试",
+                    SongUrlFailure.UNAVAILABLE,
+                    errorCode,
+                )
+                20010 -> throw KugouSongUrlException(
+                    "当前曲目信息不完整，暂时无法取链",
+                    SongUrlFailure.UNAVAILABLE,
+                    errorCode,
+                )
+                else -> throw KugouSongUrlException(
+                    "酷狗暂时无法提供播放地址，请稍后重试",
+                    SongUrlFailure.UNAVAILABLE,
+                    errorCode,
+                )
+            }
+            val code = root.optInt("code", -1)
+            val urls = root.optJSONArray("url")?.let { array ->
+                buildList {
+                    for (i in 0 until array.length()) {
+                        array.optString(i).trim().takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+            }.orEmpty()
+            if (root.optInt("status", 0) != 1 || code == 2 || urls.isEmpty()) {
+                val message = if (quality == "128") {
+                    "当前账号暂时无法播放这首歌，可能需要会员或购买权益"
+                } else {
+                    "当前账号暂时无法播放$qualityLabel 音质，可能需要会员或购买权益"
+                }
+                throw KugouSongUrlException(message, SongUrlFailure.RIGHTS, errorCode.takeIf { it != 0 } ?: code)
+            }
+            val timeLength = root.optInt("timeLength", 0)
+            val apiFullAudio = if (root.has("is_full_audio")) root.optInt("is_full_audio", 1) != 0 else true
+            val shorterThanTrack = timeLength > 0 &&
+                expectedDurationMs > 0L &&
+                timeLength * 1000L < expectedDurationMs - 5000L
+            return SongUrlResult(
+                urls = urls,
+                bitRate = root.optInt("bitRate", 0),
+                extName = root.optString("extName").lowercase(),
+                isTrial = !apiFullAudio || shorterThanTrack,
+                timeLengthSeconds = timeLength,
+            )
+        }
+
+        private fun upstreamErrorCode(root: JSONObject): Int {
+            val explicit = root.optInt("error_code", 0)
+            if (explicit != 0) return explicit
+            return root.opt("errcode")?.toString()?.trim()?.toIntOrNull() ?: 0
         }
 
         fun cleanCoverUrl(raw: String): String {

@@ -308,31 +308,32 @@ private fun PlayerQualityBadges(state: PlayerSnapshot, current: Track, accent: C
         if (state.audioParamsLabel.isNotBlank()) add(state.audioParamsLabel)
         if (current.freeHint) add("匿名可播")
     }
-    if (labels.isEmpty()) return
-    Row(
-        modifier = Modifier.padding(top = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        labels.forEachIndexed { index, label ->
-            val highlighted = index == 0 && state.streamLabel.isNotBlank()
-            Text(
-                text = label,
-                color = if (highlighted) accent else PlayerSecondary,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(
-                        if (highlighted) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.09f),
-                    )
-                    .border(
-                        1.dp,
-                        if (highlighted) accent.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.12f),
-                        CircleShape,
-                    )
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-            )
+    if (labels.isNotEmpty()) {
+        Row(
+            modifier = Modifier.padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            labels.forEachIndexed { index, label ->
+                val highlighted = index == 0 && state.streamLabel.isNotBlank()
+                Text(
+                    text = label,
+                    color = if (highlighted) accent else PlayerSecondary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (highlighted) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.09f),
+                        )
+                        .border(
+                            1.dp,
+                            if (highlighted) accent.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.12f),
+                            CircleShape,
+                        )
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                )
+            }
         }
     }
     state.lastError?.let { error ->
