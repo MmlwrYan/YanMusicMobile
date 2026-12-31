@@ -78,6 +78,12 @@ class MusicActivity : ComponentActivity() {
         importLocalTracks(uris)
     }
 
+    private val pickCloudUpload = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) cloud.upload(applicationContext, uri)
+    }
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -167,6 +173,7 @@ class MusicActivity : ComponentActivity() {
                 darkTheme = darkTheme,
                 themeMode = themeMode,
                 onImportLocal = { pickAudio.launch(arrayOf("audio/*")) },
+                onPickCloudUpload = { pickCloudUpload.launch(arrayOf("audio/*")) },
                 phonePreview = BuildConfig.DEBUG && intent?.getBooleanExtra("phone_preview", false) == true,
                 notificationsEnabled = notificationsEnabled.value,
                 notificationPermissionMissing = notificationPermissionMissing.value,

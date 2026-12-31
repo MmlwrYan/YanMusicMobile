@@ -40,9 +40,9 @@ import com.yanmusic.engine.ui.theme.YanTheme
 import kotlin.math.max
 
 /**
- * 我的云盘（移动端当前能力）：登录门槛、容量卡、真实歌曲列表、本地搜索、本地排序、
- * 分页加载、二次确认删除与刷新。上传和云盘播放尚未接入：点击歌曲会明确提示未接入/
- * 缺少 hash，不调用普通取链伪造播放；没有 kv_id 的条目没有删除按钮。
+ * 我的云盘：登录门槛、容量卡、真实歌曲列表、本地搜索、本地排序、分页加载、二次确认删除、
+ * 云盘播放与 SAF 单文件上传。上传进度/失败按真实阶段显示，缺 hash 的条目明确提示不可播，
+ * 没有 kv_id 的条目没有删除按钮。
  */
 @Composable
 fun CloudScreen(
@@ -53,6 +53,7 @@ fun CloudScreen(
     horizontalPadding: Dp,
     onLogin: () -> Unit,
     onOpenPlayer: () -> Unit,
+    onPickUpload: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = YanTheme.palette
@@ -218,7 +219,7 @@ fun CloudScreen(
         }
         item(key = "cloudNotice") {
             Text(
-                text = "当前支持查看容量、搜索、排序、加载、删除与云盘播放；移动端上传尚未接入。",
+                text = "支持查看容量、搜索、排序、加载、删除、云盘播放与上传；上传从系统文件选择器选择单个音频分片上传。",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 17.sp,
@@ -229,6 +230,100 @@ fun CloudScreen(
                     .background(palette.accentSoft)
                     .padding(horizontal = 12.dp, vertical = 9.dp),
             )
+        }
+        item(key = "cloudUpload") {
+            val uploadShape = RoundedCornerShape(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .clip(uploadShape)
+                    .background(palette.card.copy(alpha = 0.9f))
+                    .border(1.dp, palette.border.copy(alpha = 0.7f), uploadShape)
+                    .padding(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (state.uploading) "正在上传" else "上传音频",
+                            color = palette.textPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (state.uploading) {
+                                state.uploadName ?: "正在读取并校验所选文件…"
+                            } else {
+                                "选择单个音频文件，分片上传到你自己的云盘（支持秒传）"
+                            },
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    if (!state.uploading) {
+                        Spacer(Modifier.width(8.dp))
+                        YanPillButton(text = "选择音频", onClick = onPickUpload)
+                    }
+                }
+                if (state.uploading) {
+                    val progress = state.uploadProgress
+                    Text(
+                        text = progress?.stage?.label ?: "读取文件并计算校验值",
+                        color = palette.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                    val fraction = (progress?.fraction ?: 0f).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(palette.track),
+                    ) {
+                        if (fraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(fraction)
+                                    .fillMaxHeight()
+                                    .background(palette.accent),
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (progress != null && progress.totalParts > 0) {
+                            "分片 ${progress.uploadedParts}/${progress.totalParts} · " +
+                                "${CloudFormat.formatBytes(progress.uploadedBytes)} / " +
+                                CloudFormat.formatBytes(progress.totalBytes)
+                        } else {
+                            "正在准备文件…"
+                        },
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                state.uploadError?.let { error ->
+                    YanInlineMessage(
+                        text = error,
+                        actionLabel = if (state.uploading) null else "重新选择",
+                        onAction = if (state.uploading) null else onPickUpload,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+                state.uploadMessage?.let { message ->
+                    Text(
+                        text = message,
+                        color = palette.success,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            }
         }
         item(key = "cloudSearch") {
             Row(
@@ -271,11 +366,15 @@ fun CloudScreen(
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                YanPillButton(
-                    text = "刷新",
-                    filled = false,
-                    onClick = { cloud.load(force = true) },
-                )
+                if (state.uploading) {
+                    Text("上传中", color = palette.textSecondary, fontSize = 12.sp)
+                } else {
+                    YanPillButton(
+                        text = "刷新",
+                        filled = false,
+                        onClick = { cloud.load(force = true) },
+                    )
+                }
             }
         }
         item(key = "cloudSort") {
@@ -338,7 +437,7 @@ fun CloudScreen(
                 item(key = "cloudEmpty") {
                     CloudEmptyMessage(
                         title = "云盘暂无歌曲",
-                        subtitle = "当前账号的云盘中没有歌曲。移动端上传尚未接入。",
+                        subtitle = "当前账号的云盘中没有歌曲。可点击上方“选择音频”上传。",
                     )
                 }
             state.songs.isNotEmpty() && displaySongs.isEmpty() -> item(key = "cloudNoMatch") {
@@ -368,7 +467,7 @@ fun CloudScreen(
                         onOpenPlayer()
                     }
                 },
-                trailing = if (item.fileId.isNotBlank()) {
+                trailing = if (item.fileId.isNotBlank() && !state.uploading) {
                     {
                         IconButton(
                             onClick = { pendingDelete = item },
@@ -398,9 +497,9 @@ fun CloudScreen(
                             color = palette.accent,
                         )
                         state.hasMore -> YanPillButton(
-                            text = "加载更多",
+                            text = if (state.uploading) "上传完成后加载更多" else "加载更多",
                             filled = false,
-                            onClick = { cloud.loadMore() },
+                            onClick = { if (!state.uploading) cloud.loadMore() },
                         )
                         else -> Text(
                             text = "没有更多了",

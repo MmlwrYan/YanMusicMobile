@@ -1684,3 +1684,68 @@ with_res_tag）。Android 需识别来自云盘的 Track 并在取链时走该�
 - 封面模糊使用 Compose `blur`，关闭时完全不加载封面；WSA/低端设备的模糊性能未验证。
 - **未在 WSA 真机验证**（WSA 窗口仍被外部占用）；歌词在宽屏/紧凑布局下的字号/字重/关闭
   翻译后的排版未做目视检查；本轮只做单测与构建验证。不改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-030：我的云盘 SAF 上传（授权/分片/秒传/关联/进度）（2026-12-31，实施中）
+
+### 背景
+
+ADR-025/026/027 完成了云盘列表、容量、删除与播放，上传仍是缺口。桌面端
+`CloudUploadDialog.vue` 通过 `/user/cloud/upload` 上传本地文件，服务端
+`user_cloud_upload.js` 实现五步流程：获取授权 → 初始化分片（可能秒传）→ 上传分片
+（1 MiB/片）→ 完成分片 → 加密 `/v1/add_files` 加入云盘；桌面还支持上传前曲库匹配、
+多文件/文件夹批量、后台任务与取消。Android 路线图要求“上传用 Android SAF 选择真实
+音频并由用户触发，显示上传状态/失败原因，不伪造已上传”。
+
+### 决定
+
+1. 新增纯协议 `CloudUploadProtocol`：构造并签名上传授权/初始化/分片/完成 query
+   （`KugouProtocol.signatureAndroid` 先签名后放 `signature`；`bssVerifyCode =
+   md5(appid+bucket+"8ae10344e9738dcb")`），`parseAuth`/`parseInit`（有 upload_id 且
+   external_host 走分片；无 upload_id 但 x-bss-filename 视为秒传；缺失或不完整返回
+   null，不伪造成功），`withProtocol`（无协议补 http，对齐桌面），`addFilesBody`
+   （数值字段保持 number、hash 用真实 BSS 文件 hash、hash_std 为本地 MD5、list_ver=0），
+   `md5Stream`（流式 MD5+字节数）、`readChunk`（循环补齐分片，短读视为文件被修改）。
+   扩展名建议优先取文件名（只接受桌面支持的 aac/aif/aiff/ape/caf/dff/dsf/flac/m4a/
+   mp3/oga/ogg/opus/wav/wave/wma/amr），无扩展名时才用 MIME 映射；不支持的格式明确拒绝。
+2. `KugouClient.cloudUpload`（需登录会话与设备注册，lite appid 3116 / clientver 11440）：
+   - 步骤1 GET `https://gateway.kugou.com/bsstrackercdngz/v1/upload/auth`；
+   - 步骤2 POST `http://bssulbig.kugou.com/v2/multipart/initiate/music`（Authorization 头）；
+   - 步骤3 分片 POST `${external_host}/v3/multipart/upload`（1 MiB、原始字节、Authorization）；
+   - 步骤4 POST `${external_host}/v3/multipart/complete`；
+   - 步骤5 复用既有 AES/RSA 加密请求 POST `/v1/add_files`。
+   原始步骤请求对齐桌面 server 的 http()：Android 参考 UA、KG-RC/KG-Rec、每次随机 7 位
+   hex 的 KG-THash；所有 query 按桌面字段与签名构造。返回 `CloudUploadResult`（fileHash/
+   instant/totalParts/size）。20018 按登录失效；步骤失败抛出明确错误，不返回假成功；
+   文件只按 1 MiB 分片读取，不整体进内存；分片前后 ensureActive，取消/退出时关闭流。
+   **未实现桌面 server 的上传前曲库自动匹配**（auto_match）：hash_std 用本地 MD5、
+   audio_id/album_audio_id=0，标题/歌手取文件元数据。
+3. `CloudManager`：`CloudUiState` 新增 uploading/uploadName/uploadProgress/uploadError/
+   uploadMessage。`upload(context, uri)` 在 IO 读取显示名、MIME、MediaMetadataRetriever
+   标题/歌手/时长，流式计算 MD5 与真实字节数，再交给 `client.cloudUpload`；上传期间
+   每阶段更新进度快照，成功后显示“上传成功/秒传”并强制刷新列表；失败显示真实错误并
+   可重新选择；会话变化取消上传并清空；上传中阻止刷新/加载更多/删除（界面同时禁用
+   刷新、删除按钮与加载更多）；无登录/未注册设备/空文件/不支持格式/读取失败均有明确错误。
+4. 接入：MusicActivity 注册 `ActivityResultContracts.OpenDocument()`（audio/*）并把 Uri
+   交给 CloudManager.upload；MusicApp/RegularShell 传递 onPickCloudUpload；CloudScreen
+   新增上传卡片（选择音频、文件名、阶段、分片进度条与字节、错误/重试、成功提示），
+   提示文案更新为已支持云盘播放与上传；空态提示可上传。注释与文案同步更新。
+5. 新增 CloudUploadProtocolTest 6 例：扩展名/分片数、进度分数单调、各步骤字段与签名、
+   授权/初始化/秒传解析及非法响应、add_files 数值字段、MD5 与分片短读。完整单测
+   143 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- **未实现**：上传前曲库自动匹配（audio_id/album_audio_id/hash_std 使用本地值，云盘条目
+  的歌曲关联/显示可能不同于桌面）；多文件/文件夹批量上传、上传队列、应用内取消按钮、
+  后台通知与断点续传/进程重启恢复；桌面 100 MiB 限制未在移动端强制（分片流式，无显式
+  大小上限）；歌词/搜索等与上传无关能力不受影响。
+- 上传使用 Android 端的 lite appid/clientver 与登录 token；授权/初始化/分片/完成/
+  加密 add_files 的真实响应形态、秒传分支、云盘列表刷新结果**尚未用真实账号与真实上游
+  验证**（本轮未调用真实上传接口，以免向用户云盘写入文件）。桌面 init/external_host
+  可能返回 http 或 https；Android 网络安全配置仅对 kugou.com 子域放行明文，若 external_host
+  为其他域名或必须 https，可能需调整（未验证）。
+- 上传在应用作用域协程中运行：离开云盘页面仍继续，退出登录/切换账号取消；进程被杀或
+  系统回收会中断，无持久化任务恢复。上传完成后强制刷新列表；若当时列表仍在加载可能
+  需手动刷新。上传进度是客户端阶段估算，不代表服务器处理比例。
+- **未在 WSA 真机验证**（WSA 窗口仍被外部占用）：SAF 选择器交互、大文件/长上传、失败
+  重试、UI 进度与边界均未做真机/目视检查。不改变版本号，v0.7.0 发布物保持不变。

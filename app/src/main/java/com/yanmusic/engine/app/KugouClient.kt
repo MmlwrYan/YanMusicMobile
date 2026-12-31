@@ -2,6 +2,7 @@ package com.yanmusic.engine.app
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -16,12 +17,14 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.io.InputStream
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.random.Random
 
 class KugouException(
     message: String,
@@ -1035,6 +1038,231 @@ class KugouClient(
         )
         ensureCloudSuccess(root, "删除云盘歌曲失败，请稍后重试")
         true
+    }
+
+    /**
+     * 上传音频到云盘。流程对齐桌面 `user_cloud_upload.js`：
+     * 授权 → 初始化分片（可能秒传）→ 逐片上传（1 MiB/片，流式读取）→ 完成分片 →
+     * 加密 `/v1/add_files` 关联到云盘。文件内容只在准备阶段计算 MD5，不整体读入内存。
+     *
+     * 与桌面 server 版相比未实现上传前的曲库自动匹配（auto_match）：`hash_std` 使用本地
+     * 文件 MD5、`audio_id/album_audio_id` 为 0，由云盘服务端按原样接收；匹配后的歌曲
+     * 身份需真实账号验证。不伪造成功：任一步失败都抛出明确错误。
+     */
+    suspend fun cloudUpload(
+        device: KugouDevice,
+        session: KugouSession,
+        file: CloudUploadFile,
+        openStream: () -> InputStream,
+        onProgress: (CloudUploadProgress) -> Unit = {},
+    ): CloudUploadResult = withContext(Dispatchers.IO) {
+        if (session.token.isBlank() || session.userId <= 0L) {
+            throw KugouException("请先登录后上传云盘歌曲")
+        }
+        if (file.sizeBytes <= 0L) {
+            throw KugouException("所选文件为空，无法上传")
+        }
+        val extension = CloudUploadProtocol.normalizeExtension(file.extension)
+            ?: throw KugouException("仅支持常见音频格式（mp3、flac、m4a、wav 等）")
+        val filenameMd5 = file.md5.trim().lowercase()
+        if (filenameMd5.length != 32) {
+            throw KugouException("本地文件校验值无效，请重新选择")
+        }
+        val normalizedFile = file.copy(extension = extension, md5 = filenameMd5)
+        val totalParts = CloudUploadProtocol.partCount(file.sizeBytes)
+        if (totalParts <= 0) throw KugouException("所选文件为空，无法上传")
+
+        fun report(
+            stage: CloudUploadStage,
+            uploadedParts: Int = 0,
+            uploadedBytes: Long = 0L,
+        ) {
+            onProgress(
+                CloudUploadProgress(
+                    stage = stage,
+                    uploadedParts = uploadedParts,
+                    totalParts = totalParts,
+                    uploadedBytes = uploadedBytes,
+                    totalBytes = file.sizeBytes,
+                ),
+            )
+        }
+
+        ensureActive()
+        report(CloudUploadStage.AUTHORIZING)
+        val authRoot = parseUploadResponse(
+            uploadRequest(
+                method = "GET",
+                url = "https://gateway.kugou.com" + CloudUploadProtocol.AUTH_PATH,
+                params = CloudUploadProtocol.authQuery(device, session, filenameMd5, nowSeconds()),
+            ),
+            "获取云盘上传授权失败，请稍后重试",
+        )
+        ensureUploadNotExpired(authRoot)
+        val authorization = CloudUploadProtocol.parseAuth(authRoot)
+            ?: throw KugouException(loginErrorMessage(authRoot, "获取云盘上传授权失败，请稍后重试"))
+
+        ensureActive()
+        report(CloudUploadStage.INITIATING)
+        val initRoot = parseUploadResponse(
+            uploadRequest(
+                method = "POST",
+                url = CloudUploadProtocol.INIT_HOST + CloudUploadProtocol.INIT_PATH,
+                params = CloudUploadProtocol.initQuery(
+                    device = device,
+                    session = session,
+                    filenameMd5 = filenameMd5,
+                    extension = extension,
+                    authorization = authorization,
+                    nowSeconds = nowSeconds(),
+                ),
+                headers = mapOf("Authorization" to authorization),
+            ),
+            "初始化云盘上传失败，请稍后重试",
+        )
+        ensureUploadNotExpired(initRoot)
+        val init = CloudUploadProtocol.parseInit(initRoot, filenameMd5)
+            ?: throw KugouException(loginErrorMessage(initRoot, "初始化云盘上传失败，请稍后重试"))
+        var bssFileHash = init.bssFileHash
+        val host = if (init.instant) "" else CloudUploadProtocol.withProtocol(init.externalHost)
+
+        if (!init.instant) {
+            val localStream = try {
+                openStream()
+            } catch (error: IOException) {
+                throw KugouException("读取本地文件失败，请重新选择", cause = error)
+            }
+            localStream.use { input ->
+                var uploadedBytes = 0L
+                try {
+                    for (partNumber in 1..totalParts) {
+                        ensureActive()
+                        val expected = minOf(CloudUploadProtocol.PART_SIZE.toLong(), file.sizeBytes - uploadedBytes)
+                            .toInt()
+                        val part = CloudUploadProtocol.readChunk(input, expected)
+                        if (part.size != expected) {
+                            throw KugouException("本地文件读取不完整，可能已被修改，请重新选择")
+                        }
+                        val partRoot = parseUploadResponse(
+                            uploadRequest(
+                                method = "POST",
+                                url = "$host/v3/multipart/upload",
+                                params = CloudUploadProtocol.partQuery(
+                                    device = device,
+                                    session = session,
+                                    filenameMd5 = filenameMd5,
+                                    partNumber = partNumber,
+                                    uploadId = init.uploadId,
+                                    authorization = authorization,
+                                    nowSeconds = nowSeconds(),
+                                ),
+                                headers = mapOf("Authorization" to authorization),
+                                body = part,
+                                contentType = "application/octet-stream",
+                            ),
+                            "上传第 $partNumber/$totalParts 个分片失败，请稍后重试",
+                        )
+                        ensureUploadStatus(partRoot, "上传第 $partNumber/$totalParts 个分片失败，请稍后重试")
+                        uploadedBytes += part.size
+                        ensureActive()
+                        report(CloudUploadStage.UPLOADING, partNumber, uploadedBytes)
+                    }
+                    if (input.read() != -1) {
+                        throw KugouException("文件在上传过程中发生变化，请重新选择")
+                    }
+                } catch (error: IOException) {
+                    throw KugouException("读取本地文件失败，请重新选择", cause = error)
+                }
+            }
+
+            ensureActive()
+            report(CloudUploadStage.COMPLETING, totalParts, file.sizeBytes)
+            val completeRoot = parseUploadResponse(
+                uploadRequest(
+                    method = "POST",
+                    url = "$host/v3/multipart/complete",
+                    params = CloudUploadProtocol.completeQuery(
+                        device = device,
+                        session = session,
+                        filenameMd5 = filenameMd5,
+                        partCount = totalParts,
+                        uploadId = init.uploadId,
+                        authorization = authorization,
+                        nowSeconds = nowSeconds(),
+                    ),
+                    headers = mapOf("Authorization" to authorization),
+                ),
+                "完成云盘上传失败，请稍后重试",
+            )
+            ensureUploadStatus(completeRoot, "完成云盘上传失败，请稍后重试")
+            bssFileHash = completeRoot.optJSONObject("data")?.optString("x-bss-filename")
+                ?.trim()?.takeIf { it.isNotBlank() } ?: bssFileHash
+        }
+
+        ensureActive()
+        report(CloudUploadStage.ADDING, totalParts, file.sizeBytes)
+        val addRoot = cloudEncryptedRequest(
+            device = device,
+            session = session,
+            path = "/v1/add_files",
+            dataMap = CloudUploadProtocol.addFilesBody(normalizedFile, bssFileHash),
+            nowSeconds = nowSeconds(),
+        )
+        ensureCloudSuccess(addRoot, "上传完成，但添加到云盘失败，请稍后重试")
+
+        ensureActive()
+        report(CloudUploadStage.DONE, totalParts, file.sizeBytes)
+        CloudUploadResult(
+            fileHash = bssFileHash,
+            instant = init.instant,
+            totalParts = totalParts,
+            sizeBytes = file.sizeBytes,
+        )
+    }
+
+    /**
+     * 上传链路原始请求：与桌面 server 的 http() 对齐（Android 参考 UA、KG 头、
+     * 每次随机 7 位 hex 的 KG-THash）。参数签名由 CloudUploadProtocol 构造。
+     */
+    private fun uploadRequest(
+        method: String,
+        url: String,
+        params: Map<String, String>,
+        headers: Map<String, String> = emptyMap(),
+        body: ByteArray? = null,
+        contentType: String? = null,
+    ): String {
+        val builder = Request.Builder()
+            .url(buildUrl(url, params))
+            .header("Accept", "application/json,text/plain,*/*")
+            .header("User-Agent", "Android15-1070-${KugouProtocol.CLIENT_VER}-201-0-wifi")
+            .header("KG-RC", "1")
+            .header("KG-Rec", "1")
+            .header("KG-THash", Random.nextInt(0xfffffff).toString(16).padStart(7, '0'))
+        headers.forEach { (key, value) -> builder.header(key, value) }
+        if (method.equals("GET", ignoreCase = true)) {
+            builder.get()
+        } else {
+            val requestBody = (body ?: ByteArray(0)).toRequestBody(
+                contentType?.toMediaType(),
+            )
+            builder.post(requestBody)
+        }
+        return executeText(builder.build())
+    }
+
+    private fun parseUploadResponse(text: String, fallback: String): JSONObject =
+        runCatching { JSONObject(text) }.getOrElse { throw KugouException(fallback) }
+
+    private fun ensureUploadNotExpired(root: JSONObject) {
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+    }
+
+    private fun ensureUploadStatus(root: JSONObject, fallback: String) {
+        ensureUploadNotExpired(root)
+        if (root.optInt("status", 0) != 1) {
+            throw KugouException(loginErrorMessage(root, fallback))
+        }
     }
 
     /**

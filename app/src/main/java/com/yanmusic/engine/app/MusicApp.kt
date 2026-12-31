@@ -88,6 +88,7 @@ fun MusicApp(
     themeMode: ThemeMode,
     catalog: CatalogViewModel = viewModel(),
     onImportLocal: () -> Unit,
+    onPickCloudUpload: () -> Unit,
     phonePreview: Boolean = false,
     notificationsEnabled: Boolean,
     notificationPermissionMissing: Boolean,
@@ -220,6 +221,7 @@ fun MusicApp(
                                 onOpenPlayer = { showPlayer = true },
                                 onOpenArtist = { artistId -> artist.openArtist(artistId) },
                                 onImportLocal = onImportLocal,
+                                onPickCloudUpload = onPickCloudUpload,
                                 notificationsEnabled = notificationsEnabled,
                                 onOpenNotificationSettings = onOpenNotificationSettings,
                                 authState = authState,
@@ -343,6 +345,7 @@ private fun RegularShell(
     onOpenPlayer: () -> Unit,
     onOpenArtist: (String) -> Unit,
     onImportLocal: () -> Unit,
+    onPickCloudUpload: () -> Unit,
     notificationsEnabled: Boolean,
     onOpenNotificationSettings: () -> Unit,
     authState: AuthUiState,
@@ -476,6 +479,7 @@ private fun RegularShell(
                                         horizontalPadding = horizontal,
                                         onLogin = onLogin,
                                         onOpenPlayer = onOpenPlayer,
+                                        onPickUpload = onPickCloudUpload,
                                         onBack = { onOpenLibraryPage("hub") },
                                     )
                                     "history" -> HistoryScreen(
