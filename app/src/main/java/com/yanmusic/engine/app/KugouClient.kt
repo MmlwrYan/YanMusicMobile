@@ -572,6 +572,40 @@ class KugouClient(
         }
     }
 
+    /** 专辑歌曲：桌面 `/album/songs` 对应的 Android 签名上游（`/v1/album_audio/lite`）。 */
+    suspend fun albumSongs(
+        device: KugouDevice,
+        albumId: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+        session: KugouSession? = null,
+    ): AlbumSongsPage = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("album_id", albumId)
+            put("is_buy", "")
+            put("page", page.coerceAtLeast(1))
+            put("pagesize", pageSize.coerceIn(1, 100))
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v1/album_audio/lite",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf(
+                "x-router" to "openapi.kugou.com",
+                "kg-tid" to "255",
+            ),
+        )
+        val root = JSONObject(response.body)
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        if (root.has("status") && root.optInt("status", 0) != 1) {
+            throw KugouException(loginErrorMessage(root, "专辑歌曲加载失败，请稍后重试"))
+        }
+        AlbumSongsProtocol.parse(root, pageSize)
+    }
+
     suspend fun registerDevice(device: KugouDevice, session: KugouSession? = null): String =
         withContext(Dispatchers.IO) {
             val now = nowSeconds()

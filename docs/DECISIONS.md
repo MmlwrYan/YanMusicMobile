@@ -737,3 +737,47 @@ YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫
 - 尚未实现桌面“分享听歌统计”的图片分享功能；统计仍只基于本机历史，无账号同步。
 - “听歌档案”（永久档案、时间轴、周汇总、年度回顾、摘要/清空、旧历史基线）仍未实现。
 - 统计页未在 WSA 目视/交互验证；本轮只验证编译、103 项单测与 Debug 构建。
+
+## ADR-013：已购专辑详情、专辑歌曲解析与播放（2026-12-31，实施中）
+
+### 背景
+
+上一轮已购音乐页面把专辑卡做成只读展示，因为桌面专辑详情（`AlbumDetail.vue` + `/album/songs`）
+尚未移植；这导致已购专辑无法打开或播放。桌面专辑歌曲来自 Android 签名的
+`/v1/album_audio/lite`（`x-router: openapi.kugou.com`、`kg-tid: 255`，字段放在
+`base`/`audio_info`/`album_info` 中，由 `mapAlbumSong` 映射）。
+
+### 决定
+
+1. 新增 `AlbumSongsProtocol`：从响应的 `data.info/list/song_list/songlist/songs` 等位置提取
+   条目，按桌面 `mapAlbumSong` 语义映射曲目——标题取 `base.audio_name`/扁平 `songname`，
+   歌手取 `base.author_name`/`AuthorName`/`author_name`，hash 取 `audio_info.hash`/扁平静态
+   hash，时长取毫秒 `audio_info.duration`/`timelength`，专辑/封面/albumId/albumAudioId 按
+   桌面优先级取值。缺 hash 或标题跳过；封面 `{size}` 替换为 400。`hasMore` 沿用桌面
+   `AlbumDetail` 的“本页达到 pageSize”判断，不猜总数。
+2. `KugouClient.albumSongs(device, albumId, page, pageSize, session)` 复用 Android 签名 POST；
+   20018 按登录失效处理，`status` 存在且非 1 抛错。
+3. `AuthUiState.albumDetail` + `AuthManager.openAlbum/loadMoreAlbumSongs/closeAlbum`：第一页
+   与后续页独立 loading；切换专辑/关闭/登录成功/登出/失效时取消旧任务并清空；加载更多按
+   id 去重追加；失败保留已加载歌曲并给出重试；`closeAlbum` 返回已购专辑网格。
+4. `PurchasedScreen` 的专辑卡改为可点击打开详情：`PurchasedAlbumDetail` 显示返回栏、专辑
+   封面/名称/歌手/歌曲数、播放全部、歌曲列表（当前曲目高亮、单曲操作菜单、点击从该曲目
+   播放）、加载/空/错误重试/加载更多/没有更多。复用了已购页面的封面与行组件。
+5. 测试：`AlbumSongsProtocolTest` 2 例覆盖嵌套字段、扁平字段、跳过缺 hash、封面/hash 优先级、
+   多位置列表提取、pageSize 判定 hasMore 与未知响应；完整单测 105 例通过。
+
+### 未选择的方案与原因
+
+- **继续让专辑卡不可点击**：已购专辑无法播放，功能不完整；现在有真实详情接口。
+- **用已购歌曲列表按专辑名过滤代替专辑歌曲接口**：已购单曲可能不含专辑内未购买曲目，
+  且桌面打开专辑显示的是专辑歌曲；不采用。
+- **以 total 字段推断 hasMore**：桌面就是按本页是否满页判断；保持同口径，最后一页可能多做
+  一次空请求，但不漏歌。
+
+### 后果与限制
+
+- 专辑详情是独立于 `MusicTab` 的状态，随已购音乐页面浮层关闭；未实现桌面专辑详情的收藏
+  （加入“我的专辑”/播放列表）与艺人/发行信息完整展示。
+- 未在 WSA 目视/交互验证，也未用真实已购账号发起 `/v1/album_audio/lite`；真实字段形态、
+  专辑可播放性/权益限制（付费、下架、地区）需真实账号验证。
+- 当前不发布版本；v0.7.0 发布物保持不变。

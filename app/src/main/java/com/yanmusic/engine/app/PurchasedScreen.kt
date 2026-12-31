@@ -48,6 +48,9 @@ fun PurchasedScreen(
     onLoadMoreSongs: () -> Unit,
     onLoadAlbums: (Boolean) -> Unit,
     onLoadMoreAlbums: () -> Unit,
+    onOpenAlbum: (PurchasedAlbum) -> Unit,
+    onCloseAlbum: () -> Unit,
+    onLoadMoreAlbumSongs: () -> Unit,
 ) {
     val palette = YanTheme.palette
     val session = authState.session
@@ -62,6 +65,24 @@ fun PurchasedScreen(
     }
     LaunchedEffect(tab, session?.userId) {
         if (session != null && tab == 1) onLoadAlbums(false)
+    }
+
+    val albumDetail = authState.albumDetail
+    val openedAlbum = albumDetail.album
+    if (openedAlbum != null) {
+        PurchasedAlbumDetail(
+            album = openedAlbum,
+            detail = albumDetail,
+            state = state,
+            manager = manager,
+            horizontalPadding = horizontalPadding,
+            onBack = onCloseAlbum,
+            onOpenPlayer = onOpenPlayer,
+            onRetryAlbum = { onOpenAlbum(it) },
+            onLoadMore = onLoadMoreAlbumSongs,
+            onMore = { actionTrack = it },
+        )
+        return
     }
 
     if (session == null) {
@@ -322,7 +343,11 @@ fun PurchasedScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     row.forEach { album ->
-                        PurchasedAlbumCard(album = album, modifier = Modifier.weight(1f))
+                        PurchasedAlbumCard(
+                            album = album,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpenAlbum(album) },
+                        )
                     }
                     repeat(gridColumns - row.size) {
                         Spacer(Modifier.weight(1f))
@@ -440,9 +465,13 @@ private fun PurchasedSearchField(
 }
 
 @Composable
-private fun PurchasedAlbumCard(album: PurchasedAlbum, modifier: Modifier = Modifier) {
+private fun PurchasedAlbumCard(
+    album: PurchasedAlbum,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit = {},
+) {
     val palette = YanTheme.palette
-    Column(modifier = modifier) {
+    Column(modifier = modifier.clickable(onClick = onClick)) {
         CoverArt(
             url = album.coverUrl,
             title = album.name,
@@ -524,5 +553,138 @@ private fun PurchasedEmptyState(title: String, subtitle: String, icon: androidx.
             fontSize = 12.5.sp,
             modifier = Modifier.padding(top = 4.dp),
         )
+    }
+}
+
+@Composable
+private fun PurchasedAlbumDetail(
+    album: PurchasedAlbum,
+    detail: AlbumDetailUiState,
+    state: PlayerSnapshot,
+    manager: PlaybackManager,
+    horizontalPadding: Dp,
+    onBack: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onRetryAlbum: (PurchasedAlbum) -> Unit,
+    onLoadMore: () -> Unit,
+    onMore: (Track) -> Unit,
+) {
+    val palette = YanTheme.palette
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = horizontalPadding,
+            end = horizontalPadding,
+            top = 8.dp,
+            bottom = 24.dp,
+        ),
+    ) {
+        item(key = "albumHeader") {
+            LibrarySubpageHeader(title = "专辑", subtitle = album.artist, onBack = onBack)
+        }
+        item(key = "albumHero") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CoverArt(
+                    url = album.coverUrl,
+                    title = album.name,
+                    modifier = Modifier.size(112.dp),
+                    shape = RoundedCornerShape(16.dp),
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = album.name,
+                        color = palette.textPrimary,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = album.artist,
+                        color = palette.textSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Text(
+                        text = when {
+                            detail.tracks.isNotEmpty() -> "${detail.tracks.size} 首歌曲"
+                            detail.loading -> "正在加载歌曲…"
+                            else -> "已购专辑"
+                        },
+                        color = palette.textTertiary,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        }
+        item(key = "albumSongsTitle") {
+            YanSectionTitle(
+                title = "歌曲",
+                subtitle = if (detail.tracks.isNotEmpty()) "共 ${detail.tracks.size} 首" else null,
+                actionLabel = if (detail.tracks.isNotEmpty()) "播放全部" else null,
+                onAction = if (detail.tracks.isNotEmpty()) {
+                    {
+                        manager.playQueue(detail.tracks, 0)
+                        onOpenPlayer()
+                    }
+                } else null,
+            )
+        }
+        detail.error?.let { error ->
+            item(key = "albumError") {
+                YanInlineMessage(
+                    text = error,
+                    actionLabel = "重试",
+                    onAction = {
+                        if (detail.tracks.isEmpty()) onRetryAlbum(album) else onLoadMore()
+                    },
+                )
+            }
+        }
+        when {
+            detail.loading && detail.tracks.isEmpty() -> item(key = "albumLoading") {
+                YanLoadingRows(rows = 5)
+            }
+            !detail.loading && detail.error == null &&
+                detail.tracks.isEmpty() && detail.page > 0 -> item(key = "albumEmpty") {
+                PurchasedEmptyState(
+                    title = "暂无歌曲",
+                    subtitle = "这张专辑暂时没有可显示的歌曲。",
+                    icon = Icons.Rounded.Album,
+                )
+            }
+        }
+        itemsIndexed(
+            items = detail.tracks,
+            key = { _, track -> "albumSong:${track.id}" },
+        ) { index, track ->
+            YanSongRow(
+                track = track,
+                current = state.current?.id == track.id,
+                showAlbum = false,
+                onMore = { onMore(track) },
+                onClick = {
+                    manager.playQueue(detail.tracks, index)
+                    onOpenPlayer()
+                },
+            )
+        }
+        if (detail.tracks.isNotEmpty()) {
+            item(key = "albumFooter") {
+                PurchasedListFooter(
+                    loadingMore = detail.loadingMore,
+                    hasMore = detail.hasMore,
+                    hasError = detail.error != null,
+                    onLoadMore = onLoadMore,
+                )
+            }
+        }
     }
 }

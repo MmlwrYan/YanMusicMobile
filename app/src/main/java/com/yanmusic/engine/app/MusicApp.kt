@@ -210,6 +210,9 @@ fun MusicApp(
                                 onLoadMorePurchasedSongs = { auth.loadMorePurchasedSongs() },
                                 onLoadPurchasedAlbums = { force -> auth.loadPurchasedAlbums(force) },
                                 onLoadMorePurchasedAlbums = { auth.loadMorePurchasedAlbums() },
+                                onOpenAlbum = { album -> auth.openAlbum(album) },
+                                onCloseAlbum = { auth.closeAlbum() },
+                                onLoadMoreAlbumSongs = { auth.loadMoreAlbumSongs() },
                                 libraryPage = libraryPage,
                                 onOpenLibraryPage = { libraryPage = it },
                             )
@@ -295,6 +298,9 @@ private fun RegularShell(
     onLoadMorePurchasedSongs: () -> Unit,
     onLoadPurchasedAlbums: (Boolean) -> Unit,
     onLoadMorePurchasedAlbums: () -> Unit,
+    onOpenAlbum: (PurchasedAlbum) -> Unit,
+    onCloseAlbum: () -> Unit,
+    onLoadMoreAlbumSongs: () -> Unit,
     libraryPage: String,
     onOpenLibraryPage: (String) -> Unit,
 ) {
@@ -335,6 +341,9 @@ private fun RegularShell(
                                 onLoadMoreSongs = onLoadMorePurchasedSongs,
                                 onLoadAlbums = onLoadPurchasedAlbums,
                                 onLoadMoreAlbums = onLoadMorePurchasedAlbums,
+                                onOpenAlbum = onOpenAlbum,
+                                onCloseAlbum = onCloseAlbum,
+                                onLoadMoreAlbumSongs = onLoadMoreAlbumSongs,
                             )
                         } else Crossfade(targetState = tab, animationSpec = tween(260), label = "tabContent") { currentTab ->
                             when (currentTab) {

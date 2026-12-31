@@ -61,6 +61,7 @@ data class AuthUiState(
     val vip: VipUiState = VipUiState(),
     val autoReceiveVip: Boolean = false,
     val purchased: PurchasedUiState = PurchasedUiState(),
+    val albumDetail: AlbumDetailUiState = AlbumDetailUiState(),
     val profileLoading: Boolean = false,
     val profileError: String? = null,
 )
@@ -98,6 +99,7 @@ class AuthManager(context: Context) {
     private var vipJob: Job? = null
     private var purchasedSongsJob: Job? = null
     private var purchasedAlbumsJob: Job? = null
+    private var albumJob: Job? = null
     private var qrGeneration = 0L
     private var loginGeneration = 0L
     private var pendingLoginRetry: (suspend () -> KugouSession)? = null
@@ -198,13 +200,16 @@ class AuthManager(context: Context) {
                             }
                             purchasedSongsJob?.cancel()
                             purchasedAlbumsJob?.cancel()
+                            albumJob?.cancel()
                             purchasedSongsJob = null
                             purchasedAlbumsJob = null
+                            albumJob = null
                             _state.update {
                                 it.copy(
                                     session = session,
                                     qr = QrLoginUiState(phase = QrLoginPhase.SUCCESS, message = "登录成功"),
                                     purchased = PurchasedUiState(),
+                                    albumDetail = AlbumDetailUiState(),
                                     profileLoading = true,
                                     profileError = null,
                                 )
@@ -922,6 +927,107 @@ class AuthManager(context: Context) {
         }
     }
 
+    /** 打开已购专辑：加载第一页真实歌曲；更早的专辑请求会因 album 不匹配而丢弃。 */
+    fun openAlbum(album: PurchasedAlbum) {
+        albumJob?.cancel()
+        _state.update {
+            it.copy(albumDetail = AlbumDetailUiState(album = album, loading = true))
+        }
+        albumJob = scope.launch {
+            try {
+                val device = ensureDeviceRegistered()
+                val page = client.albumSongs(
+                    device = device,
+                    albumId = album.id,
+                    page = 1,
+                    pageSize = 30,
+                    session = _state.value.session,
+                )
+                if (_state.value.albumDetail.album?.id != album.id) return@launch
+                _state.update {
+                    it.copy(
+                        albumDetail = AlbumDetailUiState(
+                            album = album,
+                            tracks = page.tracks,
+                            loading = false,
+                            hasMore = page.hasMore,
+                            page = 1,
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                invalidateSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (_state.value.albumDetail.album?.id != album.id) return@launch
+                _state.update {
+                    it.copy(
+                        albumDetail = it.albumDetail.copy(
+                            loading = false,
+                            error = error.message ?: "专辑歌曲加载失败，请稍后重试",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMoreAlbumSongs() {
+        val detail = _state.value.albumDetail
+        val album = detail.album ?: return
+        if (detail.loading || detail.loadingMore || !detail.hasMore) return
+        val nextPage = detail.page + 1
+        _state.update { it.copy(albumDetail = detail.copy(loadingMore = true, error = null)) }
+        albumJob = scope.launch {
+            try {
+                val device = ensureDeviceRegistered()
+                val page = client.albumSongs(
+                    device = device,
+                    albumId = album.id,
+                    page = nextPage,
+                    pageSize = 30,
+                    session = _state.value.session,
+                )
+                val current = _state.value.albumDetail
+                if (current.album?.id != album.id) return@launch
+                val merged = current.tracks + page.tracks.filter { item ->
+                    current.tracks.none { it.id == item.id }
+                }
+                _state.update {
+                    it.copy(
+                        albumDetail = current.copy(
+                            tracks = merged,
+                            page = nextPage,
+                            loadingMore = false,
+                            hasMore = page.hasMore && page.tracks.isNotEmpty(),
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                invalidateSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (_state.value.albumDetail.album?.id != album.id) return@launch
+                _state.update {
+                    it.copy(
+                        albumDetail = it.albumDetail.copy(
+                            loadingMore = false,
+                            error = error.message ?: "加载更多专辑歌曲失败，请稍后重试",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeAlbum() {
+        albumJob?.cancel()
+        albumJob = null
+        _state.update { it.copy(albumDetail = AlbumDetailUiState()) }
+    }
+
     fun logout() {
         qrGeneration++
         loginGeneration++
@@ -934,6 +1040,7 @@ class AuthManager(context: Context) {
         vipJob?.cancel()
         purchasedSongsJob?.cancel()
         purchasedAlbumsJob?.cancel()
+        albumJob?.cancel()
         qrJob = null
         loginJob = null
         smsCodeJob = null
@@ -942,6 +1049,7 @@ class AuthManager(context: Context) {
         vipJob = null
         purchasedSongsJob = null
         purchasedAlbumsJob = null
+        albumJob = null
         pendingLoginRetry = null
         verificationRetryEventId = null
         if (_state.value.session == null) {
@@ -951,6 +1059,7 @@ class AuthManager(context: Context) {
                     loginForm = LoginFormUiState(),
                     vip = VipUiState(),
                     purchased = PurchasedUiState(),
+                    albumDetail = AlbumDetailUiState(),
                     profileError = null,
                     profileLoading = false,
                 )
@@ -982,8 +1091,10 @@ class AuthManager(context: Context) {
         vipJob = null
         purchasedSongsJob?.cancel()
         purchasedAlbumsJob?.cancel()
+        albumJob?.cancel()
         purchasedSongsJob = null
         purchasedAlbumsJob = null
+        albumJob = null
         autoVipAttemptedKey = null
         if (_state.value.session != null) {
             store.clearSession()
@@ -1034,6 +1145,7 @@ class AuthManager(context: Context) {
                         session = session,
                         qr = QrLoginUiState(),
                         purchased = PurchasedUiState(),
+                        albumDetail = AlbumDetailUiState(),
                         loginForm = it.loginForm.copy(
                             method = method,
                             loading = false,
