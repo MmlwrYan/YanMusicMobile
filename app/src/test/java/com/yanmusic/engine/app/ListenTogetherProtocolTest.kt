@@ -418,4 +418,89 @@ class ListenTogetherProtocolTest {
         assertFalse(ListenTogetherProtocol.isOwner(room, 1L))
         assertFalse(ListenTogetherProtocol.isOwner(room, null))
     }
+
+    @Test
+    fun roomPlaylistParsesSongsIntoEncodedRoomTracks() {
+        val payload = JSONObject(
+            """
+            {
+              "status": 1,
+              "data": {
+                "songs": [
+                  {
+                    "hash": "STD1",
+                    "original_hash": "G1",
+                    "mixsongid": "M1",
+                    "songname": "房间歌一",
+                    "author_name": "歌手甲",
+                    "album_name": "专辑甲",
+                    "duration": 233,
+                    "img": "https://cover.test/{size}/1.jpg"
+                  },
+                  {
+                    "song_info": {
+                      "audio_name": "房间歌二",
+                      "hash": "STD2",
+                      "genting_hash": "G2",
+                      "album_audio_id": "M2",
+                      "authors": [{"author_name": "歌手乙"}],
+                      "timelength": 180000
+                    }
+                  },
+                  {
+                    "song_info": {
+                      "hash": "STD3",
+                      "genting_hash": "g1",
+                      "songname": "重复 G1",
+                      "audio_id": "M3"
+                    }
+                  },
+                  {"song_info": {"songname": "缺少 hash"}}
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        val songs = ListenTogetherProtocol.parseSongList(payload, "room-9")
+        assertEquals(2, songs.size)
+
+        val first = songs[0]
+        assertEquals("room:room-9:M1:G1", first.track.id)
+        assertEquals("std1", first.track.hash)
+        assertEquals("G1", first.roomHash)
+        assertEquals("M1", first.roomMixSongId)
+        assertEquals("M1", first.track.albumAudioId)
+        assertEquals("房间歌一", first.track.title)
+        assertEquals("歌手甲", first.track.artist)
+        assertEquals("专辑甲", first.track.album)
+        assertEquals(233_000L, first.track.durationMs)
+        assertEquals("https://cover.test/400/1.jpg", first.track.coverUrl)
+
+        val second = songs[1]
+        assertEquals("room:room-9:M2:G2", second.track.id)
+        assertEquals("std2", second.track.hash)
+        assertEquals("G2", second.roomHash)
+        assertEquals("M2", second.track.albumAudioId)
+        assertEquals("房间歌二", second.track.title)
+        assertEquals("歌手乙", second.track.artist)
+        assertEquals(180_000L, second.track.durationMs)
+
+        val syncPayload = JSONObject(
+            """
+            {
+              "data": {
+                "progress_info": {"hash": "G1", "progress": 12},
+                "song_info": [
+                  {"hash": "STD1", "genting_hash": "G1", "mixsongid": "M1", "songname": "房间歌一"}
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        val syncSongs = ListenTogetherProtocol.parseSongList(syncPayload, "room-9")
+        assertEquals(1, syncSongs.size)
+        assertEquals("G1", syncSongs.single().roomHash)
+        assertEquals("std1", syncSongs.single().track.hash)
+        assertNull(ListenTogetherProtocol.parseSong(JSONObject("""{"songname":"x"}"""), "room-9"))
+    }
 }

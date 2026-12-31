@@ -1437,7 +1437,42 @@ class KugouClient(
         ListenTogetherSyncResult(
             playback = ListenTogetherProtocol.parseRemotePlayback(root, nowMs),
             listVersion = ListenTogetherProtocol.readNestedString(root, "list_version"),
+            songs = ListenTogetherProtocol.parseSongList(root, roomId),
         )
+    }
+
+    /**
+     * 房间歌单第一页（`/youth/v1/genting/music_fetch_list`），默认 50 首。
+     * 仅返回已解析的房间歌曲；不负责分页翻完整个歌单。
+     */
+    suspend fun listenTogetherPlaylist(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        pageSize: Int = 50,
+        cursor: ListenTogetherAudioRef? = null,
+    ): List<ListenTogetherSong> = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("pagesize", pageSize.coerceIn(1, 100))
+        if (cursor != null && cursor.hash.isNotBlank()) {
+            body.put(
+                "audio",
+                JSONObject().apply {
+                    put("hash", cursor.hash)
+                    put("mixsongid", cursor.mixSongId)
+                },
+            )
+        }
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_PLAYLIST,
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = ListenTogetherProtocol.roomQuery(roomId),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "房间歌单加载失败，请稍后重试")
+        ListenTogetherProtocol.parseSongList(root, roomId)
     }
 
     suspend fun listenTogetherPlaybackUrl(

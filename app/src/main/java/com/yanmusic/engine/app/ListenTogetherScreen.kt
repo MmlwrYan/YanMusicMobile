@@ -209,7 +209,7 @@ private fun RoomsContent(
         }
         item(key = "togetherNotice") {
             Text(
-                text = "当前支持浏览/加入/创建房间、查看成员与房间播放状态、心跳、离开/结束；聊天、点歌、房间歌单与本地音频同步尚未接入。",
+                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、心跳、离开/结束；聊天、点歌与本地音频同步尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 17.sp,
@@ -672,6 +672,47 @@ private fun SessionContent(
                 }
             }
         }
+        item(key = "togetherPlaylistTitle") {
+            YanSectionTitle(
+                title = "房间歌单",
+                subtitle = when {
+                    state.playlistLoading -> "正在加载…"
+                    state.roomSongs.isNotEmpty() -> "已加载 ${state.roomSongs.size} 首（第一页，最多 50 首）"
+                    else -> null
+                },
+            )
+        }
+        state.playlistError?.let { error ->
+            item(key = "togetherPlaylistError") {
+                YanInlineMessage(
+                    text = error,
+                    actionLabel = if (!busy) "刷新" else null,
+                    onAction = if (!busy) {
+                        { listen.refreshSession() }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+        if (state.roomSongs.isEmpty()) {
+            item(key = "togetherPlaylistEmpty") {
+                Text(
+                    text = if (state.playlistLoading) "正在加载房间歌单…" else "暂无房间歌单信息，可刷新状态或稍后重试。",
+                    color = palette.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                )
+            }
+        } else {
+            items(
+                items = state.roomSongs,
+                key = { song -> "togetherSong:${song.track.id}" },
+            ) { song ->
+                ListenTogetherSongRow(song)
+            }
+        }
         item(key = "togetherMembersTitle") {
             YanSectionTitle(
                 title = "房间成员",
@@ -697,11 +738,50 @@ private fun SessionContent(
         }
         item(key = "togetherSessionNote") {
             Text(
-                text = "一起听当前支持房间列表、创建/按房间号加入、成员与远端播放状态刷新、心跳、离开/结束；聊天、点歌、房间歌单与本地音频同步尚未接入。",
+                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单、成员与远端播放状态刷新、心跳、离开/结束；聊天、点歌与本地音频同步（播放/切歌/进度/暂停控制）尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 modifier = Modifier.padding(top = 14.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ListenTogetherSongRow(song: ListenTogetherSong) {
+    val palette = YanTheme.palette
+    val track = song.track
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(palette.card.copy(alpha = 0.9f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("♪", color = palette.accent, fontSize = 14.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                color = palette.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = track.artist + if (track.album.isNotBlank()) " · ${track.album}" else "",
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 1.dp),
             )
         }
     }
@@ -891,7 +971,7 @@ private fun CreateRoomDialog(
                     modifier = Modifier.padding(top = 12.dp),
                 )
                 Text(
-                    text = "说明：房间歌曲的本地播放、同步控制、聊天与点歌尚未接入；当前创建的房间只用于房间列表/成员/远端状态与会话流程。",
+                    text = "说明：房间歌单可查看，但本地播放、同步控制、聊天与点歌尚未接入；当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,

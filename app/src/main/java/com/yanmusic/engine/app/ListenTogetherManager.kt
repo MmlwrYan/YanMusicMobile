@@ -31,6 +31,9 @@ data class ListenTogetherUiState(
     val membersLoading: Boolean = false,
     val remotePlayback: ListenTogetherRemotePlayback? = null,
     val listVersion: String = "",
+    val roomSongs: List<ListenTogetherSong> = emptyList(),
+    val playlistLoading: Boolean = false,
+    val playlistError: String? = null,
     val syncing: Boolean = false,
     val leaving: Boolean = false,
     val sessionError: String? = null,
@@ -499,6 +502,9 @@ class ListenTogetherManager(
                 membersLoading = true,
                 remotePlayback = null,
                 listVersion = "",
+                roomSongs = emptyList(),
+                playlistLoading = true,
+                playlistError = null,
                 syncing = false,
                 leaving = false,
                 creating = false,
@@ -589,6 +595,8 @@ class ListenTogetherManager(
         if (generation != sessionGeneration) return
         if (showSyncing) _state.update { it.copy(syncing = true) }
         try {
+            val previousListVersion = _state.value.listVersion
+            val hadSongs = _state.value.roomSongs.isNotEmpty()
             if (includeSummary) {
                 val detail = client.listenTogetherRoomDetail(device, session, room.id)
                 if (generation != sessionGeneration) return
@@ -604,11 +612,19 @@ class ListenTogetherManager(
                 it.copy(
                     remotePlayback = sync.playback,
                     listVersion = sync.listVersion,
+                    roomSongs = if (it.roomSongs.isEmpty() && sync.songs.isNotEmpty()) {
+                        sync.songs
+                    } else {
+                        it.roomSongs
+                    },
                     roomLoading = false,
                     membersLoading = false,
                     syncing = false,
                     sessionError = null,
                 )
+            }
+            if (previousListVersion != sync.listVersion || (includeSummary && !hadSongs)) {
+                loadRoomPlaylistInternal(device, session, generation, room.id)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -624,6 +640,7 @@ class ListenTogetherManager(
                     it.copy(
                         roomLoading = false,
                         membersLoading = false,
+                        playlistLoading = false,
                         syncing = false,
                         sessionError = error.message ?: "一起听房间状态刷新失败，请稍后重试",
                     )
@@ -643,6 +660,9 @@ class ListenTogetherManager(
                 membersLoading = false,
                 remotePlayback = null,
                 listVersion = "",
+                roomSongs = emptyList(),
+                playlistLoading = false,
+                playlistError = null,
                 syncing = false,
                 leaving = false,
                 joiningRoomId = null,
@@ -661,6 +681,44 @@ class ListenTogetherManager(
             message.contains("房间不存在") ||
             message.contains("群组已解散") ||
             message.contains("房间已解散")
+    }
+
+    private suspend fun loadRoomPlaylistInternal(
+        device: KugouDevice,
+        session: KugouSession,
+        generation: Long,
+        roomId: String,
+    ) {
+        if (generation != sessionGeneration) return
+        _state.update { it.copy(playlistLoading = true, playlistError = null) }
+        try {
+            val songs = client.listenTogetherPlaylist(device, session, roomId, 50)
+            if (generation != sessionGeneration) return
+            _state.update {
+                it.copy(
+                    roomSongs = songs,
+                    playlistLoading = false,
+                    playlistError = null,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (expired: KugouAuthExpiredException) {
+            auth.onAuthExpired()
+            if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+        } catch (error: Throwable) {
+            if (generation != sessionGeneration) return
+            if (isRoomGone(error)) {
+                clearLocalSession("房间已解散或不存在")
+            } else {
+                _state.update {
+                    it.copy(
+                        playlistLoading = false,
+                        playlistError = error.message ?: "房间歌单加载失败，请稍后重试",
+                    )
+                }
+            }
+        }
     }
 
     private companion object {

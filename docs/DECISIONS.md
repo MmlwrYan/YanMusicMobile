@@ -2097,3 +2097,68 @@ ADR-034 只有协议/解析层，App 内没有入口。本轮把可实现且可�
   未用真实账号/歌曲核对。
 - **未在 WSA 真机验证**（窗口仍被外部占用）：逐字颜色切换、字体/字号缩放、过滤/颜色组合、
   seek 与窄屏换行表现均未目视检查。不改变版本号，v0.7.0 保持。
+
+## ADR-037：一起听房间歌单解析与查看（2026-12-31，实施中；本地音频同步仍未接入）
+
+### 背景
+
+ADR-034/035 有房间协议、状态机与只读远端播放状态，但没有房间歌单；桌面端通过
+`music_fetch_list` / `music_sync_player` 的 `song_info`，由 `mapListenTogetherSong`/
+`mapListenTogetherSongList` 合并嵌套字段为歌曲并生成房间源曲目。Android 本轮先实现房间
+歌单解析、客户端接口、Manager 状态与界面展示，不实现播放器控制或自动同步。
+
+### 决定
+
+1. 新增 `ListenTogetherSong(track, roomHash, roomMixSongId)`，`ListenTogetherSyncResult`
+   新增 `songs` 列表。`ListenTogetherProtocol.parseSongList/parseSong`：
+   - 递归查找歌单数组（优先 songs/song_list/audios/audio_list/music_list/list/song_info/info，
+     数组需含至少一个带 hash/file_hash/audio_hash/original_hash/genting_hash 的对象），
+     递归深度上限 5；
+   - 合并 album_info/audio/audio_info/song_info/base 与顶层字段（顶层优先）；
+   - 标准 `hash` 小写（与 Android 其他曲目一致）；房间播放 hash 取
+     `original_hash/genting_hash/originalHash` 并**保留原始大小写**，缺失时回退标准 hash；
+     `mixSongId` 兼容 mixsongid/mixSongId/mix_song_id/album_audio_id/albumAudioId/
+     original_album_audio_id/genting_album_audio_id/audio_id；
+   - title 兼容 songname/song_name/title/ori_audio_name/audio_name/filename/name（缺失为
+     “房间歌曲”，截断 200 字）；artist 优先 authors[].author_name/name，过滤“一起听”/
+     “未知歌手”后回退“未知歌手”；读取 album_name/albumName/album/albumname；cover 兼容
+     img/cover/cover_url/coverUrl/album_img/album_sizable_cover/sizable_cover/cover_pic/
+     union_cover/pic，`{size}`→400 并 cleanCoverUrl；
+   - 时长 duration/timelength/time_length：≤10000 视为秒×1000，>10000 视为毫秒；
+   - 生成 `Track(id = "room:<roomId>:<mixSongId>:<roomHash>", hash = 标准hash,
+     albumAudioId = mixSongId, albumId, coverUrl, title/artist/album/durationMs)`；
+     无任何可用 hash 的条目跳过；歌单按 roomHash 小写去重。
+2. `KugouClient.listenTogetherPlaylist`：POST `/youth/v1/genting/music_fetch_list`
+   （query roomid；body pagesize 默认 50，可选 cursor audio{hash,mixsongid}），Android 签名、
+   room gone/登录失效/错误码处理复用 `ensureListenTogetherSuccess`；返回
+   `List<ListenTogetherSong>`。`listenTogetherSyncPlayer` 现在同时解析同步窗口中的歌曲
+   放进 `SyncResult.songs`。
+3. `ListenTogetherManager` 新增状态 `roomSongs/playlistLoading/playlistError`：
+   - 进入房间清空歌单并设为加载中；每次同步成功后，若房间歌单为空先用同步窗口歌曲临时
+     填充，再按“首次进入或 listVersion 变化（或 15s 摘要刷新且歌单仍为空）”拉取歌单第一页
+     50 首；歌单加载失败不清空房间/成员/远端状态（房间已解散或登录失效仍清会话），只显示
+     playlistError 并可手动刷新；刷新摘要错误时同步关闭 playlistLoading；清理会话重置歌单。
+   - 歌单请求失败时不会伪造歌曲；再次刷新摘要会重试；列表版本变化会重新加载歌单。
+4. `ListenTogetherScreen` 会话页新增“房间歌单”区：显示加载中/已加载数量（第一页最多
+   50 首）/空态/错误（刷新按钮），每行只读展示标题、歌手与专辑，不提供播放按钮（本地
+   音频同步尚未接入，避免假控制）；页首/页尾/创建弹窗说明同步更新为“歌单可查看，本地
+   播放同步/聊天/点歌仍未接入”。修正“房间歌单”和“房间成员”区块使用相同 LazyColumn key
+   的问题（分别使用 togetherPlaylistTitle / togetherMembersTitle）。
+5. 新增测试 1 例：嵌套/扁平歌曲映射、标准 hash 小写与 roomHash 保留大小写、mixSongId、
+   时长秒/毫秒、封面 `{size}`→400、room 曲目 id 编码、重复 roomHash 去重、无 hash 跳过、
+   同步窗口 song_info 解析。完整单测 161 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- 用户现在可在会话页查看房间歌单第一页（最多 50 首）的标题/歌手/专辑；仍**不能在本机播放
+  房间歌曲、自动切歌或同步进度/暂停状态**。`room:` 仅作为曲目 id 编码保留，`KugouClient.resolve`
+  尚未识别该前缀，`music_reqcmd` 授权播放地址、genting 私有源处理、PlaybackManager 队列/
+  自动同步/控制回传均未接入。
+- **未实现**：歌单分页/加载更多/最近队列、点歌/移除队列、聊天、发现/频道搜索、房间历史、
+  自习室、成员管理；歌曲映射为简化版，不做桌面 `mapTopSong`/KMR 元数据补全、文件名
+  “歌手 - 歌名”拆分、`canplay/genting` 字段判断与私有加密源检测；标题/歌手 200 字截断；
+  时长仅按 >10000 判断秒/毫秒（边界值可能与桌面不同）；仅第一页且当前只在首次/版本变化/
+  15s 空歌单重试时加载。
+- 真实上游 `music_fetch_list` / 同步响应字段未用真实账号验证（仅合成夹具）；WSA 真机与
+  页面/歌单长列表/加载更多视觉未验证。未在 WSA 验证（窗口仍被外部占用）；不改变版本号，
+  v0.7.0 发布物保持不变。

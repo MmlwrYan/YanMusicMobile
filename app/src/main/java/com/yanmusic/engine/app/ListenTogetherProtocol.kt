@@ -75,6 +75,14 @@ data class ListenTogetherRemotePlayback(
 data class ListenTogetherSyncResult(
     val playback: ListenTogetherRemotePlayback? = null,
     val listVersion: String = "",
+    val songs: List<ListenTogetherSong> = emptyList(),
+)
+
+/** 房间歌单中的一首歌：`track` 用标准版本身份展示；`roomHash` 是房间播放/同步使用的游标 hash。 */
+data class ListenTogetherSong(
+    val track: Track,
+    val roomHash: String,
+    val roomMixSongId: String = "",
 )
 
 /**
@@ -105,6 +113,7 @@ object ListenTogetherProtocol {
     const val MUSIC_PLAYBACK_URL = "/youth/v1/genting/music_reqcmd"
     const val MUSIC_SWITCH_SONG = "/youth/v1/genting/music_sw"
     const val MUSIC_PLAYER_OPERATION = "/youth/v1/genting/music_player_opr"
+    const val MUSIC_PLAYLIST = "/youth/v1/genting/music_fetch_list"
 
     fun bizFor(roomType: Int): String = MUSIC_BIZ
 
@@ -788,4 +797,145 @@ object ListenTogetherProtocol {
 
     fun isOwner(room: ListenTogetherRoom, userId: Long?): Boolean =
         userId != null && room.ownerId == userId.toString()
+
+    /** 解析 music_fetch_list / 同步响应中的房间歌曲数组，最多保留调用方传入的 data。 */
+    fun parseSongList(payload: Any?, roomId: String): List<ListenTogetherSong> {
+        val array = findSongArray(unwrapData(payload))
+        val result = mutableListOf<ListenTogetherSong>()
+        for (index in 0 until array.length()) {
+            parseSong(array.opt(index), roomId)?.let(result::add)
+        }
+        return result.distinctBy { it.roomHash.lowercase() }
+    }
+
+    fun parseSong(value: Any?, roomId: String): ListenTogetherSong? {
+        val source = asRecord(value) ?: return null
+        val record = mergeNestedRecord(source)
+        val standardHash = readString(record, "hash", "file_hash", "audio_hash").lowercase()
+        val originalHash = readString(
+            record,
+            "original_hash",
+            "genting_hash",
+            "originalHash",
+        )
+        val roomHash = originalHash.ifBlank { standardHash }
+        val hash = standardHash.ifBlank { roomHash }
+        if (hash.isEmpty()) return null
+        val mixSongId = readString(
+            record,
+            "mixsongid",
+            "mixSongId",
+            "mix_song_id",
+            "album_audio_id",
+            "albumAudioId",
+            "original_album_audio_id",
+            "genting_album_audio_id",
+            "audio_id",
+        )
+        val title = readString(
+            record,
+            "songname",
+            "song_name",
+            "title",
+            "ori_audio_name",
+            "audio_name",
+            "filename",
+            "name",
+        ).ifBlank { "房间歌曲" }
+        val authors = asArray(record.opt("authors"))?.let { array ->
+            buildList {
+                for (index in 0 until array.length()) {
+                    asRecord(array.opt(index))?.let { author ->
+                        readString(author, "author_name", "name").takeIf { it.isNotEmpty() }?.let(::add)
+                    }
+                }
+            }.joinToString("、")
+        }.orEmpty()
+        val rawArtist = authors.ifBlank {
+            readString(record, "author_name", "singername", "singer_name", "artist", "author")
+        }
+        val artist = rawArtist.takeUnless { it == "一起听" || it == "未知歌手" }.orEmpty().ifBlank { "未知歌手" }
+        val album = readString(record, "album_name", "albumName", "album", "albumname")
+        val rawDuration = readLong(record, "duration", "timelength", "time_length")
+        val durationMs = when {
+            rawDuration <= 0L -> 0L
+            rawDuration > 10_000L -> rawDuration
+            else -> rawDuration * 1000L
+        }
+        val cover = readString(
+            record,
+            "img",
+            "cover",
+            "cover_url",
+            "coverUrl",
+            "album_img",
+            "album_sizable_cover",
+            "sizable_cover",
+            "cover_pic",
+            "union_cover",
+            "pic",
+        ).replace("{size}", "400")
+        val track = Track(
+            id = roomTrackId(roomId, mixSongId, roomHash),
+            title = title.take(200),
+            artist = artist.take(200),
+            album = album.take(200),
+            durationMs = durationMs,
+            hash = hash,
+            coverUrl = if (cover.isBlank()) "" else KugouClient.cleanCoverUrl(cover),
+            albumId = readString(record, "album_id", "albumId", "albumid"),
+            albumAudioId = mixSongId,
+        )
+        return ListenTogetherSong(track = track, roomHash = roomHash, roomMixSongId = mixSongId)
+    }
+
+    /** 房间源曲目 id：`room:<roomId>:<mixSongId>:<roomHash>`（均为数字/十六进制，无冒号）。 */
+    fun roomTrackId(roomId: String, mixSongId: String, roomHash: String): String =
+        "room:$roomId:$mixSongId:$roomHash"
+
+    private fun arrayHasSongObjects(array: JSONArray): Boolean {
+        for (index in 0 until array.length()) {
+            val record = asRecord(array.opt(index)) ?: continue
+            val merged = mergeNestedRecord(record)
+            if (readString(
+                    merged,
+                    "hash",
+                    "file_hash",
+                    "audio_hash",
+                    "original_hash",
+                    "genting_hash",
+                ).isNotEmpty()
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun findSongArray(value: Any?, depth: Int = 0): JSONArray {
+        if (depth > 5) return JSONArray()
+        val parsed = parseJsonValue(value)
+        if (parsed is JSONArray) {
+            if (arrayHasSongObjects(parsed)) return parsed
+            for (index in 0 until parsed.length()) {
+                val nested = findSongArray(parsed.opt(index), depth + 1)
+                if (nested.length() > 0) return nested
+            }
+            return JSONArray()
+        }
+        val record = asRecord(parsed) ?: return JSONArray()
+        for (key in listOf(
+            "songs", "song_list", "audios", "audio_list", "music_list", "list", "song_info", "info",
+        )) {
+            if (!record.has(key)) continue
+            val nested = findSongArray(record.opt(key), depth + 1)
+            if (nested.length() > 0) return nested
+        }
+        val iterator = record.keys()
+        while (iterator.hasNext()) {
+            val nested = findSongArray(record.opt(iterator.next()), depth + 1)
+            if (nested.length() > 0) return nested
+        }
+        return JSONArray()
+    }
 }
