@@ -839,7 +839,7 @@ YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫
   在验证记录中修正，不静默吞掉。
 - 本轮不发布版本；v0.7.0 发布物保持不变。
 
-## ADR-015：下个发布版本改用 YanMusic 官方应用图标（2026-12-31，规划，尚未实施）
+## ADR-015：下个发布版本改用 YanMusic 官方应用图标（2026-12-31，规划；已由 ADR-017 实施）
 
 ### 背景
 
@@ -952,3 +952,59 @@ SVG 内容为白底圆角方块、浅蓝装饰波纹、深色“Yan”与蓝色�
   在队列末尾“不喜欢”走 `next()` 续批，当前曲目可能仍留在历史队列中（未从索引删除），与
   桌面 removeFromQueue 的细节不完全一致。
 - FM 会话只在内存中，跨进程重启后按普通队列恢复；本轮不发布版本，v0.7.0 发布物不变。
+
+## ADR-017：YanMusic 官方图标在 Android v0.8.0 的落地（2026-12-31，已实施，待真机验证）
+
+### 背景
+
+ADR-015 记录了用户“在下个版本把 YanMusic 的图标移入”的要求并完成规划。本轮在 v0.8.0
+开发中实际替换资源。参考桌面端固定为 YanMusic 2.0.1
+（fe8c1fb076fdf635d1d094f03802b222a61b84e9）；源图 `build/icons/icon.png`
+（1024×1024 RGBA、SH-256 `236f0724abd9a4584c6c68fe6b6143a9caa8c023ba7510d42daef454c4fd628c`）
+与 `references/icon.svg`、`public/favicon.svg` 同源。Android minSdk=26，因此启动器始终使用
+自适应图标，不需要为 API<26 生成各密度 legacy 方形/圆形 mipmap。
+
+### 决定与实施
+
+1. **自适应图标**：`mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml` 改为：
+   背景 `@color/ic_launcher_background`（改为官方白底 #FFFFFF）、前景
+   `@drawable/ic_launcher_foreground`，并加入 `<monochrome android:drawable="@drawable/ic_launcher_monochrome" />`。
+   删除旧的 MusicNote 矢量 `drawable/ic_launcher_foreground.xml`。
+2. **前景切图**：由官方 icon.png 派生 PNG，放入 drawable-mdpi/hdpi/xhdpi/xxhdpi/xxxhdpi，
+   画布分别为 108/162/216/324/432 px（108dp）；官方源图按画布的 384/432（约 88.9%）缩放并
+   居中，使官方强内容（bbox 163..859 × 339..757，文字宽约 697/1024）落在约 65.4dp 内，
+   不超过 Android 66dp 安全区；装饰性波纹可被圆形遮罩裁切，文字/底线保持完整。未改字、
+   未换色、未重画，透明圆角与原比例保留。
+3. **单色主题图标**：从同一官方源图派生透明底、白色单色层；alpha 由源图像素亮度相对白底
+   的强度（min(RGB) 从 245 到 75 映射 0→1，并乘原 alpha）得到，保留文字/底线与部分抗锯齿，
+   装饰波纹仅保留极低 alpha。按同样 108dp 各密度输出 `ic_launcher_monochrome.png`。
+4. **通知小图标**：从官方“Yan”中通过连通域隔离出 “Y” 字形（源图 bbox
+   344..459 × 339..474），按同样亮度方式生成白色 alpha 轮廓，放在 24dp 各密度
+   `drawable-*/ic_stat_music.png`（内容高约画布 80%）；删除旧白色音符矢量
+   `drawable/ic_stat_music.xml`。只取 "Y" 是因为 24dp 下完整 “Yan MUSIC” 会不可读；字形
+   直接取自官方源图，未重画。`PlaybackService` 的 `R.drawable.ic_stat_music` 引用保持有效。
+5. **应用内 BrandMark**：`MusicApp` 的 `BrandMark(size)` 从渐变+MusicNote 改为
+   `painterResource(R.drawable.ic_brand_mark)` 的官方图标位图（drawable-nodpi/ic_brand_mark.png，
+   256×256，由官方 icon.png 等比缩放），保留圆角与白底；启动器/应用内为同一标志。
+6. **验证**：`:app:testDebugUnitTest` 完整 111 例通过，`:app:assembleDebug` 成功；
+   使用 build-tools aapt2 检查 debug APK 资源表：`drawable/ic_launcher_foreground`、
+   `drawable/ic_launcher_monochrome`、`drawable/ic_stat_music` 各有 mdpi–xxxhdpi 五档 PNG，
+   `mipmap/ic_launcher`、`mipmap/ic_launcher_round` 指向 anydpi-v26 XML，
+   `drawable/ic_brand_mark` 为 nodpi PNG。`artifacts/icon-preview.png` 记录前景、深色下
+   单色、应用内品牌与通知 Y 的等比例预览。
+
+### 未选择的方案与原因
+
+- **自行矢量重画/改字重排**：会偏离官方图标；全部资源由官方 PNG 派生，字号/配色保持。
+- **用满幅源图直接做前景**：圆形/圆角遮罩会裁掉 “MUSIC” 两端；改为 88.9% 安全区缩放，
+  牺牲部分装饰波纹（非主体）换取文字完整。
+- **把完整官方图标缩到 24dp 通知图标**：文字在通知栏不可读；改从同源隔离 “Y” 字形。
+- **为 API<26 添加 legacy mipmap PNG**：minSdk=26，无实际使用路径；不增加冗余资源。
+- **只换启动图标、保留 MusicNote 应用内标记**：会形成两套品牌标志；同步替换 BrandMark。
+
+### 后果与限制
+
+- WSA 仍被外部占用，尚未在启动器/最近任务/通知中实际目视验证圆形、方形、圆角遮罩以及
+  Android 13 主题图标的显示；`artifacts/icon-preview.png` 只是源资源预览，不是设备截图。
+- 启动画面没有单独的品牌页，Android 12+ 系统启动画面会使用启动图标；未另建 SplashScreen。
+- 本轮未提升 versionCode/versionName，不发布 v0.8.0；v0.7.0 发布物保持不变。

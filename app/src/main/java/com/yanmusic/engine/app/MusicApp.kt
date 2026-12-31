@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +60,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yanmusic.engine.demo.BuildConfig
+import com.yanmusic.engine.demo.R
 import com.yanmusic.engine.ui.theme.YanMusicTheme
 import com.yanmusic.engine.ui.theme.YanShape
 import com.yanmusic.engine.ui.theme.YanTheme
@@ -651,21 +653,13 @@ private fun YanNavRail(selected: MusicTab, onSelect: (MusicTab) -> Unit) {
 
 @Composable
 private fun BrandMark(size: Dp) {
-    val palette = YanTheme.palette
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(RoundedCornerShape(size * 0.30f))
-            .background(Brush.linearGradient(listOf(palette.accent, palette.secondary))),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.MusicNote,
-            contentDescription = "YanMusic",
-            tint = Color.White,
-            modifier = Modifier.size(size * 0.56f),
-        )
-    }
+    // 与桌面端同源的官方图标；源资源见 ADR-015/ADR-017。
+    Image(
+        painter = painterResource(id = R.drawable.ic_brand_mark),
+        contentDescription = "YanMusic",
+        modifier = Modifier.size(size),
+        contentScale = ContentScale.Fit,
+    )
 }
 
 @Composable
