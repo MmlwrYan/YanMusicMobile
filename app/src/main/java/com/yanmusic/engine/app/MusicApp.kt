@@ -66,9 +66,9 @@ import com.yanmusic.engine.ui.theme.YanTheme
 internal val DefaultAccent = Color(0xFF0071E3)
 
 internal enum class MusicTab(val label: String, val icon: ImageVector) {
-    Home("推荐", Icons.Rounded.AutoAwesome),
+    Home("为您推荐", Icons.Rounded.AutoAwesome),
     Search("搜索", Icons.Rounded.Search),
-    Library("音乐库", Icons.Rounded.LibraryMusic),
+    Library("我的乐库", Icons.Rounded.LibraryMusic),
     Me("我的", Icons.Rounded.Person),
 }
 
@@ -98,6 +98,7 @@ fun MusicApp(
     var showLogin by rememberSaveable { mutableStateOf(false) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showPurchased by rememberSaveable { mutableStateOf(false) }
+    var libraryPage by rememberSaveable { mutableStateOf("hub") }
     var accent by remember { mutableStateOf(DefaultAccent) }
     val coverUrl = state.current?.coverUrl.orEmpty()
 
@@ -129,12 +130,14 @@ fun MusicApp(
         val palette = YanTheme.palette
         BackHandler(
             enabled = !showLogin && (
-                showPlayer || showPurchased || tab != MusicTab.Home || catalog.openedPlaylist != null
+                showPlayer || showPurchased || tab != MusicTab.Home || catalog.openedPlaylist != null ||
+                    (tab == MusicTab.Library && libraryPage != "hub")
                 ),
         ) {
             when {
                 showPlayer -> showPlayer = false
                 showPurchased -> showPurchased = false
+                tab == MusicTab.Library && libraryPage != "hub" -> libraryPage = "hub"
                 catalog.openedPlaylist != null -> catalog.closePlaylist()
                 else -> tab = MusicTab.Home
             }
@@ -176,6 +179,7 @@ fun MusicApp(
                                 onSelectTab = { selected ->
                                     catalog.closePlaylist()
                                     showPurchased = false
+                                    libraryPage = "hub"
                                     tab = selected
                                 },
                                 darkTheme = darkTheme,
@@ -206,6 +210,8 @@ fun MusicApp(
                                 onLoadMorePurchasedSongs = { auth.loadMorePurchasedSongs() },
                                 onLoadPurchasedAlbums = { force -> auth.loadPurchasedAlbums(force) },
                                 onLoadMorePurchasedAlbums = { auth.loadMorePurchasedAlbums() },
+                                libraryPage = libraryPage,
+                                onOpenLibraryPage = { libraryPage = it },
                             )
                         }
                     }
@@ -289,6 +295,8 @@ private fun RegularShell(
     onLoadMorePurchasedSongs: () -> Unit,
     onLoadPurchasedAlbums: (Boolean) -> Unit,
     onLoadMorePurchasedAlbums: () -> Unit,
+    libraryPage: String,
+    onOpenLibraryPage: (String) -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -347,15 +355,33 @@ private fun RegularShell(
                                     columns = columns,
                                     onOpenPlayer = onOpenPlayer,
                                 )
-                                MusicTab.Library -> LibraryScreen(
-                                    library = library,
-                                    state = state,
-                                    manager = manager,
-                                    horizontalPadding = horizontal,
-                                    columns = columns,
-                                    onOpenPlayer = onOpenPlayer,
-                                    onBrowse = { onSelectTab(MusicTab.Home) },
-                                )
+                                MusicTab.Library -> when (libraryPage) {
+                                    "favorites" -> FavoritesScreen(
+                                        library = library,
+                                        state = state,
+                                        manager = manager,
+                                        horizontalPadding = horizontal,
+                                        onOpenPlayer = onOpenPlayer,
+                                        onBrowse = { onSelectTab(MusicTab.Home) },
+                                        onBack = { onOpenLibraryPage("hub") },
+                                    )
+                                    "history" -> HistoryScreen(
+                                        library = library,
+                                        state = state,
+                                        manager = manager,
+                                        horizontalPadding = horizontal,
+                                        onOpenPlayer = onOpenPlayer,
+                                        onBrowse = { onSelectTab(MusicTab.Home) },
+                                        onBack = { onOpenLibraryPage("hub") },
+                                    )
+                                    else -> LibraryHubScreen(
+                                        library = library,
+                                        horizontalPadding = horizontal,
+                                        onOpenFavorites = { onOpenLibraryPage("favorites") },
+                                        onOpenHistory = { onOpenLibraryPage("history") },
+                                        onOpenPurchased = onOpenPurchased,
+                                    )
+                                }
                                 MusicTab.Me -> MeScreen(
                                     manager = manager,
                                     state = state,
