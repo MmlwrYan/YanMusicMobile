@@ -2,6 +2,7 @@ package com.yanmusic.engine.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /** 云盘条目：曲目快照 + 云盘文件标识（kv_id/fileid，可用于删除）。 */
 data class CloudSong(
@@ -15,6 +16,26 @@ data class CloudListPage(
     val capacityBytes: Long,
     val availableBytes: Long,
 )
+
+/** 云盘容量单位格式化，对照桌面 `Cloud.vue` 的 formatBytes（B/KB/MB/GB/TB、位数规则）。 */
+object CloudFormat {
+    fun formatBytes(value: Long): String {
+        if (value <= 0L) return "0 B"
+        val units = listOf("B", "KB", "MB", "GB", "TB")
+        var size = value.toDouble()
+        var index = 0
+        while (size >= 1024.0 && index < units.lastIndex) {
+            size /= 1024.0
+            index++
+        }
+        val digits = when {
+            index == 0 || size >= 100.0 -> 0
+            size >= 10.0 -> 1
+            else -> 2
+        }
+        return String.format(Locale.ROOT, "%.${digits}f %s", size, units[index])
+    }
+}
 
 /**
  * 云盘列表响应解析，对照桌面 `Cloud.vue` 的 mapCloudPage + `mapCloudSong`。

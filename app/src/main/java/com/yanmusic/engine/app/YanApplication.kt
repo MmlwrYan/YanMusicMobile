@@ -15,6 +15,8 @@ class YanApplication : Application() {
         private set
     lateinit var artist: ArtistManager
         private set
+    lateinit var cloud: CloudManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -24,6 +26,7 @@ class YanApplication : Application() {
         fm = PersonalFmController(auth, manager)
         favorites = FavoritesManager(auth)
         artist = ArtistManager(auth, favorites = favorites)
+        cloud = CloudManager(auth)
         auth.onSessionChanged = {
             manager.onAccountChanged()
         }

@@ -83,6 +83,7 @@ fun MusicApp(
     fm: PersonalFmController,
     favorites: FavoritesManager,
     artist: ArtistManager,
+    cloud: CloudManager,
     darkTheme: Boolean,
     themeMode: ThemeMode,
     catalog: CatalogViewModel = viewModel(),
@@ -201,6 +202,7 @@ fun MusicApp(
                                 explore = explore,
                                 fm = fm,
                                 favorites = favorites,
+                                cloud = cloud,
                                 catalog = catalog,
                                 tab = tab,
                                 onSelectTab = { selected ->
@@ -328,6 +330,7 @@ private fun RegularShell(
     explore: ExploreManager,
     fm: PersonalFmController,
     favorites: FavoritesManager,
+    cloud: CloudManager,
     catalog: CatalogViewModel,
     tab: MusicTab,
     onSelectTab: (MusicTab) -> Unit,
@@ -463,6 +466,13 @@ private fun RegularShell(
                                         onLoadMoreAlbumSongs = onLoadMoreAlbumSongs,
                                         onOpenArtist = onOpenArtist,
                                     )
+                                    "cloud" -> CloudScreen(
+                                        cloud = cloud,
+                                        authState = authState,
+                                        horizontalPadding = horizontal,
+                                        onLogin = onLogin,
+                                        onBack = { onOpenLibraryPage("hub") },
+                                    )
                                     "history" -> HistoryScreen(
                                         library = library,
                                         state = state,
@@ -484,6 +494,7 @@ private fun RegularShell(
                                         onOpenHistory = { onOpenLibraryPage("history") },
                                         onOpenPurchased = onOpenPurchased,
                                         onOpenFm = { onOpenLibraryPage("fm") },
+                                        onOpenCloud = { onOpenLibraryPage("cloud") },
                                         onOpenJournal = { onOpenLibraryPage("journal") },
                                     )
                                 }

@@ -55,6 +55,7 @@ fun LibraryHubScreen(
     onOpenHistory: () -> Unit,
     onOpenPurchased: () -> Unit,
     onOpenFm: () -> Unit,
+    onOpenCloud: () -> Unit,
     onOpenJournal: () -> Unit,
 ) {
     val palette = YanTheme.palette
@@ -103,6 +104,13 @@ fun LibraryHubScreen(
                     title = "私人 FM",
                     subtitle = "猜你喜欢与实时推荐（需登录）",
                     onClick = onOpenFm,
+                )
+                LibraryHubDivider()
+                LibraryHubRow(
+                    icon = Icons.Rounded.Cloud,
+                    title = "我的云盘",
+                    subtitle = "容量、云端歌曲与删除（需登录）",
+                    onClick = onOpenCloud,
                 )
                 LibraryHubDivider()
                 LibraryHubRow(

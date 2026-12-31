@@ -104,4 +104,15 @@ class CloudProtocolTest {
         assertTrue(p.all { it in '0'..'9' || it in 'A'..'F' })
         assertFalse(p.isBlank())
     }
+
+    @Test
+    fun formatBytesFollowsDesktopUnitsAndDecimalRules() {
+        assertEquals("0 B", CloudFormat.formatBytes(0))
+        assertEquals("999 B", CloudFormat.formatBytes(999))
+        assertEquals("1.00 KB", CloudFormat.formatBytes(1024))
+        assertEquals("10.0 KB", CloudFormat.formatBytes(10 * 1024))
+        assertEquals("100 KB", CloudFormat.formatBytes(100 * 1024))
+        assertEquals("1.00 GB", CloudFormat.formatBytes(1_073_741_824L))
+        assertEquals("1.00 TB", CloudFormat.formatBytes(1_099_511_627_776L))
+    }
 }
