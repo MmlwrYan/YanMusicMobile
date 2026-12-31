@@ -27,6 +27,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -1211,10 +1212,16 @@ fun MeScreen(
     onLogout: () -> Unit,
     onSwitchAccount: () -> Unit,
     onRefreshProfile: () -> Unit,
+    onClaimVip: () -> Unit,
+    onUpgradeVip: () -> Unit,
     onOpenDiagnostics: () -> Unit,
 ) {
     val palette = YanTheme.palette
     val current = state.current
+    val session = authState.session
+    LaunchedEffect(session?.userId) {
+        if (session != null) onRefreshProfile()
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -1248,6 +1255,16 @@ fun MeScreen(
                 onSwitchAccount = onSwitchAccount,
                 onRefreshProfile = onRefreshProfile,
             )
+        }
+        if (session != null) {
+            item(key = "vipBenefits") {
+                VipBenefitsSection(
+                    vip = authState.vip,
+                    onClaim = onClaimVip,
+                    onUpgrade = onUpgradeVip,
+                    onRetry = onRefreshProfile,
+                )
+            }
         }
         item(key = "settingsTitle") {
             YanSectionTitle(title = "播放与外观", subtitle = "和桌面端一致：主题色跟随当前封面")
@@ -1374,6 +1391,184 @@ fun MeScreen(
                     .padding(14.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun VipBenefitsSection(
+    vip: VipUiState,
+    onClaim: () -> Unit,
+    onUpgrade: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    val tvipAccent = Color(0xFF22C55E)
+    val svipAccent = Color(0xFFF97316)
+    val busy = vip.loading || vip.claimLoading || vip.upgradeLoading
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(top = 24.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CardGiftcard,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "每日权益",
+                color = palette.textPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Black,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            VipBenefitCard(
+                title = "领取畅听会员",
+                subtitle = vip.tvip?.let { VipProtocol.expireText(it.endTime) },
+                active = vip.todayClaimed,
+                enabled = !busy && !vip.todayClaimed,
+                accent = tvipAccent,
+                icon = Icons.Rounded.Home,
+                onClick = onClaim,
+            )
+            VipBenefitCard(
+                title = "升级概念会员",
+                subtitle = vip.svip?.let { VipProtocol.expireText(it.endTime) },
+                active = vip.svip?.active == true,
+                enabled = !busy && vip.svip?.active != true && vip.todayClaimed,
+                accent = svipAccent,
+                icon = Icons.Rounded.AutoAwesome,
+                onClick = onUpgrade,
+                dimmed = vip.svip?.active != true && !vip.todayClaimed,
+            )
+        }
+        if (busy) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = palette.accent,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = when {
+                        vip.claimLoading -> "正在领取畅听会员…"
+                        vip.upgradeLoading -> "正在升级概念会员…"
+                        else -> "正在加载每日权益…"
+                    },
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                )
+            }
+        }
+        val error = vip.error
+        val message = vip.message
+        if (error != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+            ) {
+                Text(
+                    text = error,
+                    color = palette.danger,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "重试",
+                    color = palette.accent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onRetry)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        } else if (message != null) {
+            Text(
+                text = message,
+                color = palette.success,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun VipBenefitCard(
+    title: String,
+    subtitle: String?,
+    active: Boolean,
+    enabled: Boolean,
+    accent: Color,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    dimmed: Boolean = false,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (dimmed) 0.60f else 1f)
+            .clip(shape)
+            .background(if (active) accent.copy(alpha = 0.10f) else palette.track)
+            .border(1.dp, if (active) accent.copy(alpha = 0.20f) else Color.Transparent, shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(
+                    if (active) accent.copy(alpha = 0.20f) else palette.card.copy(alpha = 0.55f),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (active) accent else palette.textSecondary.copy(alpha = 0.65f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = if (active) accent else palette.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Black,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    color = palette.textSecondary.copy(alpha = 0.70f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        Icon(
+            imageVector = if (active) Icons.Rounded.Check else Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = if (active) accent else palette.textPrimary.copy(alpha = 0.40f),
+            modifier = Modifier.size(if (active) 16.dp else 14.dp),
+        )
     }
 }
 

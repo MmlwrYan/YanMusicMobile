@@ -186,6 +186,8 @@ fun MusicApp(
                                     showLogin = true
                                 },
                                 onRefreshProfile = { auth.refreshProfile() },
+                                onClaimVip = { auth.claimDailyVip() },
+                                onUpgradeVip = { auth.upgradeToConceptVip() },
                                 onOpenDiagnostics = { showDiagnostics = true },
                             )
                         }
@@ -258,6 +260,8 @@ private fun RegularShell(
     onLogout: () -> Unit,
     onSwitchAccount: () -> Unit,
     onRefreshProfile: () -> Unit,
+    onClaimVip: () -> Unit,
+    onUpgradeVip: () -> Unit,
     onOpenDiagnostics: () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -324,6 +328,8 @@ private fun RegularShell(
                                     onLogout = onLogout,
                                     onSwitchAccount = onSwitchAccount,
                                     onRefreshProfile = onRefreshProfile,
+                                    onClaimVip = onClaimVip,
+                                    onUpgradeVip = onUpgradeVip,
                                     onOpenDiagnostics = onOpenDiagnostics,
                                 )
                             }

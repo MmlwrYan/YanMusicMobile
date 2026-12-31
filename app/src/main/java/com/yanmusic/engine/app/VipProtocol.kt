@@ -3,7 +3,11 @@ package com.yanmusic.engine.app
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /**
  * 每日 VIP 权益相关的纯解析与日期逻辑。日期边界按服务器时间换算到北京时间（UTC+8），
@@ -12,9 +16,52 @@ import java.time.ZoneOffset
 internal object VipProtocol {
     private val datePattern = Regex("^\\d{4}-\\d{2}-\\d{2}")
     private val shanghaiOffset = ZoneOffset.ofHours(8)
+    private val localDateTimeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+    private val localMinuteFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
     fun formatShanghaiDate(epochMs: Long): String =
         Instant.ofEpochMilli(epochMs).atOffset(shanghaiOffset).toLocalDate().toString()
+
+    /**
+     * 桌面 getVipExpireText 的移动端等价：解析 vip_end_time（字符串日期或秒/毫秒时间戳），
+     * 按 UTC+8 解释无时区时间，再给出剩余时间文案。无法解析时返回 null，不伪造到期信息。
+     */
+    fun expireText(endTime: String, nowMs: Long = System.currentTimeMillis()): String? {
+        val endMs = parseVipTimeMs(endTime) ?: return null
+        val diff = endMs - nowMs
+        if (diff < 0L) return "已过期"
+        val totalMinutes = diff / 60_000L
+        val totalHours = diff / 3_600_000L
+        val days = diff / 86_400_000L
+        return when {
+            days > 365L -> "${days / 365L}年后到期"
+            days > 30L -> "${days / 30L}个月后到期"
+            days > 0L -> "${days}天后到期"
+            totalHours > 0L -> "${totalHours}小时后到期"
+            totalMinutes > 0L -> "${totalMinutes}分钟后到期"
+            else -> "即将到期"
+        }
+    }
+
+    private fun parseVipTimeMs(value: String): Long? {
+        val text = value.trim()
+        if (text.isEmpty()) return null
+        text.toLongOrNull()?.let { number ->
+            return if (number > 1_000_000_000_000L) number else number * 1000L
+        }
+        runCatching { OffsetDateTime.parse(text).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
+        runCatching { Instant.parse(text).toEpochMilli() }.getOrNull()?.let { return it }
+        runCatching {
+            LocalDateTime.parse(text, localDateTimeFormat).toInstant(shanghaiOffset).toEpochMilli()
+        }.getOrNull()?.let { return it }
+        runCatching {
+            LocalDateTime.parse(text, localMinuteFormat).toInstant(shanghaiOffset).toEpochMilli()
+        }.getOrNull()?.let { return it }
+        runCatching {
+            LocalDate.parse(text).atStartOfDay().toInstant(shanghaiOffset).toEpochMilli()
+        }.getOrNull()?.let { return it }
+        return null
+    }
 
     /** 上游时间戳可能是秒或毫秒；必须为正数。 */
     fun parseServerNowMs(root: JSONObject): Long? {

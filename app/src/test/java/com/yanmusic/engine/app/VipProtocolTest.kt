@@ -122,4 +122,17 @@ class VipProtocolTest {
         assertFalse(failed.alreadyActive)
         assertEquals("暂无资格", failed.message)
     }
+
+    @Test
+    fun expireTextMatchesDesktopRemainingTimeSemantics() {
+        val now = Instant.parse("2026-12-30T04:00:00Z").toEpochMilli() // 北京时间 12:00
+        assertEquals("1天后到期", VipProtocol.expireText("2026-12-31 23:59:59", now))
+        assertEquals("1小时后到期", VipProtocol.expireText("2026-12-30 13:30:00", now))
+        assertEquals("30分钟后到期", VipProtocol.expireText("2026-12-30 12:30:00", now))
+        assertEquals("已过期", VipProtocol.expireText("2026-12-29 12:00:00", now))
+        assertNull(VipProtocol.expireText("not-a-date", now))
+        assertNull(VipProtocol.expireText("", now))
+        val threeDaysSec = (now + 3L * 86_400_000L) / 1000L
+        assertEquals("3天后到期", VipProtocol.expireText(threeDaysSec.toString(), now))
+    }
 }
