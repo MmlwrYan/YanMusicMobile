@@ -2269,3 +2269,55 @@ ADR-038 能把房间歌曲在本机手动播放，但不跟随房间进度，无
 - 真实上游 `music_reqcmd`/同步响应、房间源播放及音频同步仍**未用真实账号/设备验证**；
   房间授权源可能返回私有 KGS 等被拒绝。WSA 窗口仍被外部占用，未做真机/目视验证。
   未改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-040：一起听房主会话页控制（播放/暂停/切歌/±10秒）（2026-12-31，实施中）
+
+### 背景
+
+ADR-039 已把房间远端状态应用到本机，但 Android 端无法改变房间状态：会话页只有刷新与
+离开/结束，房主在手机上无法播放/暂停、切歌或调整房间进度。桌面端通过
+`player_operation`（action=1 播放模式、2 进度、3 暂停/播放）与 `switch_song` 控制房间。
+本轮在会话页提供房主控制，并复用现有乐观远端状态 + 跟随逻辑应用到本机。
+
+### 决定
+
+1. `ListenTogetherProtocol.adjacentSongIndex(currentIndex, size, forward)`：歌单非空时循环
+   取上一首/下一首；当前索引未知时下一首从 0、上一首从末尾；空歌单返回 -1。
+2. `ListenTogetherManager` 新增 `controlling` 状态与 `controlJob`（在 `stopTimers` 中取消并
+   复位 controlling，避免后台/停定时器后永久“正在提交”）。新增：
+   - `toggleRoomPlayback()`：基于当前远端快照取反播放状态，调用
+     `listenTogetherPlayerOperation(action=3, playing=target)`（协议转成 pause "1"/"2"）；
+   - `roomNextSong()`/`roomPreviousSong()`：用 adjacentSongIndex 从已加载歌单取目标，
+     调用 `listenTogetherSwitchSong(roomId, audio{roomHash,mixSongId}, listVersion=当前
+     listVersion, isAuto=false)`；
+   - `seekRoomBy(deltaSeconds)`：以 `expectedRemotePositionMs` 的当前估算位置加 delta
+     （不低于 0），调用 `playerOperation(action=2, progressSeconds=target)`；
+   - 统一 `launchRoomControl`：要求登录会话、activeRoom 与远端快照，单选互斥
+     （controlling/leaving 时忽略）；发起前清 error/message，成功后**乐观更新**
+     remotePlayback（播放/暂停更新 playing 与 elapsed 后的 positionSeconds；切歌把 hash/
+     mixSongId 设为目标、位置 0、playing=true；seek 更新 positionSeconds 与时间戳），
+     设置成功消息并调用 `applyRemotePlayback` 让跟随模式下的本机立即响应；失败保留旧状态、
+     显示真实错误；51002/20018 按登录失效、房间不存在/解散清理会话。
+3. `ListenTogetherScreen` 会话页新增“房间控制”卡片：
+   - 仅当 `ListenTogetherProtocol.isOwner(room, userId)` 时显示“上一首 / 播放房间或暂停房间 /
+     下一首”和“后退 10 秒 / 前进 10 秒”按钮；提交中显示“正在提交房间控制…”，离开中/无远端
+     快照显示对应提示；
+   - 非房主显示“只有房主可以控制房间播放；你可以跟随房间或手动本机播放歌单”；
+   - 卡片底部明确“这里通过房间播放器操作/切歌接口发给房间；本机 PlayerScreen 的
+     播放/暂停/seek/切歌仍不会回传房间”。页面首尾说明同步更新。
+4. 新增测试 1 例：相邻索引循环、当前未知时下一首从 0/上一首从末尾、越界/空歌单处理。
+   完整单测 164 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- 房主现在可在会话页真实控制房间播放/暂停、切歌、±10 秒进度；其他跟随者的 Android 会
+  在下一轮同步（或控制成功后的乐观更新仅作用于发起者本机）学习新状态。控制请求成功后会
+  乐观更新本地远端快照，服务器若稍后才生效，下一次 5s 同步可能短暂回退再由后续同步纠正。
+- **仍未实现**：本机 PlayerScreen 的播放/暂停/seek/切歌回传房间（防回路/grace 未做），
+  用户必须回到“一起听”会话页才能控制房间；未提供房间侧播放模式循环、拖动进度条/自定义
+  秒数、点歌、聊天；非房主仅通过服务端拒绝，没有额外的角色权限校验；切歌仅在已加载的第一页
+  歌单（最多 50 首）中循环，未知歌曲时下一首从 0/上一首从末尾；没有操作序列号、重试或
+  失败回滚（失败保持旧远端快照）；控制请求在后台/离开页面时会被取消，服务器是否已生效
+  只能靠后续同步确认。
+- 真实账号/上游 `music_player_opr`/`music_sw` 响应与房间权限未验证；WSA 真机/按钮布局/错误
+  与乐观状态未目视验证。未改变版本号，v0.7.0 发布物保持不变。

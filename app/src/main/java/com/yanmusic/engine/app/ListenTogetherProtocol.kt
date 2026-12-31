@@ -720,6 +720,21 @@ object ListenTogetherProtocol {
         return (baseMs + elapsedMs).toLong().coerceAtLeast(0L)
     }
 
+    /** 房间歌单的上一首/下一首索引（循环）；歌单为空返回 -1，当前未知时下一首从 0、上一首从末尾。 */
+    fun adjacentSongIndex(currentIndex: Int, size: Int, forward: Boolean): Int {
+        if (size <= 0) return -1
+        val base = if (currentIndex in 0 until size) {
+            currentIndex
+        } else {
+            if (forward) -1 else 0
+        }
+        return if (forward) {
+            (base + 1) % size
+        } else {
+            (base - 1 + size) % size
+        }
+    }
+
     /** 创建/加入/状态响应的房间 ID：优先直接字段，再递归嵌套对象，绝不把 join_time 等数字当 ID。 */
     fun extractRoomId(payload: Any?): String = extractRoomIdRecursive(payload, 0)
 

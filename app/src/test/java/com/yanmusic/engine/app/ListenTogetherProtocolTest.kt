@@ -558,4 +558,16 @@ class ListenTogetherProtocolTest {
             ),
         )
     }
+
+    @Test
+    fun adjacentSongIndexWrapsAndHandlesUnknownCurrent() {
+        assertEquals(1, ListenTogetherProtocol.adjacentSongIndex(0, 3, forward = true))
+        assertEquals(0, ListenTogetherProtocol.adjacentSongIndex(2, 3, forward = true))
+        assertEquals(2, ListenTogetherProtocol.adjacentSongIndex(0, 3, forward = false))
+        assertEquals(0, ListenTogetherProtocol.adjacentSongIndex(-1, 3, forward = true))
+        assertEquals(2, ListenTogetherProtocol.adjacentSongIndex(-1, 3, forward = false))
+        assertEquals(0, ListenTogetherProtocol.adjacentSongIndex(99, 3, forward = true))
+        assertEquals(2, ListenTogetherProtocol.adjacentSongIndex(99, 3, forward = false))
+        assertEquals(-1, ListenTogetherProtocol.adjacentSongIndex(0, 0, forward = true))
+    }
 }

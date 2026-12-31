@@ -36,6 +36,7 @@ data class ListenTogetherUiState(
     val playlistLoading: Boolean = false,
     val playlistError: String? = null,
     val followRoomPlayback: Boolean = true,
+    val controlling: Boolean = false,
     val syncing: Boolean = false,
     val leaving: Boolean = false,
     val sessionError: String? = null,
@@ -67,6 +68,7 @@ class ListenTogetherManager(
     private var pollJob: Job? = null
     private var heartbeatJob: Job? = null
     private var resumeJob: Job? = null
+    private var controlJob: Job? = null
     private var roomsGeneration = 0L
     private var sessionGeneration = 0L
     private var screenActive = false
@@ -528,6 +530,162 @@ class ListenTogetherManager(
         }
     }
 
+    /** 房主控制：请求房间播放/暂停；成功后乐观更新远端状态并按跟随设置应用本机。 */
+    fun toggleRoomPlayback() {
+        val remote = _state.value.remotePlayback
+        if (remote == null) {
+            _state.update { it.copy(sessionError = "尚未获取到房间播放状态，请稍后重试") }
+            return
+        }
+        val targetPlaying = !remote.playing
+        launchRoomControl(
+            successMessage = if (targetPlaying) "已请求房间播放" else "已请求房间暂停",
+            optimisticUpdate = { current ->
+                val now = System.currentTimeMillis()
+                val positionSeconds =
+                    ListenTogetherProtocol.expectedRemotePositionMs(current, now) / 1000.0
+                current.copy(
+                    positionSeconds = positionSeconds,
+                    playing = targetPlaying,
+                    updatedAtMs = now,
+                )
+            },
+        ) { device, session, room ->
+            client.listenTogetherPlayerOperation(
+                device = device,
+                session = session,
+                roomId = room.id,
+                action = 3,
+                playing = targetPlaying,
+            )
+        }
+    }
+
+    fun roomNextSong() = skipRoomSong(forward = true)
+
+    fun roomPreviousSong() = skipRoomSong(forward = false)
+
+    private fun skipRoomSong(forward: Boolean) {
+        val ui = _state.value
+        val remote = ui.remotePlayback
+        if (remote == null) {
+            _state.update { it.copy(sessionError = "尚未获取到房间播放状态，请稍后重试") }
+            return
+        }
+        if (ui.roomSongs.isEmpty()) {
+            _state.update { it.copy(sessionError = "房间歌单尚未加载，暂时无法切歌") }
+            return
+        }
+        val currentIndex = indexOfRemoteSong(ui.roomSongs, remote)
+        val targetIndex = ListenTogetherProtocol.adjacentSongIndex(
+            currentIndex,
+            ui.roomSongs.size,
+            forward,
+        )
+        if (targetIndex !in ui.roomSongs.indices) return
+        val target = ui.roomSongs[targetIndex]
+        val now = System.currentTimeMillis()
+        launchRoomControl(
+            successMessage = "已请求切换房间歌曲：${target.track.title}",
+            optimisticUpdate = {
+                ListenTogetherRemotePlayback(
+                    hash = target.roomHash,
+                    mixSongId = target.roomMixSongId,
+                    positionSeconds = 0.0,
+                    playing = true,
+                    updatedAtMs = now,
+                )
+            },
+        ) { device, session, room ->
+            client.listenTogetherSwitchSong(
+                device = device,
+                session = session,
+                roomId = room.id,
+                audio = ListenTogetherAudioRef(target.roomHash, target.roomMixSongId),
+                listVersion = ui.listVersion,
+                isAuto = false,
+            )
+        }
+    }
+
+    /** 房主控制：把房间进度相对当前估算位置移动 deltaSeconds（负数为后退）。 */
+    fun seekRoomBy(deltaSeconds: Double) {
+        val remote = _state.value.remotePlayback
+        if (remote == null) {
+            _state.update { it.copy(sessionError = "尚未获取到房间播放状态，请稍后重试") }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val currentSeconds = ListenTogetherProtocol.expectedRemotePositionMs(remote, now) / 1000.0
+        val targetSeconds = (currentSeconds + deltaSeconds).coerceAtLeast(0.0)
+        launchRoomControl(
+            successMessage = "已请求调整房间进度",
+            optimisticUpdate = { current ->
+                current.copy(positionSeconds = targetSeconds, updatedAtMs = now)
+            },
+        ) { device, session, room ->
+            client.listenTogetherPlayerOperation(
+                device = device,
+                session = session,
+                roomId = room.id,
+                action = 2,
+                progressSeconds = targetSeconds,
+            )
+        }
+    }
+
+    private fun launchRoomControl(
+        successMessage: String,
+        optimisticUpdate: (ListenTogetherRemotePlayback) -> ListenTogetherRemotePlayback,
+        operation: suspend (KugouDevice, KugouSession, ListenTogetherRoom) -> Unit,
+    ) {
+        val session = auth.sessionSnapshot()
+        val current = _state.value
+        val room = current.activeRoom
+        val remote = current.remotePlayback
+        if (session == null || room == null || remote == null) {
+            _state.update { it.copy(sessionError = "房间会话尚未就绪，请稍后重试") }
+            return
+        }
+        if (current.controlling || current.leaving) return
+        val generation = sessionGeneration
+        _state.update { it.copy(controlling = true, sessionError = null, message = null) }
+        controlJob?.cancel()
+        controlJob = scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                operation(device, session, room)
+                if (generation != sessionGeneration) return@launch
+                val updatedRemote = optimisticUpdate(remote)
+                _state.update {
+                    it.copy(
+                        controlling = false,
+                        remotePlayback = updatedRemote,
+                        message = successMessage,
+                    )
+                }
+                applyRemotePlayback(generation)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (generation != sessionGeneration) return@launch
+                if (isRoomGone(error)) {
+                    clearLocalSession("房间已解散或不存在")
+                } else {
+                    _state.update {
+                        it.copy(
+                            controlling = false,
+                            sessionError = error.message ?: "房间控制失败，请稍后重试",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     private suspend fun enterRoom(
         room: ListenTogetherRoom,
         device: KugouDevice,
@@ -548,6 +706,7 @@ class ListenTogetherManager(
                 playlistLoading = true,
                 playlistError = null,
                 followRoomPlayback = true,
+                controlling = false,
                 syncing = false,
                 leaving = false,
                 creating = false,
@@ -622,9 +781,14 @@ class ListenTogetherManager(
         pollJob?.cancel()
         heartbeatJob?.cancel()
         resumeJob?.cancel()
+        controlJob?.cancel()
         pollJob = null
         heartbeatJob = null
         resumeJob = null
+        controlJob = null
+        if (_state.value.controlling) {
+            _state.update { it.copy(controlling = false) }
+        }
     }
 
     private suspend fun refreshSessionInternal(
@@ -708,6 +872,7 @@ class ListenTogetherManager(
                 roomSongs = emptyList(),
                 playlistLoading = false,
                 playlistError = null,
+                controlling = false,
                 syncing = false,
                 leaving = false,
                 joiningRoomId = null,
@@ -782,11 +947,7 @@ class ListenTogetherManager(
         val remote = ui.remotePlayback ?: return
         val songs = ui.roomSongs
         if (songs.isEmpty()) return
-        val index = songs.indexOfFirst {
-            it.roomHash.equals(remote.hash, ignoreCase = true) ||
-                it.track.hash.equals(remote.hash, ignoreCase = true) ||
-                (remote.mixSongId.isNotBlank() && it.roomMixSongId == remote.mixSongId)
-        }
+        val index = indexOfRemoteSong(songs, remote)
         if (index < 0) return
         val song = songs[index]
         val expectedMs = ListenTogetherProtocol.expectedRemotePositionMs(remote, System.currentTimeMillis())
@@ -820,6 +981,15 @@ class ListenTogetherManager(
                 target.seekToMs(expectedMs)
             }
         }
+    }
+
+    private fun indexOfRemoteSong(
+        songs: List<ListenTogetherSong>,
+        remote: ListenTogetherRemotePlayback,
+    ): Int = songs.indexOfFirst {
+        it.roomHash.equals(remote.hash, ignoreCase = true) ||
+            it.track.hash.equals(remote.hash, ignoreCase = true) ||
+            (remote.mixSongId.isNotBlank() && it.roomMixSongId == remote.mixSongId)
     }
 
     private companion object {

@@ -213,7 +213,7 @@ private fun RoomsContent(
         }
         item(key = "togetherNotice") {
             Text(
-                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、心跳、离开/结束；歌单可手动本机播放，也可跟随房间远端播放（本机控制不回传房间）；聊天、点歌尚未接入。",
+                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、房主在会话页控制房间播放/切歌/±10秒、本机跟随远端、手动本机播放、心跳、离开/结束；本机 PlayerScreen 控制不回传房间，聊天与点歌尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 17.sp,
@@ -689,6 +689,97 @@ private fun SessionContent(
                 )
             }
         }
+        item(key = "togetherRoomControls") {
+            val shape = RoundedCornerShape(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .clip(shape)
+                    .background(palette.card.copy(alpha = 0.85f))
+                    .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
+                    .padding(14.dp),
+            ) {
+                Text(
+                    text = "房间控制",
+                    color = palette.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val isOwner = ListenTogetherProtocol.isOwner(room, session.userId)
+                val remote = state.remotePlayback
+                when {
+                    !isOwner -> Text(
+                        text = "只有房主可以控制房间播放；你可以跟随房间或手动本机播放歌单。",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    state.controlling -> Text(
+                        text = "正在提交房间控制…",
+                        color = palette.accent,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    state.leaving -> Text(
+                        text = "正在离开房间…",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    remote == null -> Text(
+                        text = "尚未获取到房间播放状态，刷新后可控制房间播放。",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    else -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            YanPillButton(
+                                text = "上一首",
+                                filled = false,
+                                onClick = { listen.roomPreviousSong() },
+                            )
+                            YanPillButton(
+                                text = if (remote.playing) "暂停房间" else "播放房间",
+                                onClick = { listen.toggleRoomPlayback() },
+                            )
+                            YanPillButton(
+                                text = "下一首",
+                                filled = false,
+                                onClick = { listen.roomNextSong() },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            YanPillButton(
+                                text = "后退 10 秒",
+                                filled = false,
+                                onClick = { listen.seekRoomBy(-10.0) },
+                            )
+                            YanPillButton(
+                                text = "前进 10 秒",
+                                filled = false,
+                                onClick = { listen.seekRoomBy(10.0) },
+                            )
+                        }
+                        Text(
+                            text = "这里的控制会通过房间播放器操作/切歌接口发送给房间；本机 PlayerScreen 的播放/暂停/seek/切歌仍不会回传房间。",
+                            color = palette.textSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
         item(key = "togetherSessionActions") {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -801,7 +892,7 @@ private fun SessionContent(
         }
         item(key = "togetherSessionNote") {
             Text(
-                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单手动播放、跟随房间远端播放（本机→房间控制回传未接入）、成员与远端状态刷新、心跳、离开/结束；聊天与点歌尚未接入。",
+                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单手动播放、跟随房间远端播放、房主在会话页控制房间播放/切歌/±10秒、成员与远端状态刷新、心跳、离开/结束；本机 PlayerScreen 控制回传、聊天与点歌尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
