@@ -116,12 +116,22 @@ class LyricCache(
         root.put("state", state.name)
         val array = JSONArray()
         lines.take(MAX_LINES).forEach { line ->
+            val characters = JSONArray()
+            line.characters.take(MAX_CHARS_PER_LINE).forEach { character ->
+                characters.put(
+                    JSONObject()
+                        .put("t", character.startMs)
+                        .put("d", character.durationMs)
+                        .put("x", character.text.take(MAX_TEXT_CHARS)),
+                )
+            }
             array.put(
                 JSONObject()
                     .put("t", line.timeMs)
                     .put("x", line.text.take(MAX_TEXT_CHARS))
                     .put("tr", line.translation.take(MAX_TEXT_CHARS))
-                    .put("ro", line.romanized.take(MAX_TEXT_CHARS)),
+                    .put("ro", line.romanized.take(MAX_TEXT_CHARS))
+                    .put("ch", characters),
             )
         }
         root.put("lines", array)
@@ -156,12 +166,33 @@ class LyricCache(
                     ) {
                         return null
                     }
+                    val characterArray = item.optJSONArray("ch")
+                    if (characterArray != null && characterArray.length() > MAX_CHARS_PER_LINE) return null
+                    val characters = if (characterArray == null) {
+                        emptyList()
+                    } else {
+                        buildList {
+                            for (characterIndex in 0 until characterArray.length()) {
+                                val character = characterArray.optJSONObject(characterIndex) ?: continue
+                                val characterText = character.optString("x")
+                                if (characterText.length > MAX_TEXT_CHARS) return null
+                                add(
+                                    LyricChar(
+                                        startMs = character.optLong("t", -1L).coerceAtLeast(0L),
+                                        durationMs = character.optLong("d", 0L).coerceAtLeast(0L),
+                                        text = characterText,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                     add(
                         LyricLine(
                             timeMs = item.optLong("t", -1L).coerceAtLeast(0L),
                             text = text,
                             translation = translation,
                             romanized = romanized,
+                            characters = characters,
                         ),
                     )
                 }
@@ -211,10 +242,11 @@ class LyricCache(
     }
 
     companion object {
-    private const val FORMAT_VERSION = 2
+    private const val FORMAT_VERSION = 3
         private const val MAX_FILE_BYTES = 1_000_000L
         private const val MAX_LINES = 2_000
-        private const val MAX_TEXT_CHARS = 2_000
+    private const val MAX_TEXT_CHARS = 2_000
+    private const val MAX_CHARS_PER_LINE = 2_000
         const val DEFAULT_TTL_MS = 72L * 60L * 60L * 1000L
         const val DEFAULT_MAX_ENTRIES = 80
     }

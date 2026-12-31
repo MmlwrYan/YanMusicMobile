@@ -42,11 +42,18 @@ enum class PlayMode(val label: String) {
     fun next(): PlayMode = entries[(ordinal + 1) % entries.size]
 }
 
+data class LyricChar(
+    val startMs: Long,
+    val durationMs: Long = 0L,
+    val text: String,
+)
+
 data class LyricLine(
     val timeMs: Long,
     val text: String,
     val translation: String = "",
     val romanized: String = "",
+    val characters: List<LyricChar> = emptyList(),
 )
 
 /** 播放页歌词区的运行时状态；不写入 Room，重启后按需重新加载。 */

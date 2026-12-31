@@ -41,6 +41,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -713,9 +717,28 @@ private fun LyricWindow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             ) {
                 if (line.text.isNotBlank()) {
+                    val useCharacters = isActive && line.characters.isNotEmpty() &&
+                        line.characters.joinToString("") { it.text } == line.text
+                    val mainText = if (useCharacters) {
+                        buildAnnotatedString {
+                            line.characters.forEach { character ->
+                                val characterColor = if (state.positionMs >= character.startMs) {
+                                    playedColor
+                                } else {
+                                    unplayedColor.copy(alpha = alpha)
+                                }
+                                withStyle(SpanStyle(color = characterColor)) {
+                                    append(character.text)
+                                }
+                            }
+                        }
+                    } else {
+                        AnnotatedString(line.text)
+                    }
                     Text(
-                        text = line.text,
-                        color = (if (isActive) playedColor else unplayedColor).copy(alpha = alpha),
+                        text = mainText,
+                        color = (if (isActive && !useCharacters) playedColor else unplayedColor)
+                            .copy(alpha = alpha),
                         fontFamily = fontFamily,
                         fontSize = if (isActive) {
                             (if (roomy) 23f else 18f).times(scale).sp

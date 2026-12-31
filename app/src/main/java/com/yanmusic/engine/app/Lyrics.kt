@@ -47,6 +47,7 @@ object LyricParser {
     private val lrcOffset = Regex("^\\s*\\[offset:([+-]?\\d+)]\\s*$")
     private val krcTimedLine = Regex("^\\[(\\d+),(\\d+)](.*)$")
     private val krcCharTag = Regex("<[^>]*>")
+    private val krcCharSegment = Regex("<(\\d+),(\\d+),(\\d+)>([^<]*)")
     private val bracketPart = Regex("[（(\\[【].*?[）)\\]】]")
     private val featureSuffix = Regex("(?i)\\s+(?:feat\\.?|ft\\.?)\\s+.*$")
     private val artistSeparator = Regex("[/、,，&;；]|\\b(?:feat\\.?|ft\\.?)\\b", RegexOption.IGNORE_CASE)
@@ -73,6 +74,12 @@ object LyricParser {
         "karaoke",
         "off vocal",
         "backing track",
+    )
+
+    private data class TimedLine(
+        val startMs: Long,
+        val text: String,
+        val characters: List<LyricChar>,
     )
 
     /**
@@ -113,10 +120,14 @@ object LyricParser {
         }
     }
 
-    /** 解析解码后的 KRC 文本。只使用行级时间，忽略逐字标签，不做逐字动画。 */
+    /**
+     * 解析解码后的 KRC 文本。保留行级时间、翻译/音译段以及主歌词的逐字时间（KRC 标签
+     * `<offset,duration,flags>text`，offset 相对行起始）；字符文本拼接结果必须与行文本
+     * 完全一致，否则放弃逐字时间只保留行文本，避免错位高亮。
+     */
     fun parseKrc(text: String): List<LyricLine> {
         val normalized = text.removePrefix("\uFEFF")
-        val timed = mutableListOf<Pair<Long, String>>()
+        val timed = mutableListOf<TimedLine>()
         var languageBase64: String? = null
         for (raw in normalized.lineSequence()) {
             val line = raw.trim()
@@ -127,22 +138,56 @@ object LyricParser {
             val match = krcTimedLine.matchEntire(line) ?: continue
             if (timed.size >= MAX_LINES) break
             val start = match.groupValues[1].toLongOrNull() ?: continue
-            val lyric = decodeEntities(krcCharTag.replace(match.groupValues[3], "")).trim()
-            timed += start to lyric.take(MAX_LINE_CHARS)
+            val body = match.groupValues[3]
+            val lyric = decodeEntities(krcCharTag.replace(body, "")).trim().take(MAX_LINE_CHARS)
+            val rawCharacters = parseKrcCharacters(body, start)
+            val characters = if (rawCharacters.joinToString("") { it.text } == lyric) {
+                rawCharacters
+            } else {
+                emptyList()
+            }
+            timed += TimedLine(start, lyric, characters)
         }
         if (timed.isEmpty()) return emptyList()
         val languageRows = languageBase64?.let { parseLanguageRows(it, timed.size) }
         val translations = languageRows?.first ?: emptyList()
         val romanizations = languageRows?.second ?: emptyList()
-        return timed.mapIndexedNotNull { index, (start, text) ->
+        return timed.mapIndexedNotNull { index, line ->
             val translation = translations.getOrNull(index).orEmpty().trim().take(MAX_LINE_CHARS)
             val romanized = romanizations.getOrNull(index).orEmpty().trim().take(MAX_LINE_CHARS)
-            if (text.isEmpty() && translation.isEmpty() && romanized.isEmpty()) {
+            if (line.text.isEmpty() && translation.isEmpty() && romanized.isEmpty()) {
                 null
             } else {
-                LyricLine(start, text, translation, romanized)
+                LyricLine(
+                    timeMs = line.startMs,
+                    text = line.text,
+                    translation = translation,
+                    romanized = romanized,
+                    characters = line.characters,
+                )
             }
         }.sortedBy { it.timeMs }
+    }
+
+    private fun parseKrcCharacters(body: String, lineStartMs: Long): List<LyricChar> {
+        val result = mutableListOf<LyricChar>()
+        var totalChars = 0
+        for (segment in krcCharSegment.findAll(body)) {
+            val offset = segment.groupValues[1].toLongOrNull() ?: continue
+            val duration = segment.groupValues[2].toLongOrNull() ?: 0L
+            val decoded = decodeEntities(segment.groupValues[4])
+            if (decoded.isEmpty()) continue
+            val remaining = MAX_LINE_CHARS - totalChars
+            if (remaining <= 0) break
+            val clipped = decoded.take(remaining)
+            result += LyricChar(
+                startMs = (lineStartMs + offset).coerceAtLeast(0L),
+                durationMs = duration.coerceAtLeast(0L),
+                text = clipped,
+            )
+            totalChars += clipped.length
+        }
+        return result
     }
 
     /** 解析酷狗普通 LRC；兼容多时间标签、毫秒/厘秒和 `[offset:]`。 */

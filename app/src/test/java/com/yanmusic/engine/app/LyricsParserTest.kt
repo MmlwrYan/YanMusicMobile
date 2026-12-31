@@ -33,8 +33,22 @@ class LyricsParserTest {
         val lines = LyricParser.parseKrc(krc)
         assertEquals(
             listOf(
-                LyricLine(0L, "第一句", "第一行翻译"),
-                LyricLine(1_500L, "第二句", "第二行翻译"),
+                LyricLine(
+                    0L, "第一句", "第一行翻译",
+                    characters = chars(
+                        Triple(0L, 500L, "第"),
+                        Triple(500L, 500L, "一"),
+                        Triple(1_000L, 0L, "句"),
+                    ),
+                ),
+                LyricLine(
+                    1_500L, "第二句", "第二行翻译",
+                    characters = chars(
+                        Triple(1_500L, 1_000L, "第"),
+                        Triple(2_500L, 0L, "二"),
+                        Triple(3_000L, 0L, "句"),
+                    ),
+                ),
             ),
             lines,
         )
@@ -53,8 +67,22 @@ class LyricsParserTest {
         )
         assertEquals(
             listOf(
-                LyricLine(0L, "第一句", "第一行翻译", "romaji one"),
-                LyricLine(1_500L, "第二句", "第二行翻译", "romaji two"),
+                LyricLine(
+                    0L, "第一句", "第一行翻译", "romaji one",
+                    characters = chars(
+                        Triple(0L, 500L, "第"),
+                        Triple(500L, 500L, "一"),
+                        Triple(1_000L, 0L, "句"),
+                    ),
+                ),
+                LyricLine(
+                    1_500L, "第二句", "第二行翻译", "romaji two",
+                    characters = chars(
+                        Triple(1_500L, 1_000L, "第"),
+                        Triple(2_500L, 0L, "二"),
+                        Triple(3_000L, 0L, "句"),
+                    ),
+                ),
             ),
             lines,
         )
@@ -73,8 +101,14 @@ class LyricsParserTest {
         )
         assertEquals(
             listOf(
-                LyricLine(0L, "第一句", "第一行翻译", ""),
-                LyricLine(1_000L, "第二句", "第二行翻译", ""),
+                LyricLine(
+                    0L, "第一句", "第一行翻译", "",
+                    characters = chars(Triple(0L, 1_000L, "第一句")),
+                ),
+                LyricLine(
+                    1_000L, "第二句", "第二行翻译", "",
+                    characters = chars(Triple(1_000L, 1_000L, "第二句")),
+                ),
             ),
             mismatchedLines,
         )
@@ -90,17 +124,49 @@ class LyricsParserTest {
         )
         assertEquals(
             listOf(
-                LyricLine(0L, "第一句", "", "romaji one"),
-                LyricLine(1_000L, "第二句", "", "romaji two"),
+                LyricLine(
+                    0L, "第一句", "", "romaji one",
+                    characters = chars(Triple(0L, 1_000L, "第一句")),
+                ),
+                LyricLine(
+                    1_000L, "第二句", "", "romaji two",
+                    characters = chars(Triple(1_000L, 1_000L, "第二句")),
+                ),
             ),
             romanLines,
         )
     }
 
     @Test
+    fun krcParsesPerCharacterTimingsAndRejectsMismatchedCharacters() {
+        val lines = LyricParser.parseKrc("[100,1000]<0,300,0>A&amp;<300,400,0>B<700,300,0>C")
+        val line = lines.single()
+        assertEquals("A&BC", line.text)
+        assertEquals(listOf("A&", "B", "C"), line.characters.map { it.text })
+        assertEquals(listOf(100L, 400L, 800L), line.characters.map { it.startMs })
+        assertEquals(listOf(300L, 400L, 300L), line.characters.map { it.durationMs })
+
+        val plain = LyricParser.parseKrc("[0,1000]普通歌词")
+        assertEquals("普通歌词", plain.single().text)
+        assertTrue(plain.single().characters.isEmpty())
+
+        val mismatched = LyricParser.parseKrc("[0,1000]前缀<100,500,0>后")
+        assertEquals("前缀后", mismatched.single().text)
+        assertTrue(mismatched.single().characters.isEmpty())
+    }
+
+    @Test
     fun missingOrMisalignedTranslationIsHiddenRatherThanAttachedToWrongLine() {
         val noTranslation = LyricParser.parseKrc("[0,1000]<0,500,0>有词")
-        assertEquals(listOf(LyricLine(0L, "有词", "")), noTranslation)
+        assertEquals(
+            listOf(
+                LyricLine(
+                    0L, "有词", "",
+                    characters = chars(Triple(0L, 500L, "有词")),
+                ),
+            ),
+            noTranslation,
+        )
 
         val mismatched = """{"content":[{"lyricContent":[["只有一行"]],"type":1,"language":0}],"version":1}"""
         val language = Base64.getEncoder().encodeToString(mismatched.toByteArray(Charsets.UTF_8))
@@ -344,7 +410,10 @@ class LyricsParserTest {
             val track = Track(id = "k", title = "t", artist = "a", hash = "HASH", durationMs = 1_234L)
             val key = assertNotNull(cache.keyFor(track))
             val lines = listOf(
-                LyricLine(0L, "第一句", "translation one", "romaji one"),
+                LyricLine(
+                    0L, "第一句", "translation one", "romaji one",
+                    characters = chars(Triple(0L, 250L, "第"), Triple(250L, 750L, "一句")),
+                ),
                 LyricLine(1_000L, "第二句", ""),
             )
             assertTrue(cache.put(key, LyricLoadState.LOADED, lines))
@@ -356,6 +425,9 @@ class LyricsParserTest {
             root.deleteRecursively()
         }
     }
+
+    private fun chars(vararg values: Triple<Long, Long, String>): List<LyricChar> =
+        values.map { LyricChar(startMs = it.first, durationMs = it.second, text = it.third) }
 
     private fun encodeKrc(text: String): String {
         val key = byteArrayOf(
