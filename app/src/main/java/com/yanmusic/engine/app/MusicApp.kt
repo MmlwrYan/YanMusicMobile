@@ -425,6 +425,11 @@ private fun RegularShell(
                                         onBrowse = { onSelectTab(MusicTab.Home) },
                                         onBack = { onOpenLibraryPage("hub") },
                                     )
+                                    "journal" -> JournalScreen(
+                                        manager = manager,
+                                        horizontalPadding = horizontal,
+                                        onBack = { onOpenLibraryPage("hub") },
+                                    )
                                     else -> LibraryHubScreen(
                                         library = library,
                                         horizontalPadding = horizontal,
@@ -432,6 +437,7 @@ private fun RegularShell(
                                         onOpenHistory = { onOpenLibraryPage("history") },
                                         onOpenPurchased = onOpenPurchased,
                                         onOpenFm = { onOpenLibraryPage("fm") },
+                                        onOpenJournal = { onOpenLibraryPage("journal") },
                                     )
                                 }
                                 MusicTab.Me -> MeScreen(

@@ -55,6 +55,7 @@ fun LibraryHubScreen(
     onOpenHistory: () -> Unit,
     onOpenPurchased: () -> Unit,
     onOpenFm: () -> Unit,
+    onOpenJournal: () -> Unit,
 ) {
     val palette = YanTheme.palette
     LazyColumn(
@@ -116,6 +117,13 @@ fun LibraryHubScreen(
                     title = "播放历史",
                     subtitle = "${library.history.size} 条最近播放",
                     onClick = onOpenHistory,
+                )
+                LibraryHubDivider()
+                LibraryHubRow(
+                    icon = Icons.Rounded.Insights,
+                    title = "听歌档案",
+                    subtitle = "本机播放时间轴与年度回顾",
+                    onClick = onOpenJournal,
                 )
             }
         }
