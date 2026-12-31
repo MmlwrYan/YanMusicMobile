@@ -81,6 +81,7 @@ fun MusicApp(
     auth: AuthManager,
     explore: ExploreManager,
     fm: PersonalFmController,
+    favorites: FavoritesManager,
     darkTheme: Boolean,
     themeMode: ThemeMode,
     catalog: CatalogViewModel = viewModel(),
@@ -182,6 +183,7 @@ fun MusicApp(
                                 manager = manager,
                                 explore = explore,
                                 fm = fm,
+                                favorites = favorites,
                                 catalog = catalog,
                                 tab = tab,
                                 onSelectTab = { selected ->
@@ -283,6 +285,7 @@ private fun RegularShell(
     manager: PlaybackManager,
     explore: ExploreManager,
     fm: PersonalFmController,
+    favorites: FavoritesManager,
     catalog: CatalogViewModel,
     tab: MusicTab,
     onSelectTab: (MusicTab) -> Unit,
@@ -406,6 +409,12 @@ private fun RegularShell(
                                         onOpenPlayer = onOpenPlayer,
                                         onBrowse = { onSelectTab(MusicTab.Home) },
                                         onBack = { onOpenLibraryPage("hub") },
+                                        favorites = favorites,
+                                        authState = authState,
+                                        onLogin = onLogin,
+                                        onOpenAlbum = onOpenAlbum,
+                                        onCloseAlbum = onCloseAlbum,
+                                        onLoadMoreAlbumSongs = onLoadMoreAlbumSongs,
                                     )
                                     "history" -> HistoryScreen(
                                         library = library,

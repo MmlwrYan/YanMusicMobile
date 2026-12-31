@@ -1044,3 +1044,62 @@ ADR-014 的探索发现页把新碟上架做成只读封面网格（因为专辑
   收藏/加入播放列表、完整发行信息仍未实现。
 - 探索发现的歌手卡仍是只读（歌手详情/歌曲/关注未移植）；歌单分类筛选尚未实现。
 - 不改版本号、不发布 v0.8.0；v0.7.0 发布物保持不变。
+
+## ADR-019：“我最喜爱”账号分类（歌手/用户/专辑/视频）真实接入（2026-12-31，实施中）
+
+### 背景
+
+桌面 `Favorites.vue` 有五个页签：歌曲、歌手、用户、专辑、视频。移动端此前只有本机收藏
+歌曲；歌手与用户来自 `/user/follow`，专辑来自桌面用户歌单中 `source === 2` 的条目，
+视频来自 `/user/video/collect`（分页）。这些都是登录账号数据，需要与本地歌曲明确区分。
+
+### 决定
+
+1. **关注**：`KugouClient.userFollowed` 以 Android 签名 POST `/v4/follow_list`（网关，
+   `x-router: relationuser.kugou.com`，`plat=1`），body 含 merge/need_iden_type/ext_params/
+   userid/type/id_type 与 `p = rsaRawHex({clienttime,token}).uppercase()`（对应桌面
+   `cryptoRSAEncrypt` 的原始 RSA + 零填充）。`FavoritesProtocol.parseFollow` 对照桌面：
+   `singerid` 非空且 `iden_type == 1` 归歌手，否则归用户（id 取 singerid 或 userid），
+   映射 nickname/pic/source_desc；缺 id/名称跳过。
+2. **专辑**：`KugouClient.userFavoritePlaylists` 以 Android 签名 POST `/v7/get_all_list`
+   （`x-router: cloudlist.service.kugou.com`，body userid/token/total_ver 979/type 2/page/
+   pagesize，query plat=1/userid/token），解析 `data.info` 仅保留 `source === 2`；id 优先
+   `list_create_listid`、其次 listid/specialid/id，名称/创建人/封面按桌面字段优先级。
+   `FavoritesManager.loadAlbums` 逐页取到短页为止（与桌面 fetchUserPlaylists 的取法一致），
+   另设 20 页保护上限，按 id 去重。token 只用于请求头/query/body，不写日志或 UI；诊断
+   不记录请求 URL，脱敏机制继续生效。
+3. **视频**：`KugouClient.userCollectedVideos` 签名 POST
+   `/collectservice/v2/collect_list_mixvideo`（plat=1），映射 data.info 的 video_id/
+   video_name/hdpic/mkv_sd_hash|mv_hash/provider（空时取 relate_songs[0].author_name）/
+   album_audio_id；`hasMore` 按本页达到 pageSize 判定，加载更多按 id 去重。
+4. **状态**：新增应用级 `FavoritesManager`（YanApplication 持有），保存关注歌手/用户、
+   收藏专辑、收藏视频四类状态；每类独立加载/错误重试/分页/取消与代次；`onSession(userId)`
+   在用户变化时取消任务并清空，避免显示上一个账号的数据；此切换数据仅存内存，不落盘。
+   20018 时调用 `AuthManager.onAuthExpired()` 统一失效。
+5. **UI**：`FavoritesScreen` 增加桌面同名的五个页签（歌曲/歌手/用户/专辑/视频），
+   横向滚动 chip 显示已加载数量。歌曲仍是本机收藏（播放全部、取消收藏）；歌手/用户/视频
+   卡片或列表如实展示真实账号数据，未登录显示登录提示；视频页明确标注“移动端暂不播放
+   视频”，不做假播放。专辑卡可点击，复用 `PurchasedAlbumDetail` 与 `AuthManager.albumDetail`
+   打开专辑歌曲并播放，返回键先关闭专辑详情。未加载的账号分类不显示 0，而只显示标签。
+6. 测试：`FavoritesProtocolTest` 3 例覆盖关注分类、隐私字段跳过、source=2 过滤、专辑字段
+   映射、视频关系歌曲回退、hash 小写与分页信号；完整单测 114 例通过、Debug 构建成功。
+
+### 未选择的方案与原因
+
+- **把本机收藏歌曲冒充账号收藏**：歌手/用户/专辑/视频都是账号数据，未登录不能展示假列表；
+  未登录明确提示登录。
+- **在 UI 里直接调用 client**：拆出 FavoritesManager 统一管理任务/代次/会话清理与失效。
+- **歌手/用户/视频做成可点击但无详情/播放**：会形成死按钮；当前仅展示，专辑因已有详情
+  能力而可点击。
+- **将关注/收藏缓存到磁盘**：本轮不做离线账号缓存，避免登出后残留或跨账号泄露；每次
+  登录会话内按需从上游获取。
+
+### 后果与限制
+
+- 以下桌面动作未实现：关注/取消关注、收藏/取消收藏专辑、视频实际播放/详情、歌手详情、
+  专辑收藏与“我的专辑”写入；当前仅读取展示（除专辑可看歌曲）。
+- 用户歌单取数最多 20 页；专辑仅取 source=2，其他歌单不展示。真实账号下字段形态、权限、
+  分页与 RSA/签名组合尚未验证，本轮未调用真实接口；全部 UI 未在 WSA 交互验证。
+- `/v7/get_all_list` 按桌面模块把 token 放在 request query；不允许请求日志或错误导出包含
+  URL，诊断已脱敏。若后续上游支持其他鉴权方式应优先避免 query token。
+- 本轮不发布版本，v0.7.0 发布物保持不变。

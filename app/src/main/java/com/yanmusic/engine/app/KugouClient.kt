@@ -760,6 +760,110 @@ class KugouClient(
         }
     }
 
+    /** 关注列表：桌面 `/user/follow` 对应的 `/v4/follow_list`（需要登录 token）。 */
+    suspend fun userFollowed(
+        device: KugouDevice,
+        session: KugouSession,
+    ): FollowedResult = withContext(Dispatchers.IO) {
+        val nowSeconds = nowSeconds()
+        val p = KugouProtocol.rsaRawHex(
+            JSONObject().apply {
+                put("clienttime", nowSeconds)
+                put("token", session.token)
+            }.toString(),
+        ).uppercase()
+        val body = JSONObject().apply {
+            put("merge", 2)
+            put("need_iden_type", 1)
+            put("ext_params", "k_pic,jumptype,singerid,score")
+            put("userid", session.userId)
+            put("type", 0)
+            put("id_type", 0)
+            put("p", p)
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v4/follow_list",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf("x-router" to "relationuser.kugou.com"),
+            extraParams = mapOf("plat" to "1"),
+        )
+        val root = JSONObject(response.body)
+        ensureFavoritesSuccess(root, "关注列表加载失败，请稍后重试")
+        FavoritesProtocol.parseFollow(root)
+    }
+
+    /** 用户歌单/收藏专辑：桌面 `/user/playlist` 对应的 `/v7/get_all_list`。 */
+    suspend fun userFavoritePlaylists(
+        device: KugouDevice,
+        session: KugouSession,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): UserPlaylistsPage = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("userid", session.userId)
+            put("token", session.token)
+            put("total_ver", 979)
+            put("type", 2)
+            put("page", page.coerceAtLeast(1))
+            put("pagesize", pageSize.coerceIn(1, 100))
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v7/get_all_list",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf("x-router" to "cloudlist.service.kugou.com"),
+            extraParams = mapOf(
+                "plat" to "1",
+                "userid" to session.userId.toString(),
+                "token" to session.token,
+            ),
+        )
+        val root = JSONObject(response.body)
+        ensureFavoritesSuccess(root, "收藏专辑加载失败，请稍后重试")
+        FavoritesProtocol.parseUserPlaylists(root)
+    }
+
+    /** 收藏视频：桌面 `/user/video/collect` 对应的 `/collectservice/v2/collect_list_mixvideo`。 */
+    suspend fun userCollectedVideos(
+        device: KugouDevice,
+        session: KugouSession,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): UserVideosPage = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("userid", session.userId)
+            put("token", session.token)
+            put("page", page.coerceAtLeast(1))
+            put("pagesize", pageSize.coerceIn(1, 100))
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/collectservice/v2/collect_list_mixvideo",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = mapOf("plat" to "1"),
+        )
+        val root = JSONObject(response.body)
+        ensureFavoritesSuccess(root, "收藏视频加载失败，请稍后重试")
+        FavoritesProtocol.parseUserVideos(root, pageSize)
+    }
+
+    private fun ensureFavoritesSuccess(root: JSONObject, fallback: String) {
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        if (root.has("status") && root.optInt("status", 0) != 1) {
+            throw KugouException(loginErrorMessage(root, fallback))
+        }
+    }
+
     /**
      * 私人 FM：桌面 `/personal/fm` 对应的上游 `/v2/personal_recommend`。
      * 需要登录会话；反馈（action=garbage）与下一批推荐共用本接口。

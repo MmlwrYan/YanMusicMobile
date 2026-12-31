@@ -3,9 +3,11 @@ package com.yanmusic.engine.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -19,6 +21,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +36,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -229,9 +234,47 @@ fun FavoritesScreen(
     onOpenPlayer: () -> Unit,
     onBrowse: () -> Unit,
     onBack: () -> Unit,
+    favorites: FavoritesManager,
+    authState: AuthUiState,
+    onLogin: () -> Unit,
+    onOpenAlbum: (PurchasedAlbum) -> Unit,
+    onCloseAlbum: () -> Unit,
+    onLoadMoreAlbumSongs: () -> Unit,
 ) {
     val palette = YanTheme.palette
-    val tracks = library.favorites
+    val favUi by favorites.state.collectAsState()
+    val session = authState.session
+    var tab by rememberSaveable { mutableStateOf(0) }
+    var actionTrack by remember { mutableStateOf<Track?>(null) }
+    TrackActionDialog(track = actionTrack, manager = manager, onDismiss = { actionTrack = null })
+
+    val openedAlbum = authState.albumDetail.album
+    if (openedAlbum != null) {
+        PurchasedAlbumDetail(
+            album = openedAlbum,
+            detail = authState.albumDetail,
+            state = state,
+            manager = manager,
+            horizontalPadding = horizontalPadding,
+            onBack = onCloseAlbum,
+            onOpenPlayer = onOpenPlayer,
+            onRetryAlbum = onOpenAlbum,
+            onLoadMore = onLoadMoreAlbumSongs,
+            onMore = { actionTrack = it },
+        )
+        return
+    }
+
+    LaunchedEffect(tab, session?.userId) {
+        favorites.onSession(session?.userId)
+        if (session == null) return@LaunchedEffect
+        when (tab) {
+            1, 2 -> favorites.loadFollowed()
+            3 -> favorites.loadAlbums()
+            4 -> favorites.loadVideos()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -239,12 +282,99 @@ fun FavoritesScreen(
     ) {
         LibrarySubpageHeader(
             title = "我最喜爱",
-            subtitle = "${tracks.size} 首歌曲 · 点击心形可取消收藏",
+            subtitle = "歌曲、歌手、用户、专辑与视频收藏",
             onBack = onBack,
         )
+        val labels = listOf("歌曲", "歌手", "用户", "专辑", "视频")
+        val counts = listOf(
+            library.favorites.size,
+            if (favUi.followedSingers.loaded) favUi.followedSingers.items.size else null,
+            if (favUi.followedUsers.loaded) favUi.followedUsers.items.size else null,
+            if (favUi.albums.loaded) favUi.albums.items.size else null,
+            if (favUi.videos.loaded) favUi.videos.items.size else null,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            labels.forEachIndexed { index, label ->
+                val count = counts[index]
+                YanChip(
+                    text = if (count != null) "$label $count" else label,
+                    selected = tab == index,
+                    onClick = { tab = index },
+                )
+            }
+        }
+        when (tab) {
+            0 -> FavoriteSongsTab(
+                library = library,
+                state = state,
+                manager = manager,
+                onOpenPlayer = onOpenPlayer,
+                onBrowse = onBrowse,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+            1 -> FavoriteFollowedTab(
+                label = "歌手",
+                listState = favUi.followedSingers,
+                loggedIn = session != null,
+                onLogin = onLogin,
+                onRetry = { favorites.loadFollowed(true) },
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+            2 -> FavoriteFollowedTab(
+                label = "用户",
+                listState = favUi.followedUsers,
+                loggedIn = session != null,
+                onLogin = onLogin,
+                onRetry = { favorites.loadFollowed(true) },
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+            3 -> FavoriteAlbumsTab(
+                state = favUi.albums,
+                loggedIn = session != null,
+                onLogin = onLogin,
+                onRetry = { favorites.loadAlbums(true) },
+                onOpen = { album ->
+                    onOpenAlbum(
+                        PurchasedAlbum(
+                            id = album.id,
+                            name = album.name,
+                            artist = album.creator,
+                            coverUrl = album.coverUrl,
+                        ),
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+            else -> FavoriteVideosTab(
+                state = favUi.videos,
+                loggedIn = session != null,
+                onLogin = onLogin,
+                onRetry = { favorites.loadVideos(true) },
+                onLoadMore = { favorites.loadMoreVideos() },
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FavoriteSongsTab(
+    library: LibrarySnapshot,
+    state: PlayerSnapshot,
+    manager: PlaybackManager,
+    onOpenPlayer: () -> Unit,
+    onBrowse: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    val tracks = library.favorites
+    Column(modifier = modifier) {
         YanSectionTitle(
             title = "歌曲",
-            subtitle = "${tracks.size} 首 · 保存在本机",
+            subtitle = "${tracks.size} 首 · 点击心形可取消收藏",
             actionLabel = if (tracks.isNotEmpty()) "播放全部" else null,
             onAction = if (tracks.isNotEmpty()) {
                 {
@@ -296,7 +426,381 @@ fun FavoritesScreen(
     }
 }
 
-/** 桌面“播放历史”的当前移动端数据：本机最近播放列表（后续补齐搜索/日期/移除/清空）。 */
+@Composable
+private fun FavoriteLoginPrompt(
+    label: String,
+    icon: ImageVector,
+    onLogin: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = palette.accent,
+            modifier = Modifier.size(44.dp),
+        )
+        Text(
+            text = "登录后查看收藏的$label",
+            color = palette.textPrimary,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        Text(
+            text = "歌手、用户、专辑与视频收藏来自你的酷狗账号。",
+            color = palette.textSecondary,
+            fontSize = 12.5.sp,
+            modifier = Modifier.padding(top = 5.dp, bottom = 14.dp),
+        )
+        YanPillButton(text = "去登录", onClick = onLogin)
+    }
+}
+
+@Composable
+private fun FavoriteMessage(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = modifier
+            .padding(top = 8.dp)
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.72f))
+            .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
+            .padding(vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = palette.textTertiary,
+            modifier = Modifier.size(34.dp),
+        )
+        Text(
+            text = title,
+            color = palette.textPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+        Text(
+            text = subtitle,
+            color = palette.textSecondary,
+            fontSize = 12.5.sp,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun FavoriteFollowedTab(
+    label: String,
+    listState: ExploreListState<FollowedProfile>,
+    loggedIn: Boolean,
+    onLogin: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!loggedIn) {
+        FavoriteLoginPrompt(
+            label = label,
+            icon = if (label == "歌手") Icons.Rounded.Mic else Icons.Rounded.Person,
+            onLogin = onLogin,
+            modifier = modifier,
+        )
+        return
+    }
+    Column(modifier = modifier) {
+        YanSectionTitle(
+            title = label,
+            subtitle = if (listState.items.isNotEmpty()) "${listState.items.size} 位" else null,
+        )
+        listState.error?.let { error ->
+            YanInlineMessage(text = error, actionLabel = "重试", onAction = onRetry)
+        }
+        when {
+            listState.loading && listState.items.isEmpty() -> YanLoadingRows(rows = 6)
+            !listState.loading && listState.error == null && listState.loaded && listState.items.isEmpty() ->
+                FavoriteMessage(
+                    title = "还没有关注的$label",
+                    subtitle = "在桌面端或酷狗 App 关注后会出现在这里。",
+                    icon = Icons.Rounded.PersonAdd,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(bottom = 12.dp),
+            ) {
+                itemsIndexed(
+                    items = listState.items,
+                    key = { _, profile -> "follow:$label:${profile.id}" },
+                ) { _, profile -> FollowedProfileRow(profile) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FollowedProfileRow(profile: FollowedProfile) {
+    val palette = YanTheme.palette
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CoverArt(
+            url = profile.coverUrl,
+            title = profile.name,
+            modifier = Modifier.size(48.dp),
+            shape = CircleShape,
+        )
+        Spacer(Modifier.width(11.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = profile.name,
+                color = palette.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val meta = buildString {
+                append(if (profile.isSinger) "歌手" else "用户")
+                if (profile.description.isNotBlank()) append(" · ${profile.description}")
+            }
+            Text(
+                text = meta,
+                color = palette.textSecondary,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FavoriteAlbumsTab(
+    state: ExploreListState<FavoriteAlbum>,
+    loggedIn: Boolean,
+    onLogin: () -> Unit,
+    onRetry: () -> Unit,
+    onOpen: (FavoriteAlbum) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!loggedIn) {
+        FavoriteLoginPrompt(
+            label = "专辑",
+            icon = Icons.Rounded.Album,
+            onLogin = onLogin,
+            modifier = modifier,
+        )
+        return
+    }
+    Column(modifier = modifier) {
+        YanSectionTitle(
+            title = "专辑",
+            subtitle = if (state.items.isNotEmpty()) "${state.items.size} 张收藏专辑" else "来自用户歌单中的收藏专辑",
+        )
+        state.error?.let { error ->
+            YanInlineMessage(text = error, actionLabel = "重试", onAction = onRetry)
+        }
+        when {
+            state.loading && state.items.isEmpty() -> YanLoadingRows(rows = 5)
+            !state.loading && state.error == null && state.loaded && state.items.isEmpty() ->
+                FavoriteMessage(
+                    title = "还没有收藏专辑",
+                    subtitle = "在桌面端或酷狗 App 收藏专辑后会出现在这里。",
+                    icon = Icons.Rounded.Album,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            else -> {
+                val rows = state.items.chunked(2)
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                ) {
+                    itemsIndexed(
+                        items = rows,
+                        key = { index, _ -> "favAlbumRow:$index" },
+                    ) { _, row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            row.forEach { album ->
+                                FavoriteAlbumCard(
+                                    album = album,
+                                    onClick = { onOpen(album) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteAlbumCard(
+    album: FavoriteAlbum,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    Column(modifier = modifier.clickable(onClick = onClick)) {
+        CoverArt(
+            url = album.coverUrl,
+            title = album.name,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            shape = RoundedCornerShape(14.dp),
+        )
+        Text(
+            text = album.name,
+            color = palette.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 7.dp),
+        )
+        if (album.creator.isNotBlank()) {
+            Text(
+                text = album.creator,
+                color = palette.textSecondary,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FavoriteVideosTab(
+    state: ExploreListState<FollowedVideo>,
+    loggedIn: Boolean,
+    onLogin: () -> Unit,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    if (!loggedIn) {
+        FavoriteLoginPrompt(
+            label = "视频",
+            icon = Icons.Rounded.VideoLibrary,
+            onLogin = onLogin,
+            modifier = modifier,
+        )
+        return
+    }
+    Column(modifier = modifier) {
+        YanSectionTitle(
+            title = "视频",
+            subtitle = "收藏的视频 · 移动端暂不播放视频",
+        )
+        state.error?.let { error ->
+            YanInlineMessage(
+                text = error,
+                actionLabel = "重试",
+                onAction = { if (state.items.isEmpty()) onRetry() else onLoadMore() },
+            )
+        }
+        when {
+            state.loading && state.items.isEmpty() -> YanLoadingRows(rows = 5)
+            !state.loading && state.error == null && state.loaded && state.items.isEmpty() ->
+                FavoriteMessage(
+                    title = "还没有收藏视频",
+                    subtitle = "在桌面端或酷狗 App 收藏视频后会出现在这里。",
+                    icon = Icons.Rounded.VideoLibrary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(bottom = 12.dp),
+            ) {
+                itemsIndexed(
+                    items = state.items,
+                    key = { _, video -> "favVideo:${video.id}" },
+                ) { _, video ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CoverArt(
+                            url = video.coverUrl,
+                            title = video.title,
+                            modifier = Modifier.width(112.dp).aspectRatio(16f / 9f),
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = video.title,
+                                color = palette.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = video.artist,
+                                color = palette.textSecondary,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
+                    }
+                }
+                if (state.loadingMore) {
+                    item(key = "favVideoLoadingMore") {
+                        Text(
+                            text = "正在加载更多…",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    }
+                } else if (state.hasMore) {
+                    item(key = "favVideoMore") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YanPillButton(text = "加载更多", filled = false, onClick = onLoadMore)
+                        }
+                    }
+                } else {
+                    item(key = "favVideoEnd") {
+                        Text(
+                            text = "没有更多了",
+                            color = palette.textTertiary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 @Composable
 fun HistoryScreen(
     library: LibrarySnapshot,
