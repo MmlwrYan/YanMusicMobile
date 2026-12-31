@@ -162,6 +162,14 @@ internal fun YanLoginScreen(
             )
         }
     }
+    val verificationEventId = authState.loginForm.verificationEventId
+    if (!verificationEventId.isNullOrBlank()) {
+        KugouVerificationDialog(
+            eventId = verificationEventId,
+            onCancel = { auth.cancelLoginVerification() },
+            onRetryOnce = { auth.retryLoginAfterVerification(verificationEventId) },
+        )
+    }
 }
 
 @Composable

@@ -93,6 +93,8 @@ class AuthManager(context: Context) {
     private var profileJob: Job? = null
     private var qrGeneration = 0L
     private var loginGeneration = 0L
+    private var pendingLoginRetry: (suspend () -> KugouSession)? = null
+    private var verificationRetryEventId: String? = null
 
     /** 由 Application 注入；触发时当前流和预解析必须作废。 */
     var onSessionChanged: (() -> Unit)? = null
@@ -130,6 +132,8 @@ class AuthManager(context: Context) {
         loginJob = null
         smsCodeJob = null
         smsCountdownJob = null
+        pendingLoginRetry = null
+        verificationRetryEventId = null
         _state.update { it.copy(loginForm = LoginFormUiState()) }
         qrJob = scope.launch {
             _state.update {
@@ -273,7 +277,7 @@ class AuthManager(context: Context) {
                         loginForm = it.loginForm.copy(
                             sendingCode = false,
                             error = "需要完成酷狗安全验证",
-                            verificationEventId = verification.eventId,
+                            verificationEventId = null,
                         ),
                     )
                 }
@@ -348,6 +352,8 @@ class AuthManager(context: Context) {
     }
 
     fun clearLoginForm() {
+        pendingLoginRetry = null
+        verificationRetryEventId = null
         _state.update { it.copy(loginForm = LoginFormUiState()) }
     }
 
@@ -360,7 +366,34 @@ class AuthManager(context: Context) {
         loginJob = null
         smsCodeJob = null
         smsCountdownJob = null
+        pendingLoginRetry = null
+        verificationRetryEventId = null
         _state.update { it.copy(loginForm = LoginFormUiState()) }
+    }
+
+    /** 用户关闭安全验证容器：不重放登录，回到错误态。 */
+    fun cancelLoginVerification() {
+        pendingLoginRetry = null
+        verificationRetryEventId = null
+        _state.update {
+            it.copy(
+                loginForm = it.loginForm.copy(
+                    loading = false,
+                    verificationEventId = null,
+                    error = "已取消安全验证",
+                ),
+            )
+        }
+    }
+
+    /** 用户在官方验证页完成验证后，只允许重放一次原登录动作。 */
+    fun retryLoginAfterVerification(eventId: String) {
+        val action = pendingLoginRetry ?: return
+        val method = _state.value.loginForm.method ?: return
+        if (eventId.isBlank()) return
+        pendingLoginRetry = null
+        verificationRetryEventId = eventId
+        launchLogin(method, verificationRetry = true, block = action)
     }
 
     fun refreshProfile() {
@@ -419,6 +452,8 @@ class AuthManager(context: Context) {
         smsCodeJob = null
         smsCountdownJob = null
         profileJob = null
+        pendingLoginRetry = null
+        verificationRetryEventId = null
         if (_state.value.session == null) {
             _state.update {
                 it.copy(
@@ -459,7 +494,15 @@ class AuthManager(context: Context) {
         _messages.tryEmit(message)
     }
 
-    private fun launchLogin(method: LoginMethod, block: suspend () -> KugouSession) {
+    private fun launchLogin(
+        method: LoginMethod,
+        verificationRetry: Boolean = false,
+        block: suspend () -> KugouSession,
+    ) {
+        if (!verificationRetry) {
+            pendingLoginRetry = null
+            verificationRetryEventId = null
+        }
         val generation = ++loginGeneration
         loginJob?.cancel()
         _state.update {
@@ -482,6 +525,8 @@ class AuthManager(context: Context) {
                 }
                 smsCountdownJob?.cancel()
                 smsCountdownJob = null
+                pendingLoginRetry = null
+                verificationRetryEventId = null
                 _state.update {
                     it.copy(
                         session = session,
@@ -506,17 +551,33 @@ class AuthManager(context: Context) {
                 throw cancelled
             } catch (verification: KugouLoginVerificationException) {
                 if (generation != loginGeneration) return@launch
-                _state.update {
-                    it.copy(
-                        loginForm = it.loginForm.copy(
-                            loading = false,
-                            error = "需要完成酷狗安全验证",
-                            verificationEventId = verification.eventId,
-                        ),
-                    )
+                if (verificationRetryEventId == verification.eventId) {
+                    // 完成验证后仍要求同一验证：进入明确终态，不自动循环弹页或重放凭据。
+                    pendingLoginRetry = null
+                    _state.update {
+                        it.copy(
+                            loginForm = it.loginForm.copy(
+                                loading = false,
+                                error = "完成安全验证后登录仍未通过，请稍后重试",
+                                verificationEventId = null,
+                            ),
+                        )
+                    }
+                } else {
+                    pendingLoginRetry = block
+                    _state.update {
+                        it.copy(
+                            loginForm = it.loginForm.copy(
+                                loading = false,
+                                error = "需要完成酷狗安全验证",
+                                verificationEventId = verification.eventId,
+                            ),
+                        )
+                    }
                 }
             } catch (error: Throwable) {
                 if (generation != loginGeneration) return@launch
+                pendingLoginRetry = null
                 _state.update {
                     it.copy(
                         loginForm = it.loginForm.copy(
