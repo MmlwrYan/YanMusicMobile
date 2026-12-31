@@ -42,6 +42,7 @@ class MusicActivity : ComponentActivity() {
     private lateinit var explore: ExploreManager
     private lateinit var fm: PersonalFmController
     private lateinit var favorites: FavoritesManager
+    private lateinit var artist: ArtistManager
     private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, MODE_PRIVATE) }
     private val notificationsEnabled = mutableStateOf(true)
     private val notificationPermissionMissing = mutableStateOf(false)
@@ -97,6 +98,7 @@ class MusicActivity : ComponentActivity() {
         explore = (application as YanApplication).explore
         fm = (application as YanApplication).fm
         favorites = (application as YanApplication).favorites
+        artist = (application as YanApplication).artist
         manager.refreshSystemTheme()
         if (BuildConfig.DEBUG && savedInstanceState == null) {
             DebugFaults.configureFromIntent(intent)
@@ -158,6 +160,7 @@ class MusicActivity : ComponentActivity() {
                 explore = explore,
                 fm = fm,
                 favorites = favorites,
+                artist = artist,
                 darkTheme = darkTheme,
                 themeMode = themeMode,
                 onImportLocal = { pickAudio.launch(arrayOf("audio/*")) },

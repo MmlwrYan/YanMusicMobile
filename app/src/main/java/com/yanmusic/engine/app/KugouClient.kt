@@ -804,6 +804,126 @@ class KugouClient(
         ExploreProtocol.parsePlaylists(root)
     }
 
+    /** 歌手详情：桌面 `/artist/detail` 对应的 `/kmr/v3/author`。 */
+    suspend fun artistDetail(
+        device: KugouDevice,
+        session: KugouSession?,
+        artistId: String,
+    ): ArtistProfile? = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply { put("author_id", artistId) }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/kmr/v3/author",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf(
+                "x-router" to "openapi.kugou.com",
+                "kg-tid" to "36",
+            ),
+        )
+        val root = JSONObject(response.body)
+        ensureExploreSuccess(root, "歌手详情加载失败，请稍后重试")
+        ArtistProtocol.parseDetail(root)
+    }
+
+    /** 歌手歌曲：桌面 `/artist/audios` 对应的 `/kmr/v1/audio_group/author`。 */
+    suspend fun artistSongs(
+        device: KugouDevice,
+        session: KugouSession?,
+        artistId: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+        sort: String = "new",
+    ): ExploreTracksPage = withContext(Dispatchers.IO) {
+        val nowSeconds = nowSeconds()
+        val body = JSONObject().apply {
+            put("appid", KugouProtocol.APP_ID)
+            put("clientver", KugouProtocol.CLIENT_VER)
+            put("mid", device.mid)
+            put("clienttime", nowSeconds)
+            put("key", KugouProtocol.signParamsKey(nowSeconds.toString()))
+            put("author_id", artistId.toLongOrNull() ?: artistId)
+            put("pagesize", pageSize.coerceIn(1, 200))
+            put("page", page.coerceAtLeast(1))
+            put("sort", if (sort == "hot") 1 else 2)
+            put("area_code", "all")
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://openapi.kugou.com",
+            path = "/kmr/v1/audio_group/author",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf(
+                "x-router" to "openapi.kugou.com",
+                "kg-tid" to "220",
+            ),
+        )
+        val root = JSONObject(response.body)
+        ensureExploreSuccess(root, "歌手歌曲加载失败，请稍后重试")
+        ArtistProtocol.parseSongs(root, pageSize)
+    }
+
+    /** 关注/取消关注歌手：AES 加密 singerid+token、RSA 加密 clienttime+key，对齐桌面模块。 */
+    suspend fun setArtistFollow(
+        device: KugouDevice,
+        session: KugouSession,
+        artistId: String,
+        follow: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val nowSeconds = nowSeconds()
+        val tempKey = KugouProtocol.randomAesKey()
+        val material = md5Hex(tempKey)
+        val encryptedParams = KugouProtocol.aesCbcEncryptHex(
+            JSONObject().apply {
+                put("singerid", artistId.toLongOrNull() ?: artistId)
+                put("token", session.token)
+            }.toString(),
+            material,
+            material.substring(16),
+        )
+        val p = KugouProtocol.rsaEncrypt2(
+            JSONObject().apply {
+                put("clienttime", nowSeconds)
+                put("key", tempKey)
+            }.toString(),
+        )
+        val body = JSONObject().apply {
+            put("plat", 0)
+            put("userid", session.userId)
+            put("singerid", artistId.toLongOrNull() ?: artistId)
+            put("source", 7)
+            put("p", p)
+            put("params", encryptedParams)
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = if (follow) "/followservice/v3/follow_singer" else "/followservice/v3/unfollow_singer",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = mapOf("clienttime" to nowSeconds.toString()),
+        )
+        val root = JSONObject(response.body)
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        val success = root.optInt("status", -1) == 1 ||
+            root.optInt("code", 0) == 200 ||
+            (root.has("error_code") && root.optInt("error_code", -1) == 0)
+        if (!success) {
+            throw KugouException(
+                loginErrorMessage(
+                    root,
+                    if (follow) "关注失败，请稍后重试" else "取消关注失败，请稍后重试",
+                ),
+            )
+        }
+        true
+    }
+
     private fun ensureExploreSuccess(root: JSONObject, fallback: String) {
         if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
         if (root.has("status") && root.optInt("status", 0) != 1) {

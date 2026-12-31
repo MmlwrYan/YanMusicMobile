@@ -47,6 +47,7 @@ fun ExploreScreen(
     onOpenAlbum: (PurchasedAlbum) -> Unit,
     onCloseAlbum: () -> Unit,
     onLoadMoreAlbumSongs: () -> Unit,
+    onOpenArtist: (String) -> Unit,
 ) {
     val palette = YanTheme.palette
     val ui by explore.state.collectAsState()
@@ -163,6 +164,7 @@ fun ExploreScreen(
                     ui = ui,
                     columns = columns,
                     onRetry = { explore.loadArtists(true) },
+                    onOpenArtist = onOpenArtist,
                 )
             }
         }
@@ -645,6 +647,7 @@ private fun ExploreArtistsTab(
     ui: ExploreUiState,
     columns: Int,
     onRetry: () -> Unit,
+    onOpenArtist: (String) -> Unit,
 ) {
     val palette = YanTheme.palette
     val state = ui.artists
@@ -697,7 +700,11 @@ private fun ExploreArtistsTab(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     row.forEach { artist ->
-                        ExploreArtistCard(artist = artist, modifier = Modifier.weight(1f))
+                        ExploreArtistCard(
+                            artist = artist,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpenArtist(artist.id) },
+                        )
                     }
                     repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -707,9 +714,16 @@ private fun ExploreArtistsTab(
 }
 
 @Composable
-private fun ExploreArtistCard(artist: ExploreArtist, modifier: Modifier = Modifier) {
+private fun ExploreArtistCard(
+    artist: ExploreArtist,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit = {},
+) {
     val palette = YanTheme.palette
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = modifier.clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         CoverArt(
             url = artist.coverUrl,
             title = artist.name,

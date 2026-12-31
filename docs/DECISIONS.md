@@ -1327,3 +1327,72 @@ mapPlaylistMeta 映射。
 - 歌单列表只加载第 1 页 30 条（桌面 Explore 同样只请求第 1 页）；分类标签全部平铺为
   chips，未做桌面分组/搜索选择器；无加载更多。
 - 本轮未在 WSA 交互验证；不改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-024：歌手详情、歌曲分页与真实关注/取消关注（2026-12-31，实施中）
+
+### 背景
+
+探索发现“歌手”页签与“我最喜爱→歌手/用户”此前只读展示，UI 上无法进入歌手详情或关注。
+桌面 `ArtistDetail.vue` 使用 `/artist/detail`（`/kmr/v3/author`）、`/artist/audios`
+（`/kmr/v1/audio_group/author`，sort 1 最热/2 最新，area_code all）、
+`/artist/follow`、`/artist/unfollow`；关注成功后更新账号关注列表并给成功提示，失败不更新。
+移动端目标先完成核心：资料/简介、最新/最热歌曲、分页播放、关注/取消关注；专辑/MV 页签
+后续再做。
+
+### 决定
+
+1. `ArtistProtocol.parseDetail` 按桌面 `mapArtistDetailMeta`/`extractFirstObject` 找详情对象：
+   id（AuthorId/author_id/singerid/singer_id/id）、名称、头像（sizable_avatar/Avatar/…）、
+   简介（long_intro 数组逐段 content 用 `\n\n` 连接，否则 long_intro/intro/profile）、
+   AudioCount/AlbumCount/VideoCount/FansNum 及 is_followed/is_follow/followed/follow 的
+   1/true 语义；缺 id/名称返回 null。
+   `parseSongs` 复用 `ExploreProtocol.extractList` 后按 `mapArtistSong` 字段映射
+   （hash、audio_name、author_name、album_name/album_id、timelength 毫秒、mixsongid/
+   album_audio_id、trans_param.union_cover、hash_320/hash_flac 等）；缺 hash 或标题跳过；
+   hasMore 按本页达到 pageSize。
+2. `KugouClient` 新增：
+   - `artistDetail`：POST 网关 `/kmr/v3/author`（body author_id，x-router openapi.kugou.com、
+     kg-tid 36）。
+   - `artistSongs`：POST `https://openapi.kugou.com/kmr/v1/audio_group/author`（x-router
+     openapi.kugou.com、kg-tid 220），body appid/clientver/mid/clienttime/key=
+     signParamsKey(clienttime)/author_id/pagesize/page/sort（hot→1，否则 2）/area_code "all"。
+   - `setArtistFollow`：follow/unfollow 均以 AES-CBC-PKCS7 hex 加密
+     `{singerid, token}`（临时 16 位 key，AES key/iv 取 md5(key) 的前/后 16 字符），
+     `p=rsaEncrypt2({clienttime, key})` 大写 hex（概念版公钥 PKCS1 v1.5），body
+     plat=0/userid/singerid/source=7/p/params，query clienttime。成功判定按桌面
+     isRequestSuccessful：status==1 或 code==200 或 error_code==0；20018 走登录失效。
+3. 新增应用级 `ArtistManager`：打开歌手时资料与歌曲独立加载/代次，可切换最新/最热、
+   加载更多（页大小 30，按 id 去重）、失败重试；关注/取消关注在未登录时提示先登录，
+   请求中互斥，只有真实成功才更新 isFollowed 与粉丝数 ±1，失败保留原状态并显示错误；
+   成功后通知 FavoritesManager 失效/重新加载关注列表（若此前已加载）；会话变化时界面
+   重新拉详情以刷新关注状态；关闭/切换/失效时取消任务并清空。
+4. `ArtistScreen`：以 MusicApp 级全屏路由呈现（不是 tab 内部页），这样探索发现与收藏页
+   都能打开同一详情；`BackHandler` 在播放页之后优先关闭歌手详情，播放时隐藏详情、返回
+   播放页后恢复详情。页面含圆形头像、名称、歌曲/专辑/MV/粉丝数、登录后关注/已关注按钮、
+   关注处理中/成功/失败提示、歌手介绍、最新/最热 chips、歌曲列表（播放全部、单曲菜单、
+   当前高亮、点击从该曲目播放、加载更多/没有更多）、加载/错误重试/空态。
+5. 入口：探索发现歌手卡改为可点击（ExploreArtistsTab → onOpenArtist）；我最喜爱中已关注
+   的“歌手”行可点击打开（“用户”行仍只读，无用户详情）。`MusicActivity`/`YanApplication`
+   持有并传递 ArtistManager；登录状态变化通过 `authState.session?.userId` 触发 refreshDetail。
+6. 测试：`ArtistProtocolTest` 2 例（详情字段/简介数组/计数/关注标记、歌曲字段与缺 hash
+   跳过、hasMore 判定）；完整单测 127 例通过、Debug 构建成功。
+
+### 未选择的方案与原因
+
+- **把歌手详情仅做成 tab 内部页**：收藏页无法复用；用 MusicApp 级路由统一承载，并处理
+  与播放器的返回层级。
+- **关注失败先乐观更新 UI**：会显示假的“已关注”；仅在真实响应成功后更新，失败保留原状态。
+- **关注只改本地列表不重新拉取**：收藏页会显示过期的歌手集合；成功后使 FavoritesManager
+  失效并（若已加载）重新请求。
+- **一次实现专辑/MV 页签与全部排序/定位**：本轮先保证核心资料/歌曲/关注可用；其余明确记为
+  未完成，不做空按钮。
+
+### 后果与限制
+
+- 歌手详情的专辑/MV 页签、专辑/歌曲定位当前播放、分享、桌面全部排序/搜索未实现；用户
+  详情也未实现（关注用户行仍只读）。
+- 关注/取消关注的真实 AES/RSA 组合、`/kmr/v3/author` 与 `/kmr/v1/audio_group/author` 的
+  真实响应字段尚未验证，本轮未调用真实接口；真实上游下若字段不同需修正并记录。
+- 关注状态仅在打开时/会话变化时从详情接口读取；若用户在外部客户端改变关注，当前已打开
+  的详情不会自动同步，需要重新打开/刷新。WSA 窗口仍被占用，未做真机交互验证。
+- 不改变版本号，v0.7.0 发布物保持不变。

@@ -13,6 +13,8 @@ class YanApplication : Application() {
         private set
     lateinit var favorites: FavoritesManager
         private set
+    lateinit var artist: ArtistManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -21,6 +23,7 @@ class YanApplication : Application() {
         explore = ExploreManager(this, auth)
         fm = PersonalFmController(auth, manager)
         favorites = FavoritesManager(auth)
+        artist = ArtistManager(auth, favorites = favorites)
         auth.onSessionChanged = {
             manager.onAccountChanged()
         }

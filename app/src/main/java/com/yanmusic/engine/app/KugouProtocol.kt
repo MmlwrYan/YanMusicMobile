@@ -434,6 +434,9 @@ internal object KugouProtocol {
         return cipher.doFinal(json.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
 
+    /** 桌面 crypto.rsaEncrypt2 的等价：PKCS1 v1.5 + 大写 hex（概念版公钥）。 */
+    fun rsaEncrypt2(json: String): String = rsaPkcs1Hex(json).uppercase()
+
     private fun publicKey(): java.security.interfaces.RSAPublicKey {
         val bytes = Base64.getDecoder().decode(LITE_PUBLIC_KEY)
         return KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(bytes)) as java.security.interfaces.RSAPublicKey

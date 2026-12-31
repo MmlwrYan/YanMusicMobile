@@ -122,6 +122,21 @@ class FavoritesManager(
         }
     }
 
+    /** 歌手关注状态变化后失效并（如已加载过）重新拉取关注列表，避免展示旧状态。 */
+    fun onArtistFollowChanged() {
+        val wasLoaded = _state.value.followedSingers.loaded || _state.value.followedUsers.loaded
+        followGeneration++
+        followJob?.cancel()
+        followJob = null
+        _state.update {
+            it.copy(
+                followedSingers = ExploreListState(),
+                followedUsers = ExploreListState(),
+            )
+        }
+        if (wasLoaded) loadFollowed(force = true)
+    }
+
     fun loadAlbums(force: Boolean = false) {
         val session = auth.sessionSnapshot() ?: return
         val current = _state.value.albums

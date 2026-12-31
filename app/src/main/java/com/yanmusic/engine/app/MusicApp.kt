@@ -82,6 +82,7 @@ fun MusicApp(
     explore: ExploreManager,
     fm: PersonalFmController,
     favorites: FavoritesManager,
+    artist: ArtistManager,
     darkTheme: Boolean,
     themeMode: ThemeMode,
     catalog: CatalogViewModel = viewModel(),
@@ -98,6 +99,7 @@ fun MusicApp(
     val state by manager.state.collectAsState()
     val library by manager.library.collectAsState()
     val authState by auth.state.collectAsState()
+    val artistState by artist.state.collectAsState()
     var tab by rememberSaveable { mutableStateOf(MusicTab.Home) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var showNotificationPrompt by rememberSaveable { mutableStateOf(false) }
@@ -148,12 +150,14 @@ fun MusicApp(
         BackHandler(
             enabled = !showLogin && (
                 showPlayer || showPurchased || tab != MusicTab.Home || catalog.openedPlaylist != null ||
-                    (tab == MusicTab.Library && libraryPage != "hub") || authState.albumDetail.album != null
+                    (tab == MusicTab.Library && libraryPage != "hub") || authState.albumDetail.album != null ||
+                    artistState.artistId.isNotBlank()
                 ),
         ) {
             when {
                 showPlayer -> showPlayer = false
                 showPurchased -> showPurchased = false
+                artistState.artistId.isNotBlank() -> artist.closeArtist()
                 tab == MusicTab.Library && libraryPage != "hub" -> libraryPage = "hub"
                 authState.albumDetail.album != null -> auth.closeAlbum()
                 catalog.openedPlaylist != null -> catalog.closePlaylist()
@@ -210,6 +214,7 @@ fun MusicApp(
                                 playbackAccent = playbackAccent,
                                 globalAccent = globalAccent,
                                 onOpenPlayer = { showPlayer = true },
+                                onOpenArtist = { artistId -> artist.openArtist(artistId) },
                                 onImportLocal = onImportLocal,
                                 notificationsEnabled = notificationsEnabled,
                                 onOpenNotificationSettings = onOpenNotificationSettings,
@@ -243,6 +248,28 @@ fun MusicApp(
                             )
                         }
                     }
+                }
+            }
+            if (artistState.artistId.isNotBlank() && !showPlayer) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(palette.background)
+                        .windowInsetsPadding(WindowInsets.safeDrawing),
+                ) {
+                    ArtistScreen(
+                        artist = artist,
+                        authState = authState,
+                        playerState = state,
+                        playback = manager,
+                        horizontalPadding = 16.dp,
+                        onOpenPlayer = { showPlayer = true },
+                        onLogin = {
+                            auth.clearLoginForm()
+                            showLogin = true
+                        },
+                        onBack = { artist.closeArtist() },
+                    )
                 }
             }
             if (showNotificationPrompt) {
@@ -309,6 +336,7 @@ private fun RegularShell(
     playbackAccent: Color,
     globalAccent: Boolean,
     onOpenPlayer: () -> Unit,
+    onOpenArtist: (String) -> Unit,
     onImportLocal: () -> Unit,
     notificationsEnabled: Boolean,
     onOpenNotificationSettings: () -> Unit,
@@ -398,6 +426,7 @@ private fun RegularShell(
                                     onOpenAlbum = onOpenAlbum,
                                     onCloseAlbum = onCloseAlbum,
                                     onLoadMoreAlbumSongs = onLoadMoreAlbumSongs,
+                                    onOpenArtist = onOpenArtist,
                                 )
                                 MusicTab.Search -> SearchScreen(
                                     catalog = catalog,
@@ -432,6 +461,7 @@ private fun RegularShell(
                                         onOpenAlbum = onOpenAlbum,
                                         onCloseAlbum = onCloseAlbum,
                                         onLoadMoreAlbumSongs = onLoadMoreAlbumSongs,
+                                        onOpenArtist = onOpenArtist,
                                     )
                                     "history" -> HistoryScreen(
                                         library = library,

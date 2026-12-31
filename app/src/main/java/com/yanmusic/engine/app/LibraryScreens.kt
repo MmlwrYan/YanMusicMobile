@@ -248,6 +248,7 @@ fun FavoritesScreen(
     onOpenAlbum: (PurchasedAlbum) -> Unit,
     onCloseAlbum: () -> Unit,
     onLoadMoreAlbumSongs: () -> Unit,
+    onOpenArtist: (String) -> Unit,
 ) {
     val palette = YanTheme.palette
     val favUi by favorites.state.collectAsState()
@@ -329,6 +330,7 @@ fun FavoritesScreen(
                 loggedIn = session != null,
                 onLogin = onLogin,
                 onRetry = { favorites.loadFollowed(true) },
+                onOpenArtist = onOpenArtist,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
             2 -> FavoriteFollowedTab(
@@ -337,6 +339,7 @@ fun FavoritesScreen(
                 loggedIn = session != null,
                 onLogin = onLogin,
                 onRetry = { favorites.loadFollowed(true) },
+                onOpenArtist = null,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
             3 -> FavoriteAlbumsTab(
@@ -517,6 +520,7 @@ private fun FavoriteFollowedTab(
     loggedIn: Boolean,
     onLogin: () -> Unit,
     onRetry: () -> Unit,
+    onOpenArtist: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (!loggedIn) {
@@ -552,17 +556,27 @@ private fun FavoriteFollowedTab(
                 itemsIndexed(
                     items = listState.items,
                     key = { _, profile -> "follow:$label:${profile.id}" },
-                ) { _, profile -> FollowedProfileRow(profile) }
+                ) { _, profile ->
+                    FollowedProfileRow(
+                        profile = profile,
+                        onClick = if (onOpenArtist != null && profile.isSinger) {
+                            { onOpenArtist(profile.id) }
+                        } else null,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun FollowedProfileRow(profile: FollowedProfile) {
+private fun FollowedProfileRow(profile: FollowedProfile, onClick: (() -> Unit)? = null) {
     val palette = YanTheme.palette
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 7.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 6.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CoverArt(
