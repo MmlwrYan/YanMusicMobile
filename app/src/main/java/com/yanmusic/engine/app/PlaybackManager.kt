@@ -144,7 +144,8 @@ class PlaybackManager(
             mode = stored.mode,
             quality = stored.quality,
         )
-        _library.value = LibrarySnapshot(stored.favorites, stored.recent)
+        val storedHistory = stored.history.ifEmpty { stored.recent.map { HistoryEntry(it) } }
+        _library.value = LibrarySnapshot(stored.favorites, stored.recent, storedHistory)
         _themeMode.value = stored.themeMode
         _darkTheme.value = stored.themeMode.resolve(isSystemDarkTheme())
         networkAvailable = networkMonitor.isOnline()
@@ -504,6 +505,7 @@ class PlaybackManager(
         }
         _library.value = _library.value.copy(favorites = favorites)
         store.saveLibrary(_library.value.favorites, _library.value.recent)
+        store.saveHistory(_library.value.history)
     }
 
     fun isFavorite(trackId: String): Boolean = _library.value.favorites.any { it.id == trackId }
@@ -1373,7 +1375,17 @@ class PlaybackManager(
             }
         }
         _library.update {
-            it.copy(favorites = it.favorites.updated(), recent = it.recent.updated())
+            it.copy(
+                favorites = it.favorites.updated(),
+                recent = it.recent.updated(),
+                history = it.history.map { entry ->
+                    if (entry.track.id == trackId && entry.track.isLocal) {
+                        entry.copy(track = entry.track.copy(localAvailable = available))
+                    } else {
+                        entry
+                    }
+                },
+            )
         }
     }
 
@@ -1947,12 +1959,40 @@ class PlaybackManager(
     }
 
     private fun markPlayed(track: Track) {
-        val recent = _library.value.recent.toMutableList()
-        recent.removeAll { it.id == track.id }
-        recent.add(0, track)
-        while (recent.size > MAX_RECENT) recent.removeAt(recent.lastIndex)
-        _library.value = _library.value.copy(recent = recent)
+        val history = _library.value.history.toMutableList()
+        val previousCount = history.firstOrNull { it.track.id == track.id }?.playCount ?: 0
+        history.removeAll { it.track.id == track.id }
+        history.add(
+            0,
+            HistoryEntry(
+                track = track,
+                playedAtMs = System.currentTimeMillis(),
+                playCount = (previousCount + 1).coerceAtLeast(1),
+            ),
+        )
+        while (history.size > MAX_RECENT) history.removeAt(history.lastIndex)
+        val recent = history.map { it.track }
+        _library.value = _library.value.copy(recent = recent, history = history)
         store.saveLibrary(_library.value.favorites, recent)
+        store.saveHistory(history)
+    }
+
+    /** 从播放历史中移除一首；队列与收藏不受影响。 */
+    fun removeFromHistory(trackId: String) {
+        val history = _library.value.history.filterNot { it.track.id == trackId }
+        if (history.size == _library.value.history.size) return
+        val recent = history.map { it.track }
+        _library.update { it.copy(recent = recent, history = history) }
+        store.saveLibrary(_library.value.favorites, recent)
+        store.saveHistory(history)
+    }
+
+    /** 清空本机播放历史；队列、收藏与当前播放不受影响。 */
+    fun clearHistory() {
+        if (_library.value.history.isEmpty() && _library.value.recent.isEmpty()) return
+        _library.update { it.copy(recent = emptyList(), history = emptyList()) }
+        store.saveLibrary(_library.value.favorites, emptyList())
+        store.saveHistory(emptyList())
     }
 
     private fun persist() {

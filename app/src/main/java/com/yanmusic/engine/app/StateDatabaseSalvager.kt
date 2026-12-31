@@ -111,9 +111,14 @@ internal object StateDatabaseSalvager {
             raw.rawQuery("SELECT * FROM recent ORDER BY sortOrder", null).use { cursor ->
                 while (cursor.moveToNext()) {
                     try {
+                        // v1 数据库没有历史元数据列；损坏重建/迁移失败时按旧语义保留为 0/1。
+                        val playedAtIndex = cursor.getColumnIndex("playedAtMs")
+                        val playCountIndex = cursor.getColumnIndex("playCount")
                         out += RecentEntity(
                             trackId = cursor.getString(cursor.getColumnIndexOrThrow("trackId")),
                             sortOrder = cursor.getInt(cursor.getColumnIndexOrThrow("sortOrder")),
+                            playedAtMs = if (playedAtIndex >= 0) cursor.getLong(playedAtIndex) else 0L,
+                            playCount = if (playCountIndex >= 0) cursor.getInt(playCountIndex) else 1,
                         )
                     } catch (_: Throwable) {
                         damaged += "recent"

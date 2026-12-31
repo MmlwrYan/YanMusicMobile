@@ -8,6 +8,8 @@ import java.io.File
 interface StateBackend {
     suspend fun load(): StoredState
     suspend fun saveLibrary(favorites: List<Track>, recent: List<Track>)
+    /** 保存历史元数据；测试假实现可以沿用 saveLibrary 的默认行为。 */
+    suspend fun saveHistory(entries: List<HistoryEntry>) {}
     suspend fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int?)
     suspend fun savePosition(positionMs: Long)
     suspend fun saveTheme(darkTheme: Boolean)
@@ -108,6 +110,27 @@ class StateRepository(context: Context) : StateBackend {
         }
     }
 
+    override suspend fun saveHistory(entries: List<HistoryEntry>) {
+        val safe = entries.distinctBy { it.track.id }
+        database.withTransaction {
+            if (safe.isNotEmpty()) dao.upsertTracks(safe.map { it.track.toEntity() })
+            dao.clearRecent()
+            if (safe.isNotEmpty()) {
+                dao.insertRecent(
+                    safe.mapIndexed { index, entry ->
+                        RecentEntity(
+                            trackId = entry.track.id,
+                            sortOrder = index,
+                            playedAtMs = entry.playedAtMs.coerceAtLeast(0L),
+                            playCount = entry.playCount.coerceAtLeast(1),
+                        )
+                    },
+                )
+            }
+            dao.deleteOrphanTracks()
+        }
+    }
+
     override suspend fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int?) {
         val queue = snapshot.queue
         database.withTransaction {
@@ -133,7 +156,15 @@ class StateRepository(context: Context) : StateBackend {
 
     private suspend fun loadRoom(settingsSnapshot: StoredSettings): StoredState {
         val favorites = dao.loadFavorites().map(TrackEntity::toTrack)
-        val recent = dao.loadRecent().map(TrackEntity::toTrack)
+        val recentRows = dao.loadRecentHistory()
+        val recent = recentRows.map { it.track.toTrack() }
+        val history = recentRows.map {
+            HistoryEntry(
+                track = it.track.toTrack(),
+                playedAtMs = it.playedAtMs.coerceAtLeast(0L),
+                playCount = it.playCount.coerceAtLeast(1),
+            )
+        }
         val queue = dao.loadQueue().map(TrackEntity::toTrack)
         val playback = dao.loadPlayback()
         val currentIndex = playback?.let { stored ->
@@ -157,6 +188,7 @@ class StateRepository(context: Context) : StateBackend {
         return StoredState(
             favorites = favorites,
             recent = recent,
+            history = history,
             queue = queue,
             currentIndex = currentIndex,
             positionMs = position,
@@ -246,6 +278,7 @@ class StateRepository(context: Context) : StateBackend {
                 fallback = parsed.copy(
                     warnings = parsed.warnings + "旧版本本地数据迁移失败，旧数据已保留并将在下次启动重试",
                     themeMode = if (parsed.darkTheme) ThemeMode.DARK else ThemeMode.LIGHT,
+                    history = parsed.recent.map { track -> HistoryEntry(track = track) },
                 ),
             )
         }
@@ -254,16 +287,28 @@ class StateRepository(context: Context) : StateBackend {
     private suspend fun writeAll(state: StoredState) {
         val favorites = state.favorites.distinctBy { it.id }
         val recent = state.recent.distinctBy { it.id }
+        val history = state.history.ifEmpty {
+            recent.map { track -> HistoryEntry(track = track) }
+        }.distinctBy { it.track.id }
         val queue = state.queue
-        val tracks = (favorites + recent + queue).distinctBy { it.id }
+        val tracks = (favorites + recent + history.map { it.track } + queue).distinctBy { it.id }
         if (tracks.isNotEmpty()) dao.upsertTracks(tracks.map { it.toEntity() })
         dao.clearFavorites()
         if (favorites.isNotEmpty()) {
             dao.insertFavorites(favorites.mapIndexed { index, track -> FavoriteEntity(track.id, index) })
         }
         dao.clearRecent()
-        if (recent.isNotEmpty()) {
-            dao.insertRecent(recent.mapIndexed { index, track -> RecentEntity(track.id, index) })
+        if (history.isNotEmpty()) {
+            dao.insertRecent(
+                history.mapIndexed { index, entry ->
+                    RecentEntity(
+                        trackId = entry.track.id,
+                        sortOrder = index,
+                        playedAtMs = entry.playedAtMs.coerceAtLeast(0L),
+                        playCount = entry.playCount.coerceAtLeast(1),
+                    )
+                },
+            )
         }
         dao.clearQueue()
         if (queue.isNotEmpty()) {

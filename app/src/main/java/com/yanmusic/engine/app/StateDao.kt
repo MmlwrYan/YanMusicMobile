@@ -31,6 +31,13 @@ interface StateDao {
     )
     suspend fun loadRecent(): List<TrackEntity>
 
+    @Query(
+        "SELECT tracks.*, recent.playedAtMs AS playedAtMs, recent.playCount AS playCount " +
+            "FROM recent INNER JOIN tracks ON tracks.id = recent.trackId " +
+            "ORDER BY recent.sortOrder ASC",
+    )
+    suspend fun loadRecentHistory(): List<RecentHistoryRow>
+
     @Query("DELETE FROM recent")
     suspend fun clearRecent()
 

@@ -110,4 +110,12 @@ data class PlayerSnapshot(
 data class LibrarySnapshot(
     val favorites: List<Track> = emptyList(),
     val recent: List<Track> = emptyList(),
+    val history: List<HistoryEntry> = emptyList(),
+)
+
+/** 本机播放历史：最后一次播放时间与累计播放次数；未迁移的旧记录为 0 次时间/1 次播放。 */
+data class HistoryEntry(
+    val track: Track,
+    val playedAtMs: Long = 0L,
+    val playCount: Int = 1,
 )

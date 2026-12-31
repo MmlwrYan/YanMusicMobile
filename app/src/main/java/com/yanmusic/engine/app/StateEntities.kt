@@ -1,6 +1,8 @@
 package com.yanmusic.engine.app
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
+import androidx.room.Embedded
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -64,6 +66,15 @@ data class FavoriteEntity(
 data class RecentEntity(
     @PrimaryKey val trackId: String,
     val sortOrder: Int,
+    @ColumnInfo(defaultValue = "0") val playedAtMs: Long = 0L,
+    @ColumnInfo(defaultValue = "1") val playCount: Int = 1,
+)
+
+/** recent 与 tracks 的连接结果：曲目快照 + 历史元数据。 */
+data class RecentHistoryRow(
+    @Embedded val track: TrackEntity,
+    val playedAtMs: Long,
+    val playCount: Int,
 )
 
 @Entity(tableName = "queue", indices = [Index(value = ["trackId"])])

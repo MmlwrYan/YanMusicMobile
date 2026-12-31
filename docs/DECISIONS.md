@@ -652,3 +652,50 @@ YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫
   未改动 Room schema。
 - “探索发现”页、私人 FM、我的云盘、一起听、听歌档案仍未实现；宽屏侧栏未扩展为桌面 9 项。
 - 本导航重构未在 WSA 目视/交互验证；只完成了编译、已有 98 项单测与 Debug 构建。
+
+## ADR-011：Room v2 播放历史元数据与历史页增强（2026-12-31，实施中）
+
+### 背景
+
+桌面 `History.vue` 的播放历史有搜索、按日期分组、播放次数、单条移除与确认清空（另有统计
+页签）。此前移动端 recent 表只有 trackId 与 sortOrder，历史页只能显示“最近播放”列表，
+无法表达最后播放时间与回访次数；也没有移除/清空入口。
+
+### 决定
+
+1. Room 数据库升到 **v2**（`StateDatabase.SCHEMA_VERSION = 2`）：`recent` 表增加
+   `playedAtMs INTEGER NOT NULL DEFAULT 0` 与 `playCount INTEGER NOT NULL DEFAULT 1`，
+   实体字段用 `@ColumnInfo(defaultValue=...)` 与迁移默认值一致；新增 `MIGRATION_1_2`
+   用两条 ALTER TABLE 保留旧记录（旧记录的最后播放时间为 0、播放次数为 1），并导出 2.json。
+2. `HistoryEntry(track, playedAtMs, playCount)` 进入 `LibrarySnapshot.history` 与
+   `StoredState.history`；`StateDao.loadRecentHistory()` 连接 tracks 读回元数据。
+   `StateBackend.saveHistory` 是带默认空实现的独立方法，测试假实现不需要改动；真实实现
+   在一个事务里写入曲目、清空并重建 recent、清理孤儿曲目。旧迁移/失败回退路径把旧
+   recent 合成为 playedAtMs=0、playCount=1 的历史条目；数据库抢救读取 v1 表时缺列按 0/1。
+3. `PlaybackManager` 在曲目被记为已播放（`markPlayed`）时写入当前时间并把该曲目的
+   `playCount` +1，最近 100 首上限不变；收藏切换时在 `saveLibrary` 之后补写 history 元数据，
+   避免 saveLibrary 重建 recent 时丢失时间/次数；新增 `removeFromHistory(trackId)` 与
+   `clearHistory()`，只影响历史，不影响队列、收藏与当前播放。
+4. `HistoryScreen` 对照桌面歌曲页签：搜索框（标题/歌手/专辑，不区分大小写）、按设备本地
+   日期分组（今天/昨天/M月D日/跨年日期；旧记录为“较早”）、每首显示“N 次”播放次数、单条
+   移除按钮、带二次确认的“清空”按钮（确认清空/取消）；空历史、无搜索结果各有空态与返回
+   入口。搜索/清空是纯本地行为。
+5. 测试：`HistorySupportTest` 覆盖本地日期分组与旧记录“较早”；`StateRepositoryHistoryTest`
+   覆盖历史元数据 Room 往返、saveLibrary+saveHistory 顺序，以及手工构造 v1 database 后
+   通过 MIGRATION_1_2 打开、旧记录默认 0/1、再写入新元数据。当前完整单测 101 例通过。
+
+### 未选择的方案与原因
+
+- **在内存中保存时间/次数不落库**：重启会丢失，无法满足外观/行为设置类持久化与升级保留。
+- **用当前播放时间回填旧记录**：会伪造历史日期；旧记录明确归入“较早”。
+- **把新增列写成可空而不给默认值**：需要额外的读时判空，旧数据语义不清；使用 NOT NULL
+  默认值与迁移一致。
+- **清空历史同时清空队列/收藏**：桌面语义只清历史；不采用。
+
+### 后果与限制
+
+- 尚无桌面“统计”页签（最近 7 天回访、时段偏好、常听歌手、高频歌曲），也未实现桌面
+  `/playhistory/upload` 的账号历史同步/合并；当前历史为主机本地数据。
+- 未做真实 WSA 交互验证，也未验证 v0.7.0 → 本版本的真实覆盖升级（仅单测构造 v1 数据库
+  验证迁移）；v1 迁移测试使用手工建表与 v1 identity hash，并不等同于完整设备升级。
+- 101 例单测通过、Debug 构建成功；本轮未发布任何版本，v0.7.0 发布物不变。

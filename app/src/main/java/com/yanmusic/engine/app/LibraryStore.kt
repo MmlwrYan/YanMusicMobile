@@ -15,6 +15,7 @@ import org.json.JSONObject
 data class StoredState(
     val favorites: List<Track> = emptyList(),
     val recent: List<Track> = emptyList(),
+    val history: List<HistoryEntry> = emptyList(),
     val queue: List<Track> = emptyList(),
     val currentIndex: Int = -1,
     val positionMs: Long = 0L,
@@ -71,6 +72,11 @@ class LibraryStore(
         val favoriteSnapshot = favorites.toList()
         val recentSnapshot = recent.toList()
         enqueue { repository.saveLibrary(favoriteSnapshot, recentSnapshot) }
+    }
+
+    fun saveHistory(entries: List<HistoryEntry>) {
+        val snapshot = entries.distinctBy { it.track.id }
+        enqueue { repository.saveHistory(snapshot) }
     }
 
     fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int? = null) {

@@ -7,19 +7,29 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -90,7 +100,7 @@ fun LibraryHubScreen(
                 LibraryHubRow(
                     icon = Icons.Rounded.History,
                     title = "播放历史",
-                    subtitle = "${library.recent.size} 条最近播放",
+                    subtitle = "${library.history.size} 条最近播放",
                     onClick = onOpenHistory,
                 )
             }
@@ -289,7 +299,21 @@ fun HistoryScreen(
     onBack: () -> Unit,
 ) {
     val palette = YanTheme.palette
-    val tracks = library.recent
+    var query by rememberSaveable { mutableStateOf("") }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
+    val entries = library.history
+    val nowMs = remember(entries.size) { System.currentTimeMillis() }
+    val filtered = remember(entries, query) {
+        val q = query.trim()
+        if (q.isBlank()) entries
+        else entries.filter { entry ->
+            entry.track.title.contains(q, ignoreCase = true) ||
+                entry.track.artist.contains(q, ignoreCase = true) ||
+                entry.track.album.contains(q, ignoreCase = true)
+        }
+    }
+    val tracks = remember(filtered) { filtered.map { it.track } }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -297,22 +321,27 @@ fun HistoryScreen(
     ) {
         LibrarySubpageHeader(
             title = "播放历史",
-            subtitle = "${tracks.size} 条最近播放 · 本机最多保留 100 首",
+            subtitle = "${entries.size} 条 · 本机最多保留 100 首",
             onBack = onBack,
         )
+        if (entries.isNotEmpty()) {
+            HistorySearchField(value = query, onValueChange = { query = it })
+        }
         YanSectionTitle(
             title = "最近播放",
-            subtitle = "${tracks.size} 首 · 保存在本机",
-            actionLabel = if (tracks.isNotEmpty()) "播放全部" else null,
-            onAction = if (tracks.isNotEmpty()) {
-                {
-                    manager.playQueue(tracks, 0)
-                    onOpenPlayer()
-                }
+            subtitle = when {
+                entries.isEmpty() -> null
+                query.isNotBlank() -> "筛选结果 ${filtered.size} 首 / 共 ${entries.size} 首"
+                else -> "${entries.size} 首 · 按最后播放日期分组"
+            },
+            actionLabel = if (entries.isNotEmpty()) "清空" else null,
+            actionIcon = Icons.Rounded.DeleteSweep,
+            onAction = if (entries.isNotEmpty()) {
+                { confirmClear = true }
             } else null,
         )
-        if (tracks.isEmpty()) {
-            YanEmptyState(
+        when {
+            entries.isEmpty() -> YanEmptyState(
                 title = "还没有播放记录",
                 subtitle = "在首页或搜索页播放一首歌，它会自动出现在最近播放里。",
                 icon = Icons.Rounded.History,
@@ -320,26 +349,155 @@ fun HistoryScreen(
                 onAction = onBrowse,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
-        } else {
-            LazyColumn(
+            filtered.isEmpty() -> YanEmptyState(
+                title = "未找到相关歌曲",
+                subtitle = "换个关键词试试。",
+                icon = Icons.Rounded.Search,
+                actionLabel = "清空搜索",
+                onAction = { query = "" },
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(bottom = 12.dp),
-            ) {
-                itemsIndexed(
-                    items = tracks,
-                    key = { _, track -> "history:${track.id}" },
-                ) { index, track ->
-                    YanSongRow(
-                        track = track,
-                        current = state.current?.id == track.id,
-                        showAlbum = true,
-                        onClick = {
-                            manager.playQueue(tracks, index)
-                            onOpenPlayer()
-                        },
-                    )
+            )
+            else -> {
+                val groups = filtered.groupBy { HistoryDates.label(it.playedAtMs, nowMs) }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                ) {
+                    groups.forEach { (label, dayEntries) ->
+                        item(key = "historyDay:$label") {
+                            HistoryDayHeader(label = label, count = dayEntries.size)
+                        }
+                        itemsIndexed(
+                            items = dayEntries,
+                            key = { _, entry -> "history:${entry.track.id}" },
+                        ) { _, entry ->
+                            YanSongRow(
+                                track = entry.track,
+                                current = state.current?.id == entry.track.id,
+                                showAlbum = true,
+                                onClick = {
+                                    val index = tracks.indexOfFirst { it.id == entry.track.id }
+                                    if (index >= 0) {
+                                        manager.playQueue(tracks, index)
+                                        onOpenPlayer()
+                                    }
+                                },
+                                trailing = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "${entry.playCount} 次",
+                                            color = palette.textTertiary,
+                                            fontSize = 11.sp,
+                                        )
+                                        IconButton(
+                                            onClick = { manager.removeFromHistory(entry.track.id) },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "从播放历史中移除《${entry.track.title}》",
+                                                tint = palette.textTertiary,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清空播放历史") },
+            text = { Text("确认清空全部本地播放历史？此操作不可撤销。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClear = false
+                        manager.clearHistory()
+                    },
+                ) {
+                    Text("确认清空", color = palette.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HistorySearchField(value: String, onValueChange: (String) -> Unit) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 6.dp)
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.85f))
+            .border(1.dp, palette.border.copy(alpha = 0.8f), shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = palette.textTertiary,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isBlank()) {
+                Text(text = "搜索歌曲...", color = palette.textTertiary, fontSize = 13.sp)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                cursorBrush = SolidColor(palette.accent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (value.isNotBlank()) {
+            IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "清空搜索内容",
+                    tint = palette.textTertiary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryDayHeader(label: String, count: Int) {
+    val palette = YanTheme.palette
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 14.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = palette.textSecondary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = "$count 首",
+            color = palette.textTertiary,
+            fontSize = 11.sp,
+        )
     }
 }
