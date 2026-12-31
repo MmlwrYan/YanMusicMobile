@@ -91,6 +91,7 @@ class MusicActivity : ComponentActivity() {
         enableEdgeToEdge()
         manager = (application as YanApplication).manager
         auth = (application as YanApplication).auth
+        manager.refreshSystemTheme()
         if (BuildConfig.DEBUG && savedInstanceState == null) {
             DebugFaults.configureFromIntent(intent)
             val dropAfterMs = intent?.getLongExtra(EXTRA_DEBUG_NETWORK_DROP_AFTER_MS, 0L) ?: 0L
@@ -122,6 +123,7 @@ class MusicActivity : ComponentActivity() {
             intent?.getBooleanExtra(EXTRA_EXPIRE_SESSION_PREVIEW, false) == true
         setContent {
             val darkTheme by manager.darkTheme.collectAsState()
+            val themeMode by manager.themeMode.collectAsState()
             val context = LocalContext.current
             var verificationEventId by remember { mutableStateOf(previewVerification) }
             var verificationTimeoutMs by remember { mutableStateOf(previewTimeoutMs) }
@@ -148,6 +150,7 @@ class MusicActivity : ComponentActivity() {
                 manager = manager,
                 auth = auth,
                 darkTheme = darkTheme,
+                themeMode = themeMode,
                 onImportLocal = { pickAudio.launch(arrayOf("audio/*")) },
                 phonePreview = BuildConfig.DEBUG && intent?.getBooleanExtra("phone_preview", false) == true,
                 notificationsEnabled = notificationsEnabled.value,
@@ -186,6 +189,7 @@ class MusicActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        manager.refreshSystemTheme()
         refreshNotificationState()
     }
 

@@ -1205,6 +1205,7 @@ fun MeScreen(
     state: PlayerSnapshot,
     library: LibrarySnapshot,
     darkTheme: Boolean,
+    themeMode: ThemeMode,
     horizontalPadding: androidx.compose.ui.unit.Dp,
     onImportLocal: () -> Unit,
     notificationsEnabled: Boolean,
@@ -1289,10 +1290,14 @@ fun MeScreen(
                 )
                 MeDivider()
                 MeActionRow(
-                    icon = if (darkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                    icon = when (themeMode) {
+                        ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                        ThemeMode.LIGHT -> Icons.Rounded.LightMode
+                        ThemeMode.DARK -> Icons.Rounded.DarkMode
+                    },
                     title = "主题",
-                    subtitle = if (darkTheme) "深色 · 点击切换" else "浅色 · 点击切换",
-                    onClick = { manager.toggleTheme() },
+                    subtitle = "${themeMode.label} · 点击切换",
+                    onClick = { manager.cycleThemeMode() },
                 )
                 MeDivider()
                 MeActionRow(

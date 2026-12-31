@@ -11,6 +11,9 @@ interface StateBackend {
     suspend fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int?)
     suspend fun savePosition(positionMs: Long)
     suspend fun saveTheme(darkTheme: Boolean)
+    suspend fun saveThemeMode(themeMode: ThemeMode) {
+        saveTheme(themeMode == ThemeMode.DARK)
+    }
     suspend fun saveQuality(quality: AudioQuality)
 }
 
@@ -124,6 +127,8 @@ class StateRepository(context: Context) : StateBackend {
 
     override suspend fun saveTheme(darkTheme: Boolean) = settings.saveTheme(darkTheme)
 
+    override suspend fun saveThemeMode(themeMode: ThemeMode) = settings.saveThemeMode(themeMode)
+
     override suspend fun saveQuality(quality: AudioQuality) = settings.saveQuality(quality)
 
     private suspend fun loadRoom(settingsSnapshot: StoredSettings): StoredState {
@@ -158,6 +163,7 @@ class StateRepository(context: Context) : StateBackend {
             mode = mode,
             quality = settingsSnapshot.quality,
             darkTheme = settingsSnapshot.darkTheme,
+            themeMode = settingsSnapshot.themeMode,
             forcedNextIndex = forcedNextIndex,
         )
     }
@@ -239,6 +245,7 @@ class StateRepository(context: Context) : StateBackend {
                 warnings = parsed.warnings,
                 fallback = parsed.copy(
                     warnings = parsed.warnings + "旧版本本地数据迁移失败，旧数据已保留并将在下次启动重试",
+                    themeMode = if (parsed.darkTheme) ThemeMode.DARK else ThemeMode.LIGHT,
                 ),
             )
         }

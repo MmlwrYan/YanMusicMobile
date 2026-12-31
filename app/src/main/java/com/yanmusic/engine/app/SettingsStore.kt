@@ -21,9 +21,25 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
     },
 )
 
+/** 桌面端 theme 的三种模式；默认 SYSTEM，与桌面 setting.ts 的 `theme: 'system'` 对齐。 */
+enum class ThemeMode(val label: String) {
+    SYSTEM("跟随系统"),
+    LIGHT("浅色"),
+    DARK("深色");
+
+    fun next(): ThemeMode = entries[(ordinal + 1) % entries.size]
+
+    fun resolve(systemDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemDark
+        LIGHT -> false
+        DARK -> true
+    }
+}
+
 data class StoredSettings(
     val quality: AudioQuality = AudioQuality.HIGH,
     val darkTheme: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val autoReceiveVip: Boolean = false,
 )
 
@@ -33,11 +49,21 @@ class SettingsStore(context: Context) {
 
     suspend fun load(): StoredSettings {
         val prefs = store.data.first()
+        val storedMode = prefs[KEY_THEME_MODE]?.let { name ->
+            ThemeMode.entries.firstOrNull { it.name == name }
+        }
+        // 旧版本只有 dark_theme 布尔值：已有值时保留为显式 light/dark；完全新装才跟随系统。
+        val themeMode = storedMode ?: when {
+            prefs.contains(KEY_DARK_THEME) ->
+                if (prefs[KEY_DARK_THEME] == true) ThemeMode.DARK else ThemeMode.LIGHT
+            else -> ThemeMode.SYSTEM
+        }
         return StoredSettings(
             quality = runCatching {
                 AudioQuality.valueOf(prefs[KEY_QUALITY] ?: AudioQuality.HIGH.name)
             }.getOrDefault(AudioQuality.HIGH),
-            darkTheme = prefs[KEY_DARK_THEME] ?: false,
+            darkTheme = themeMode == ThemeMode.DARK,
+            themeMode = themeMode,
             autoReceiveVip = prefs[KEY_AUTO_RECEIVE_VIP] ?: false,
         )
     }
@@ -45,6 +71,15 @@ class SettingsStore(context: Context) {
     suspend fun saveTheme(darkTheme: Boolean) {
         store.edit {
             it[KEY_DARK_THEME] = darkTheme
+            it[KEY_THEME_MODE] = if (darkTheme) ThemeMode.DARK.name else ThemeMode.LIGHT.name
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
+    suspend fun saveThemeMode(mode: ThemeMode) {
+        store.edit {
+            it[KEY_DARK_THEME] = mode == ThemeMode.DARK
+            it[KEY_THEME_MODE] = mode.name
             it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
         }
     }
@@ -67,6 +102,7 @@ class SettingsStore(context: Context) {
         store.edit {
             it[KEY_QUALITY] = quality.name
             it[KEY_DARK_THEME] = darkTheme
+            it[KEY_THEME_MODE] = if (darkTheme) ThemeMode.DARK.name else ThemeMode.LIGHT.name
             it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
         }
     }
@@ -75,6 +111,7 @@ class SettingsStore(context: Context) {
         const val SCHEMA_VERSION = 1
         private val KEY_QUALITY = stringPreferencesKey("quality")
         private val KEY_DARK_THEME = booleanPreferencesKey("dark_theme")
+        private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_AUTO_RECEIVE_VIP = booleanPreferencesKey("auto_receive_vip")
         private val KEY_SCHEMA_VERSION = intPreferencesKey("schema_version")
         private val settingsCorrupted = AtomicBoolean(false)

@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -72,6 +73,8 @@ class PlaybackManager(
 
     private val _darkTheme = MutableStateFlow(false)
     val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
+    private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
     private var playJob: kotlinx.coroutines.Job? = null
     private var generation = 0L
@@ -142,7 +145,8 @@ class PlaybackManager(
             quality = stored.quality,
         )
         _library.value = LibrarySnapshot(stored.favorites, stored.recent)
-        _darkTheme.value = stored.darkTheme
+        _themeMode.value = stored.themeMode
+        _darkTheme.value = stored.themeMode.resolve(isSystemDarkTheme())
         networkAvailable = networkMonitor.isOnline()
         _state.value = _state.value.copy(networkAvailable = networkAvailable)
         diagnostics.record(
@@ -504,11 +508,31 @@ class PlaybackManager(
 
     fun isFavorite(trackId: String): Boolean = _library.value.favorites.any { it.id == trackId }
 
-    fun toggleTheme() {
-        val dark = !_darkTheme.value
-        _darkTheme.value = dark
-        store.saveTheme(dark)
+    /** 系统主题变化（配置重建/onResume）时重新解析只有 SYSTEM 模式会受影响。 */
+    fun refreshSystemTheme() {
+        if (_themeMode.value == ThemeMode.SYSTEM) {
+            _darkTheme.value = isSystemDarkTheme()
+        }
     }
+
+    fun setThemeMode(mode: ThemeMode) {
+        _themeMode.value = mode
+        _darkTheme.value = mode.resolve(isSystemDarkTheme())
+        store.saveThemeMode(mode)
+    }
+
+    fun cycleThemeMode() {
+        setThemeMode(_themeMode.value.next())
+    }
+
+    /** 保留给旧调用点：把当前解析后的主题切到相反显式模式。 */
+    fun toggleTheme() {
+        setThemeMode(if (_darkTheme.value) ThemeMode.LIGHT else ThemeMode.DARK)
+    }
+
+    private fun isSystemDarkTheme(): Boolean =
+        (appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
 
     fun removeFromQueue(index: Int) {
         val snapshot = _state.value

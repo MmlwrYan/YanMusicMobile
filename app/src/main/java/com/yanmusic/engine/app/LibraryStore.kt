@@ -21,6 +21,7 @@ data class StoredState(
     val mode: PlayMode = PlayMode.LIST_LOOP,
     val quality: AudioQuality = AudioQuality.HIGH,
     val darkTheme: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val forcedNextIndex: Int? = null,
     val warnings: List<String> = emptyList(),
 )
@@ -92,6 +93,10 @@ class LibraryStore(
 
     fun saveTheme(darkTheme: Boolean) {
         enqueue { repository.saveTheme(darkTheme) }
+    }
+
+    fun saveThemeMode(themeMode: ThemeMode) {
+        enqueue { repository.saveThemeMode(themeMode) }
     }
 
     fun saveQuality(quality: AudioQuality) {
