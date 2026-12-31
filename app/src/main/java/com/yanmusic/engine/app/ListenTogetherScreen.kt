@@ -143,6 +143,7 @@ fun ListenTogetherScreen(
             state = state,
             room = activeRoom,
             session = session,
+            playerState = playerState,
             listen = listen,
             horizontalPadding = horizontalPadding,
             copiedRoomId = copiedRoomId,
@@ -209,7 +210,7 @@ private fun RoomsContent(
         }
         item(key = "togetherNotice") {
             Text(
-                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、心跳、离开/结束；聊天、点歌与本地音频同步尚未接入。",
+                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、心跳、离开/结束；歌单可手动本机播放（不参与房间同步），自动同步、聊天、点歌尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 17.sp,
@@ -466,6 +467,7 @@ private fun SessionContent(
     state: ListenTogetherUiState,
     room: ListenTogetherRoom,
     session: KugouSession,
+    playerState: PlayerSnapshot,
     listen: ListenTogetherManager,
     horizontalPadding: Dp,
     copiedRoomId: Boolean,
@@ -710,7 +712,20 @@ private fun SessionContent(
                 items = state.roomSongs,
                 key = { song -> "togetherSong:${song.track.id}" },
             ) { song ->
-                ListenTogetherSongRow(song)
+                ListenTogetherSongRow(
+                    song = song,
+                    current = playerState.current?.id == song.track.id,
+                    onPlay = { listen.playRoomSong(song) },
+                )
+            }
+            item(key = "togetherPlaylistNote") {
+                Text(
+                    text = "“本机播放”只在本机从该歌曲开头播放整份已加载歌单，不跟随房间进度，也不会向房间回传播放/暂停/进度/切歌；房间播放状态卡仍为只读。",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
             }
         }
         item(key = "togetherMembersTitle") {
@@ -738,7 +753,7 @@ private fun SessionContent(
         }
         item(key = "togetherSessionNote") {
             Text(
-                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单、成员与远端播放状态刷新、心跳、离开/结束；聊天、点歌与本地音频同步（播放/切歌/进度/暂停控制）尚未接入。",
+                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单本机手动播放、成员与远端播放状态刷新、心跳、离开/结束；自动同步、房间控制回传、聊天与点歌尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
@@ -749,7 +764,11 @@ private fun SessionContent(
 }
 
 @Composable
-private fun ListenTogetherSongRow(song: ListenTogetherSong) {
+private fun ListenTogetherSongRow(
+    song: ListenTogetherSong,
+    current: Boolean,
+    onPlay: () -> Unit,
+) {
     val palette = YanTheme.palette
     val track = song.track
     Row(
@@ -782,6 +801,16 @@ private fun ListenTogetherSongRow(song: ListenTogetherSong) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 1.dp),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        if (current) {
+            Text("当前本机曲目", color = palette.accent, fontSize = 11.sp)
+        } else {
+            YanPillButton(
+                text = "本机播放",
+                filled = false,
+                onClick = onPlay,
             )
         }
     }
@@ -971,7 +1000,7 @@ private fun CreateRoomDialog(
                     modifier = Modifier.padding(top = 12.dp),
                 )
                 Text(
-                    text = "说明：房间歌单可查看，但本地播放、同步控制、聊天与点歌尚未接入；当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
+                    text = "说明：房间歌单可在本机手动播放，但自动同步、房间控制回传、聊天与点歌尚未接入；当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,

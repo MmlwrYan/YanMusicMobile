@@ -503,4 +503,29 @@ class ListenTogetherProtocolTest {
         assertEquals("std1", syncSongs.single().track.hash)
         assertNull(ListenTogetherProtocol.parseSong(JSONObject("""{"songname":"x"}"""), "room-9"))
     }
+
+    @Test
+    fun roomTrackIdRoundTripsAndPrivateSourcesAreRejected() {
+        val id = ListenTogetherProtocol.roomTrackId("room-9", "M1", "G1")
+        assertEquals("room:room-9:M1:G1", id)
+        val source = ListenTogetherProtocol.roomSourceFromTrackId(id)
+        assertNotNull(source)
+        assertEquals("room-9", source.roomId)
+        assertEquals("M1", source.mixSongId)
+        assertEquals("G1", source.roomHash)
+
+        assertNull(ListenTogetherProtocol.roomSourceFromTrackId("room:room-9:M1"))
+        assertNull(ListenTogetherProtocol.roomSourceFromTrackId("cloud:room-9:M1:G1"))
+        assertNull(ListenTogetherProtocol.roomSourceFromTrackId("room::M1:G1"))
+        assertNull(ListenTogetherProtocol.roomSourceFromTrackId("room:room-9:M1:"))
+        assertNull(ListenTogetherProtocol.roomSourceFromTrackId(null))
+
+        assertTrue(ListenTogetherProtocol.isPrivateKugouAudioUrl("https://cdn.test/a.kgs?x=1"))
+        assertTrue(ListenTogetherProtocol.isPrivateKugouAudioUrl("https://cdn.test/a.kgm"))
+        assertTrue(ListenTogetherProtocol.isPrivateKugouAudioUrl("https://cdn.test/a.kgma"))
+        assertTrue(ListenTogetherProtocol.isPrivateKugouAudioUrl("https://cdn.test/a.kgg"))
+        assertTrue(ListenTogetherProtocol.isPrivateKugouAudioUrl("HTTPS://CDN.TEST/A.VPR"))
+        assertFalse(ListenTogetherProtocol.isPrivateKugouAudioUrl("https://cdn.test/a.flac"))
+        assertFalse(ListenTogetherProtocol.isPrivateKugouAudioUrl("https://cdn.test/song.mp3"))
+    }
 }

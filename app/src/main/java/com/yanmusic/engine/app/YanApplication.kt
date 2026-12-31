@@ -29,7 +29,7 @@ class YanApplication : Application() {
         favorites = FavoritesManager(auth)
         artist = ArtistManager(auth, favorites = favorites)
         cloud = CloudManager(auth)
-        listenTogether = ListenTogetherManager(auth)
+        listenTogether = ListenTogetherManager(auth, playback = manager)
         auth.onSessionChanged = {
             manager.onAccountChanged()
             listenTogether.onSession(auth.sessionSnapshot()?.userId)

@@ -52,6 +52,7 @@ data class ListenTogetherUiState(
 class ListenTogetherManager(
     private val auth: AuthManager,
     private val client: KugouClient = KugouClient(),
+    private val playback: PlaybackManager? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(ListenTogetherUiState())
@@ -484,6 +485,24 @@ class ListenTogetherManager(
 
     fun clearErrors() {
         _state.update { it.copy(roomsError = null, sessionError = null) }
+    }
+
+    /**
+     * 本机播放房间歌单中的一首歌（只走房间授权取链，从 0 开始播放整份已加载歌单）。
+     * 这是显式的手动试听：不会把播放/暂停/进度/切歌回传房间，也不会自动跟随远端播放；
+     * 房间同步控制仍需后续实现，界面文案明确标注。
+     */
+    fun playRoomSong(song: ListenTogetherSong) {
+        val target = playback
+        if (target == null) {
+            _state.update { it.copy(playlistError = "播放器暂不可用，无法播放房间歌曲") }
+            return
+        }
+        val songs = _state.value.roomSongs
+        val index = songs.indexOfFirst { it.track.id == song.track.id }
+        if (index < 0) return
+        target.playQueue(songs.map { it.track }, index)
+        _state.update { it.copy(message = "已在本机播放房间歌曲（不参与房间同步）") }
     }
 
     private suspend fun enterRoom(

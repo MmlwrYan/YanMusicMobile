@@ -85,6 +85,12 @@ data class ListenTogetherSong(
     val roomMixSongId: String = "",
 )
 
+data class ListenTogetherRoomSource(
+    val roomId: String,
+    val mixSongId: String,
+    val roomHash: String,
+)
+
 /**
  * 一起听（众乐房 roomType=0）协议：对齐桌面 `api/listenTogether.ts`、
  * `server/module/listen_together_{room,music}.js` 与 `utils/listenTogether.ts`。
@@ -892,6 +898,23 @@ object ListenTogetherProtocol {
     /** 房间源曲目 id：`room:<roomId>:<mixSongId>:<roomHash>`（均为数字/十六进制，无冒号）。 */
     fun roomTrackId(roomId: String, mixSongId: String, roomHash: String): String =
         "room:$roomId:$mixSongId:$roomHash"
+
+    fun roomSourceFromTrackId(trackId: String?): ListenTogetherRoomSource? {
+        val parts = trackId?.split(":", limit = 4) ?: return null
+        if (parts.size != 4 || parts[0] != "room") return null
+        if (parts[1].isBlank() || parts[3].isBlank()) return null
+        return ListenTogetherRoomSource(
+            roomId = parts[1],
+            mixSongId = parts[2],
+            roomHash = parts[3],
+        )
+    }
+
+    /** 桌面会跳过 KGS/KGM/KGMA/KGG/VPR 私有加密源；Android 直接按不可播放处理。 */
+    fun isPrivateKugouAudioUrl(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        return listOf(".kgs", ".kgm", ".kgma", ".kgg", ".vpr").any { path.endsWith(it) }
+    }
 
     private fun arrayHasSongObjects(array: JSONArray): Boolean {
         for (index in 0 until array.length()) {

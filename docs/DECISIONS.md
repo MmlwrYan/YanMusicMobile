@@ -2162,3 +2162,55 @@ ADR-034/035 有房间协议、状态机与只读远端播放状态，但没有�
 - 真实上游 `music_fetch_list` / 同步响应字段未用真实账号验证（仅合成夹具）；WSA 真机与
   页面/歌单长列表/加载更多视觉未验证。未在 WSA 验证（窗口仍被外部占用）；不改变版本号，
   v0.7.0 发布物保持不变。
+
+## ADR-038：一起听房间歌曲取链与本机手动播放（2026-12-31，实施中；自动同步未接入）
+
+### 背景
+
+ADR-037 能解析和展示房间歌单，但不能播放。桌面端对房间歌曲使用单独的
+`music_reqcmd`（`/youth/v1/genting/music_reqcmd`）授权播放地址接口，并以
+`originalHash`（genting hash）作为房间播放 hash；普通 `/song_url` 不适用于 genting 授权源。
+本轮把 `room:` 源接入 Android 取链并允许用户从房间歌单手动本机播放，不实现自动跟随或
+控制回传。
+
+### 决定
+
+1. `ListenTogetherProtocol` 新增 `ListenTogetherRoomSource(roomId, mixSongId, roomHash)`、
+   `roomSourceFromTrackId`（解析 `room:<roomId>:<mix>:<hash>`，roomId/hash 为空、非 room 前缀返回
+   null）、`isPrivateKugouAudioUrl`（路径去掉 query/fragment 后判断 .kgs/.kgm/.kgma/.kgg/.vpr，
+   大小写不敏感）。
+2. `KugouClient.resolve` 在云盘/普通歌曲分支前识别 `room:` 曲目：
+   - 要求设备已注册（`dfid`）、已登录会话，否则抛出明确的不可用错误；不回退普通取链、
+     不匿名绕过权益；
+   - 调用 `listenTogetherPlaybackUrl(device, session, roomId, ListenTogetherAudioRef(roomHash,
+     mixSongId))`（即 `music_reqcmd`，query page_id/ppage_id、body userid/token/roomid/audio）；
+   - 地址为空由协议方法报错；地址为 KGS/KGM/KGMA/KGG/VPR 私有加密源时抛“房间歌曲返回了私有
+     加密音源，移动端暂不支持播放”，不把它交给 libmpv；
+   - 真实地址按扩展名近似音质（flac→无损，其余标准）、bitRate=0、contentType 按扩展名，
+     `isTrialHint=false`，形式与云盘源一致。
+3. `ListenTogetherManager` 构造新增可选 `playback: PlaybackManager?`（YanApplication 传入
+   应用级播放器）；新增 `playRoomSong(song)`：仅当播放器可用且歌曲在当前已加载房间歌单
+   时，以整个 `roomSongs.map { track }` 作为本机队列、从该曲目索引调用
+   `playback.playQueue`，并提示“已在本机播放房间歌曲（不参与房间同步）”；找不到返回，
+   播放器缺失显示错误。**不改变房间远端状态、不调用 switch_song/player_operation**。
+4. `ListenTogetherScreen` 房间歌单每行新增“本机播放”按钮（当前本机曲目显示“当前本机曲目”
+   不再重复播放），并明确说明：只在本机从该曲目开头播放已加载歌单、不跟随房间进度、不回传
+   播放/暂停/进度/切歌，房间播放状态卡仍为只读。页首/页尾/创建弹窗文案同步为“歌单可手动
+   本机播放（不参与同步），自动同步/控制回传/聊天/点歌未接入”。
+5. 新增测试 1 例：room 曲目 id 编码/解析往返、非法 id 返回 null、私有源扩展名拒绝与非私有
+   扩展名通过。完整单测 162 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- 现在从房间歌单点击“本机播放”可通过房间授权源在本机取出真实地址并交给 PlaybackManager
+  播放（若上游返回可播放的 http(s) 音频 URL）。这仍是**手动试听**：从歌曲开头播放整份
+  已加载歌单（第一页最多 50 首），不会按房间远端进度 seek、不会跟随远端暂停/播放/切歌、
+  不会把本机操作回传房间；房间播放状态仍只读。自动“跟随房间播放”与房间控制未实现。
+- 手动播放会占用本机播放器队列；之后用户切歌/暂停/seek 只影响本机，不会改变房间状态，
+  可能与其他成员听到的内容不一致。没有房间模式下的 PlayerScreen 控制拦截或防回路逻辑。
+- 取链使用房间歌单第一页 50 首；无自动队列续页；room 源不支持音质选择（按 URL 扩展名
+  近似，无 320/FLAC 选择、bitRate=0）；私有源直接拒绝，不做 KGS/KGM 解密或回退；未用真实
+  账号/上游验证 `music_reqcmd` 的响应与可播放性；没有 WSA/真机验证。
+- 仍未实现：自动同步（远端→本机）、控制回传（本机→房间）、播放器事件防抖/grace、歌单
+  分页/最近队列、点歌/聊天/发现/频道搜索/房间历史/自习室、成员管理；未改变桌面完整
+  元数据補全与文件名拆分、canplay/genting 判断的简化差异。不改变版本号，v0.7.0 保持。

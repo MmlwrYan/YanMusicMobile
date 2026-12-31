@@ -139,6 +139,41 @@ class KugouClient(
         device: KugouDevice? = null,
         session: KugouSession? = null,
     ): StreamLease = withContext(Dispatchers.IO) {
+        ListenTogetherProtocol.roomSourceFromTrackId(track.id)?.let { source ->
+            if (device?.readyForSongUrl != true) {
+                throw KugouException(
+                    "设备标识尚未注册，暂时无法获取一起听播放地址",
+                    PlaybackErrorKind.UPSTREAM_UNAVAILABLE,
+                )
+            }
+            if (session == null) {
+                throw KugouException(
+                    "请先登录后播放一起听房间歌曲",
+                    PlaybackErrorKind.UPSTREAM_UNAVAILABLE,
+                )
+            }
+            val url = listenTogetherPlaybackUrl(
+                device = device,
+                session = session,
+                roomId = source.roomId,
+                audio = ListenTogetherAudioRef(source.roomHash, source.mixSongId),
+            )
+            if (ListenTogetherProtocol.isPrivateKugouAudioUrl(url)) {
+                throw KugouException(
+                    "房间歌曲返回了私有加密音源，移动端暂不支持播放",
+                    PlaybackErrorKind.UPSTREAM_UNAVAILABLE,
+                )
+            }
+            val path = runCatching { url.toHttpUrl().encodedPath }.getOrDefault("").lowercase()
+            val ext = path.substringAfterLast('.', "")
+            return@withContext StreamLease(
+                url = url,
+                quality = if (ext == "flac") AudioQuality.LOSSLESS else AudioQuality.STANDARD,
+                bitRate = 0,
+                contentType = contentTypeFor(ext.ifBlank { "mp3" }),
+                isTrialHint = false,
+            )
+        }
         if (track.id.startsWith("cloud:")) {
             if (track.hash.isBlank()) {
                 throw KugouException("云盘歌曲缺少播放 hash，无法播放", PlaybackErrorKind.UPSTREAM_PROTOCOL)
