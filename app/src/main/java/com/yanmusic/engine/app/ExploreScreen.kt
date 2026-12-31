@@ -43,12 +43,33 @@ fun ExploreScreen(
     horizontalPadding: Dp,
     columns: Int,
     onOpenPlayer: () -> Unit,
+    authState: AuthUiState,
+    onOpenAlbum: (PurchasedAlbum) -> Unit,
+    onCloseAlbum: () -> Unit,
+    onLoadMoreAlbumSongs: () -> Unit,
 ) {
     val palette = YanTheme.palette
     val ui by explore.state.collectAsState()
     var tab by rememberSaveable { mutableStateOf(0) }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
     TrackActionDialog(track = actionTrack, manager = manager, onDismiss = { actionTrack = null })
+
+    val openedAlbum = authState.albumDetail.album
+    if (openedAlbum != null) {
+        PurchasedAlbumDetail(
+            album = openedAlbum,
+            detail = authState.albumDetail,
+            state = state,
+            manager = manager,
+            horizontalPadding = horizontalPadding,
+            onBack = onCloseAlbum,
+            onOpenPlayer = onOpenPlayer,
+            onRetryAlbum = onOpenAlbum,
+            onLoadMore = onLoadMoreAlbumSongs,
+            onMore = { actionTrack = it },
+        )
+        return
+    }
 
     LaunchedEffect(tab) {
         when (tab) {
@@ -112,6 +133,16 @@ fun ExploreScreen(
                     ui = ui,
                     explore = explore,
                     columns = columns,
+                    onOpenAlbum = { album ->
+                        onOpenAlbum(
+                            PurchasedAlbum(
+                                id = album.id,
+                                name = album.name,
+                                artist = album.artist,
+                                coverUrl = album.coverUrl,
+                            ),
+                        )
+                    },
                 )
                 3 -> ExploreNewSongsTab(
                     state = ui.newSongs,
@@ -390,6 +421,7 @@ private fun ExploreAlbumsTab(
     ui: ExploreUiState,
     explore: ExploreManager,
     columns: Int,
+    onOpenAlbum: (ExploreAlbum) -> Unit,
 ) {
     val palette = YanTheme.palette
     val state = ui.albums
@@ -444,7 +476,11 @@ private fun ExploreAlbumsTab(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 row.forEach { album ->
-                    ExploreAlbumCard(album = album, modifier = Modifier.weight(1f))
+                    ExploreAlbumCard(
+                        album = album,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onOpenAlbum(album) },
+                    )
                 }
                 repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -464,9 +500,13 @@ private fun ExploreAlbumsTab(
 }
 
 @Composable
-private fun ExploreAlbumCard(album: ExploreAlbum, modifier: Modifier = Modifier) {
+private fun ExploreAlbumCard(
+    album: ExploreAlbum,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit = {},
+) {
     val palette = YanTheme.palette
-    Column(modifier = modifier) {
+    Column(modifier = modifier.clickable(onClick = onClick)) {
         CoverArt(
             url = album.coverUrl,
             title = album.name,

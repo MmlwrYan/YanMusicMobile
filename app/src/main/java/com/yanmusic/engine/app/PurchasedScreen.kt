@@ -557,7 +557,7 @@ private fun PurchasedEmptyState(title: String, subtitle: String, icon: androidx.
 }
 
 @Composable
-private fun PurchasedAlbumDetail(
+internal fun PurchasedAlbumDetail(
     album: PurchasedAlbum,
     detail: AlbumDetailUiState,
     state: PlayerSnapshot,

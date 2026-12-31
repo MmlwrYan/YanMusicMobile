@@ -1008,3 +1008,39 @@ ADR-015 记录了用户“在下个版本把 YanMusic 的图标移入”的要�
   Android 13 主题图标的显示；`artifacts/icon-preview.png` 只是源资源预览，不是设备截图。
 - 启动画面没有单独的品牌页，Android 12+ 系统启动画面会使用启动图标；未另建 SplashScreen。
 - 本轮未提升 versionCode/versionName，不发布 v0.8.0；v0.7.0 发布物保持不变。
+
+## ADR-018：探索发现“新碟上架”接入专辑详情与播放（2026-12-31，实施中）
+
+### 背景
+
+ADR-014 的探索发现页把新碟上架做成只读封面网格（因为专辑详情尚未移植）。ADR-013 之后已有
+`AlbumSongsProtocol`、`KugouClient.albumSongs` 与 `AuthManager.albumDetail` 的专辑歌曲
+加载/分页/重试状态；本轮把探索发现的专辑卡接到同一详情能力，避免再维护第二套专辑歌曲链路。
+
+### 决定
+
+1. 将已购音乐使用的 `PurchasedAlbumDetail` 从 private 改为 internal，继续由
+   `AuthUiState.albumDetail` 驱动；探索发现的 `ExploreAlbum` 打开时转换为 `PurchasedAlbum`
+   （相同 id/name/artist/coverUrl）并调用 `AuthManager.openAlbum`。
+2. `ExploreScreen` 接收 `authState` 与 `onOpenAlbum/onCloseAlbum/onLoadMoreAlbumSongs`；当
+   `authState.albumDetail.album != null` 时优先渲染共享的专辑详情（返回、封面/歌手/歌曲数、
+   播放全部、歌曲列表、单曲菜单、从该曲目播放、加载/空/错误重试/加载更多）。
+3. 新碟封面卡改为可点击；探索发现的系统返回键在 `MusicApp` 中先关闭打开的专辑详情
+   （`auth.closeAlbum()`），再回退到歌单详情/页签/我的乐库等既有层级。
+4. 不新增上游协议；沿用 Android 签名 `/v1/album_audio/lite` 与既有解析测试。完整单测仍为
+   111 例（无新增协议），Debug 构建成功。
+
+### 未选择的方案与原因
+
+- **为探索发现单独再写一份专辑详情状态**：重复代码与两套分页/失效语义；共享
+  AuthManager.albumDetail 即可，已购页与探索页不会同时打开。
+- **打开专辑时要求登录**：新碟曲目属于公开浏览；`albumSongs` 支持匿名设备请求，登录时带
+  会话以获取账号权益；未登录不伪造不可见曲目。
+- **歌手/发行信息完整页面**：需要额外详情接口与 UI，留给后续；本次只补新碟详情。
+
+### 后果与限制
+
+- 新碟专辑详情未在 WSA 目视/交互验证，也未用真实上游验证专辑 ID 对应的歌曲响应；专辑
+  收藏/加入播放列表、完整发行信息仍未实现。
+- 探索发现的歌手卡仍是只读（歌手详情/歌曲/关注未移植）；歌单分类筛选尚未实现。
+- 不改版本号、不发布 v0.8.0；v0.7.0 发布物保持不变。

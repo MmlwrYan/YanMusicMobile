@@ -136,13 +136,14 @@ fun MusicApp(
         BackHandler(
             enabled = !showLogin && (
                 showPlayer || showPurchased || tab != MusicTab.Home || catalog.openedPlaylist != null ||
-                    (tab == MusicTab.Library && libraryPage != "hub")
+                    (tab == MusicTab.Library && libraryPage != "hub") || authState.albumDetail.album != null
                 ),
         ) {
             when {
                 showPlayer -> showPlayer = false
                 showPurchased -> showPurchased = false
                 tab == MusicTab.Library && libraryPage != "hub" -> libraryPage = "hub"
+                authState.albumDetail.album != null -> auth.closeAlbum()
                 catalog.openedPlaylist != null -> catalog.closePlaylist()
                 else -> tab = MusicTab.Home
             }
@@ -373,6 +374,10 @@ private fun RegularShell(
                                     horizontalPadding = horizontal,
                                     columns = columns,
                                     onOpenPlayer = onOpenPlayer,
+                                    authState = authState,
+                                    onOpenAlbum = onOpenAlbum,
+                                    onCloseAlbum = onCloseAlbum,
+                                    onLoadMoreAlbumSongs = onLoadMoreAlbumSongs,
                                 )
                                 MusicTab.Search -> SearchScreen(
                                     catalog = catalog,
