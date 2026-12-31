@@ -101,6 +101,10 @@ class PlaybackManager(
     private var prefetchedLease: StreamLease? = null
     private var prefetchedAtMs = 0L
     private var queueVersion = 0L
+    private var fmActive = false
+    private var fmFetching = false
+    private var fmSession = 0L
+    private var fmLoader: (suspend (Track?) -> List<Track>)? = null
     private var networkAvailable = true
     private var waitingForNetwork = false
     private var offlineSinceMs = 0L
@@ -230,6 +234,10 @@ class PlaybackManager(
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
+        fmSession++
+        fmActive = false
+        fmFetching = false
+        fmLoader = null
         val index = startIndex.coerceIn(0, tracks.lastIndex)
         val track = tracks[index]
         forcedNextIndex = null
@@ -263,6 +271,24 @@ class PlaybackManager(
         persist()
         loadCurrent(0L, skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
     }
+
+    /**
+     * 开始私人 FM 会话：以当前推荐作为队列，队列末尾自动/手动下一首时调用 loader 续接。
+     * 普通 playQueue 会立即结束 FM 会话，其他播放行为保持原样。
+     */
+    fun startFm(
+        tracks: List<Track>,
+        loader: (suspend (Track?) -> List<Track>)? = null,
+    ) {
+        if (tracks.isEmpty()) return
+        playQueue(tracks, 0)
+        fmSession++
+        fmActive = true
+        fmFetching = false
+        fmLoader = loader
+    }
+
+    fun isFmActive(): Boolean = fmActive
 
     /**
      * 从队列面板跳到指定曲目，保留队列顺序、随机历史与仍然有效的最多一个“下一首播放”标记。
@@ -659,6 +685,10 @@ class PlaybackManager(
     }
 
     fun stopPlayback() {
+        fmSession++
+        fmActive = false
+        fmFetching = false
+        fmLoader = null
         abandonAudioFocus()
         playJob?.cancel()
         cancelRetryJobs()
@@ -703,6 +733,14 @@ class PlaybackManager(
     private fun advance(forward: Boolean, auto: Boolean) {
         val snapshot = _state.value
         if (snapshot.queue.isEmpty()) return
+        if (fmActive && forward) {
+            if (snapshot.currentIndex >= snapshot.queue.lastIndex) {
+                fetchMoreFm(auto)
+            } else {
+                switchTo(snapshot.currentIndex + 1, skipOnFailure = auto, resetFailureBudget = !auto)
+            }
+            return
+        }
         if (auto && snapshot.mode == PlayMode.SINGLE_LOOP) {
             loadCurrent(0L, skipOnFailure = true, resetRetryBudget = true, resetFailureBudget = false)
             return
@@ -732,6 +770,15 @@ class PlaybackManager(
 
     private fun advanceAfterFailure() {
         val snapshot = _state.value
+        if (fmActive) {
+            val next = snapshot.currentIndex + 1
+            if (next in snapshot.queue.indices) {
+                switchTo(next, skipOnFailure = true, resetFailureBudget = false)
+            } else {
+                fetchMoreFm(auto = true)
+            }
+            return
+        }
         if (snapshot.queue.size <= 1 || snapshot.mode == PlayMode.SINGLE_LOOP) {
             stopAfterFailure()
             return
@@ -754,6 +801,60 @@ class PlaybackManager(
             next
         }
         switchTo(index, skipOnFailure = true, resetFailureBudget = false)
+    }
+
+    /** 只在 FM 会话处于队列末尾时调用；返回的新曲目去重追加后继续播放。 */
+    private fun fetchMoreFm(auto: Boolean) {
+        if (fmFetching) return
+        val loader = fmLoader
+        if (loader == null) {
+            if (auto) settleFmEnd()
+            emit("私人 FM 暂时没有更多推荐")
+            return
+        }
+        val session = fmSession
+        val anchor = _state.value.current
+        val anchorIndex = _state.value.currentIndex
+        fmFetching = true
+        scope.launch {
+            try {
+                val more = loader(anchor)
+                if (session != fmSession || !fmActive) return@launch
+                val snapshot = _state.value
+                val fresh = PersonalFmQueue.fresh(more, snapshot.queue)
+                if (fresh.isEmpty()) {
+                    if (auto) settleFmEnd()
+                    emit("私人 FM 暂时没有更多推荐")
+                    return@launch
+                }
+                val appendIndex = snapshot.queue.size
+                _state.update { it.copy(queue = it.queue + fresh) }
+                queueVersion++
+                persist()
+                if (session == fmSession && fmActive && _state.value.currentIndex == anchorIndex) {
+                    switchTo(appendIndex, skipOnFailure = auto, resetFailureBudget = !auto)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (session == fmSession && fmActive) {
+                    if (auto) settleFmEnd()
+                    emit("私人 FM 获取下一批推荐失败，请稍后重试")
+                }
+            } finally {
+                if (session == fmSession) fmFetching = false
+            }
+        }
+    }
+
+    private fun settleFmEnd() {
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                isBuffering = false,
+                isPaused = it.current != null,
+            )
+        }
     }
 
     private fun switchTo(index: Int, skipOnFailure: Boolean, resetFailureBudget: Boolean) {
@@ -1904,7 +2005,7 @@ class PlaybackManager(
         consecutiveFailures = 0
         retryCountForCurrent = 0
         _state.update { it.copy(isPlaying = false, isPaused = false, isBuffering = true) }
-        if (snapshot.mode == PlayMode.SINGLE_LOOP) {
+        if (snapshot.mode == PlayMode.SINGLE_LOOP && !fmActive) {
             loadCurrent(0L, skipOnFailure = true, resetRetryBudget = true, resetFailureBudget = false)
         } else {
             advance(forward = true, auto = true)

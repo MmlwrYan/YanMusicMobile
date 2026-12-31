@@ -49,6 +49,7 @@ fun LibraryHubScreen(
     onOpenFavorites: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenPurchased: () -> Unit,
+    onOpenFm: () -> Unit,
 ) {
     val palette = YanTheme.palette
     LazyColumn(
@@ -89,6 +90,13 @@ fun LibraryHubScreen(
                     title = "我最喜爱",
                     subtitle = "${library.favorites.size} 首歌曲",
                     onClick = onOpenFavorites,
+                )
+                LibraryHubDivider()
+                LibraryHubRow(
+                    icon = Icons.Rounded.Radio,
+                    title = "私人 FM",
+                    subtitle = "猜你喜欢与实时推荐（需登录）",
+                    onClick = onOpenFm,
                 )
                 LibraryHubDivider()
                 LibraryHubRow(

@@ -9,12 +9,15 @@ class YanApplication : Application() {
         private set
     lateinit var explore: ExploreManager
         private set
+    lateinit var fm: PersonalFmController
+        private set
 
     override fun onCreate() {
         super.onCreate()
         auth = AuthManager(this)
         manager = PlaybackManager(this, auth)
         explore = ExploreManager(this, auth)
+        fm = PersonalFmController(auth, manager)
         auth.onSessionChanged = {
             manager.onAccountChanged()
         }

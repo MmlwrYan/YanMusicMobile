@@ -760,6 +760,65 @@ class KugouClient(
         }
     }
 
+    /**
+     * 私人 FM：桌面 `/personal/fm` 对应的上游 `/v2/personal_recommend`。
+     * 需要登录会话；反馈（action=garbage）与下一批推荐共用本接口。
+     */
+    suspend fun personalFm(
+        device: KugouDevice,
+        session: KugouSession,
+        mode: String = "normal",
+        songPoolId: Int = 0,
+        action: String = "play",
+        hash: String? = null,
+        songId: String? = null,
+        playtime: Long = 0L,
+        isOverplay: Boolean = false,
+        remainSongCount: Int = 0,
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val dateTime = System.currentTimeMillis()
+        val body = JSONObject().apply {
+            put("appid", KugouProtocol.APP_ID)
+            put("clienttime", dateTime)
+            put("mid", device.mid)
+            put("action", action)
+            put("recommend_source_locked", 0)
+            put("song_pool_id", songPoolId)
+            put("callerid", 0)
+            put("m_type", 1)
+            put("platform", "ios")
+            put("area_code", 1)
+            put("remain_songcnt", remainSongCount)
+            put("clientver", KugouProtocol.CLIENT_VER)
+            put("is_overplay", if (isOverplay) 1 else 0)
+            put("mode", mode)
+            put("fakem", "ca981cfc583a4c37f28d2d49000013c16a0a")
+            put("key", KugouProtocol.signParamsKey(dateTime.toString()))
+            put("userid", session.userId)
+            put("kguid", session.userId)
+            put("token", session.token)
+            if (session.vipType != 0) put("vip_type", session.vipType)
+            if (!hash.isNullOrBlank()) put("hash", hash)
+            if (!songId.isNullOrBlank()) put("songid", songId)
+            put("playtime", playtime.coerceAtLeast(0L))
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v2/personal_recommend",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = dateTime,
+            extraHeaders = mapOf("x-router" to "persnfm.service.kugou.com"),
+        )
+        val root = JSONObject(response.body)
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        if (root.has("status") && root.optInt("status", 0) != 1) {
+            throw KugouException(loginErrorMessage(root, "私人 FM 加载失败，请稍后重试"))
+        }
+        PersonalFmProtocol.parse(root)
+    }
+
     suspend fun registerDevice(device: KugouDevice, session: KugouSession? = null): String =
         withContext(Dispatchers.IO) {
             val now = nowSeconds()

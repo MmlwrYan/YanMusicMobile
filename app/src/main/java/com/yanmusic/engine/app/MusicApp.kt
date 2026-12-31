@@ -78,6 +78,7 @@ fun MusicApp(
     manager: PlaybackManager,
     auth: AuthManager,
     explore: ExploreManager,
+    fm: PersonalFmController,
     darkTheme: Boolean,
     themeMode: ThemeMode,
     catalog: CatalogViewModel = viewModel(),
@@ -177,6 +178,7 @@ fun MusicApp(
                                 library = library,
                                 manager = manager,
                                 explore = explore,
+                                fm = fm,
                                 catalog = catalog,
                                 tab = tab,
                                 onSelectTab = { selected ->
@@ -277,6 +279,7 @@ private fun RegularShell(
     library: LibrarySnapshot,
     manager: PlaybackManager,
     explore: ExploreManager,
+    fm: PersonalFmController,
     catalog: CatalogViewModel,
     tab: MusicTab,
     onSelectTab: (MusicTab) -> Unit,
@@ -378,6 +381,16 @@ private fun RegularShell(
                                     onOpenPlayer = onOpenPlayer,
                                 )
                                 MusicTab.Library -> when (libraryPage) {
+                                    "fm" -> PersonalFmScreen(
+                                        fm = fm,
+                                        authState = authState,
+                                        playerState = state,
+                                        playback = manager,
+                                        horizontalPadding = horizontal,
+                                        onOpenPlayer = onOpenPlayer,
+                                        onLogin = onLogin,
+                                        onBack = { onOpenLibraryPage("hub") },
+                                    )
                                     "favorites" -> FavoritesScreen(
                                         library = library,
                                         state = state,
@@ -402,6 +415,7 @@ private fun RegularShell(
                                         onOpenFavorites = { onOpenLibraryPage("favorites") },
                                         onOpenHistory = { onOpenLibraryPage("history") },
                                         onOpenPurchased = onOpenPurchased,
+                                        onOpenFm = { onOpenLibraryPage("fm") },
                                     )
                                 }
                                 MusicTab.Me -> MeScreen(

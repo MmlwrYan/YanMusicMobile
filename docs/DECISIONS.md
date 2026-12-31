@@ -892,3 +892,63 @@ SVG 内容为白底圆角方块、浅蓝装饰波纹、深色“Yan”与蓝色�
 - 自适应图标前景/背景拆分、圆形遮罩裁切和 monochrome 主题图标可能需要对官方源图做缩放
   派生，具体切图尚未生成；不得为此改动官方源文件本身。
 - 本轮未在 WSA 目视验证（窗口仍被外部占用），切图完成后需补充启动器截图。
+
+## ADR-016：私人 FM 的登录推荐、动态队列续接与不喜欢反馈（2026-12-31，实施中）
+
+### 背景
+
+桌面 `PersonalFm.vue` 属于“发现音乐”的“我的乐库”分区：未登录显示“登录后查看私人 FM”，
+登录后由 `usePlaylistStore` 通过 `/personal/fm`（上游 `/v2/personal_recommend`）取真实推荐，
+支持红心/小众/速览模式与口味/风格/探索歌池；页面有播放/暂停、不喜欢（发送 `action=garbage`
+反馈并跳过）以及当前推荐唱片。桌面播放队列是动态的，队列末尾继续取下一批推荐；此前移动端
+没有私人 FM 与对应队列能力。
+
+### 决定
+
+1. `KugouClient.personalFm` 复用 Android 签名 POST 调用 `/v2/personal_recommend`（
+   `x-router: persnfm.service.kugou.com`），请求体对齐桌面 `personal_fm.js`：appid、
+   clienttime（毫秒）、mid、action、recommend_source_locked、song_pool_id、callerid、m_type、
+   platform=ios、area_code、remain_songcnt、clientver、is_overplay、mode、fakem、
+   `key = KugouProtocol.signParamsKey(dateTime)`，以及会话的 userid/kguid/token/vip_type；
+   可选 hash/songid/playtime。20018 按登录失效处理，status 非 1 抛错。使用当前 Android
+   appid/clientver，桌面服务端的 appid 1005 只是上游对照，不复制其服务端配置。
+2. `PersonalFmProtocol.parse` 复用 `ExploreProtocol` 的 mapTopSong 同字段解析
+   （data.song_list/info/list 等）；`PersonalFmQueue.fresh` 过滤已在队列中的曲目并在本批内
+   去重。
+3. `PlaybackManager` 增加仅在 FM 会话生效的动态队列：`startFm(tracks, loader)` 先以推荐
+   列表开始播放并记录 loader；`advance` 在 FM 的“下一首/自动结束”到达末尾时调用
+   `fetchMoreFm`，把新曲目去重追加后继续；失败/空结果给消息并在自动结束时停在当前曲目
+   （不无限重试）。FM 跳过 SINGLE_LOOP/SHUFFLE 的普通分支，强制顺序推进；`advanceAfterFailure`
+   也优先取下一首或续批。普通 `playQueue`、停止、清空、切账号会结束 FM 会话并清空 loader；
+   FM 会话不跨进程重启（重启后队列按普通队列恢复，不会自动续批）。
+4. `PersonalFmController` 管理模式/歌池/预览/加载/错误/代次：切换模式或歌池重新取预览，
+   若正在播放则用新推荐重新开始；`playOrPause` 与 `playFrom(track)` 进入/切换 FM 会话；
+   `dislike` 在播放中发送 `action=garbage`（hash/playtime/当前模式与歌池）后跳到下一首，
+   未播放时从预览移除；`fetchBatch` 带 anchor 的 hash/albumAudioId 请求下一批并对 20018 走
+   AuthManager 失效。
+5. 导航与 UI：`我的乐库`枢纽在我最喜爱之后加入“私人 FM”（仅实现后才显示）。`PersonalFmScreen`
+   提供登录门槛；登录后显示模式/歌池选项、当前推荐圆形封面与标题/歌手、播放/暂停与心碎
+   （不喜欢）按钮、加载/错误重试/空态，以及“接下来/推荐预览”列表（播放中列出队列后续曲目，
+   未播放时点击某首从它开始）。竖屏将桌面的多唱片展示简化为单张当前推荐与列表。
+6. 测试：`PersonalFmProtocolTest` 3 例覆盖 song_list/info 解析、缺 hash 跳过、批次去重与
+   模式/歌池文案；完整单测 111 例通过。
+
+### 未选择的方案与原因
+
+- **把 FM 做成固定队列并在末尾循环**：与桌面动态推荐语义不符；使用会话内 loader 续接。
+- **全局改 advance/mode 语义**：会影响普通播放列表；仅在 fmActive 时走 FM 分支，其他路径
+  保持原逻辑。
+- **不喜欢只隐藏不反馈**：桌面会向上游发送 garbage 反馈影响后续推荐；当前会发送真实反馈，
+  失败静默但不伪造反馈成功。
+- **未登录也请求接口**：上游需要 token；先显示桌面同义登录提示。
+
+### 后果与限制
+
+- 只在 WSA/真实登录账号验证通过后才能计作完成；本轮未调用真实 `/personal_recommend`，
+  字段形态、appid/签名组合、反馈与分页行为均未实机验证。私人 FM 页面及此前所有新 UI 仍
+  未做 WSA 交互验证。
+- 桌面 FM 页面的“喜欢”动作在参考版本模板中未出现（只有不喜欢与播放/暂停）；本轮同样
+  未添加单独的喜欢按钮。推荐理由 `recDesc`、相似度、歌曲信息 chips 与多唱片布局未移植。
+  在队列末尾“不喜欢”走 `next()` 续批，当前曲目可能仍留在历史队列中（未从索引删除），与
+  桌面 removeFromQueue 的细节不完全一致。
+- FM 会话只在内存中，跨进程重启后按普通队列恢复；本轮不发布版本，v0.7.0 发布物不变。
