@@ -65,6 +65,7 @@ fun PlayerScreen(
     coverAccent: Color,
     onBack: () -> Unit,
 ) {
+    val reducedMotion = LocalReduceMotion.current
     val current = state.current ?: return
     val globalFont by manager.globalFont.collectAsState()
     val lyricFont by manager.lyricFont.collectAsState()
@@ -168,8 +169,8 @@ fun PlayerScreen(
         }
         AnimatedVisibility(
             visible = queueOpen,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(160)),
+            enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
+            exit = fadeOut(tween(if (reducedMotion) 0 else 160)),
             modifier = Modifier.matchParentSize().windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             QueueOverlay(

@@ -2321,3 +2321,50 @@ ADR-039 已把房间远端状态应用到本机，但 Android 端无法改变房
   只能靠后续同步确认。
 - 真实账号/上游 `music_player_opr`/`music_sw` 响应与房间权限未验证；WSA 真机/按钮布局/错误
   与乐观状态未目视验证。未改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-041：系统“减少动画”支持（prefers-reduced-motion 的 Android 对应）（2026-12-31，实施中）
+
+### 背景
+
+桌面端没有单独的“减少动画”设置项，而是响应 CSS/`matchMedia('(prefers-reduced-motion: reduce)')`
+（加载骨架、忙碌覆盖、歌词滚动/桌面歌词、一起听页面等）。Android 没有等价的媒体查询；
+系统“移除动画”通过 `Settings.Global.ANIMATOR_DURATION_SCALE`（以及
+`TRANSITION_ANIMATION_SCALE`）为 0 体现。此前 Android 的界面动画、骨架闪烁与歌词雾状背景
+持续动画不感知该偏好。本轮补齐主流动画的系统级减少动画处理，不新增应用内开关。
+
+### 决定
+
+1. 新增 `MotionSettings`：`isReduced(animatorDurationScale, transitionAnimationScale)` 仅在
+   任一缩放为有限值且 ≤0.01 时返回 true（半速/1x 不视为减少动画，NaN/Infinity 不误判为
+   减少）；`systemReduceMotion(context)` 读取两个 Settings.Global 浮点值（读取异常回退 1f）。
+   提供 `LocalReduceMotion` 组合局部（默认 false），由 `MusicActivity` 依据
+   `PlaybackManager.reducedMotion` 注入整个 MusicApp。
+2. `PlaybackManager` 新增 `reducedMotion: StateFlow<Boolean>`：初始化读取系统设置；已有
+   `refreshSystemTheme()`（Activity onResume 调用）同时重新读取并更新，主题与减少动画共用一个
+   系统刷新入口。
+3. 应用动画：
+   - `MusicApp` 的播放页路由 `AnimatedContent` 淡入淡出、底部页签 `Crossfade`、迷你播放条
+     `AnimatedVisibility` 的滑入/淡入/滑出/淡出在减少动画时使用 0ms tween（保留状态切换与
+     布局，不做位移动画）；
+   - `PlayerScreen` 队列浮层 `AnimatedVisibility` 的淡入淡出同样改为 0ms；
+   - `ShimmerBox` 在减少动画时不创建 `rememberInfiniteTransition`，使用静态 alpha=0.5；
+   - `ImmersiveBackdrop` 在减少动画时不启用歌词页封面的流体律动（仍显示静态模糊封面；
+     即使背景律动设置开启也不持续重绘）；同一设置下仍可手动播放等。
+4. 测试：新增 `MotionSettingsTest`（0/0、0/1、1/0、0.5、NaN、Infinity 判定）与
+   `SystemReduceMotionTest`（Robolectric 写入 Settings.Global 验证 animator/transition 为 0
+   时返回 true、0.5 半速为 false，并在 finally 恢复原值）。完整单测 166 例通过、Debug
+   构建成功。
+
+### 结果与限制
+
+- 减少动画由 Android 系统设置控制（无应用内假开关）；系统设置为 0 后，主路由/页签/迷你
+  播放条/队列浮层立即变为 0ms 过渡，骨架不再闪烁，歌词背景律动停止（回退静态模糊封面）。
+  设置改变在 Activity onResume 调用 `refreshSystemTheme()` 时生效；应用运行中在系统设置里
+  修改但未回到前台时不会即时刷新。
+- **未覆盖**：Compose/Material 内部涟漪/内置过渡、系统窗口/Activity 过渡（由系统处理）、
+  歌词逐字颜色切换（本身不是动画/渐变）、其他未被列出的自定义动效、系统“移除动画”的
+  window_animation_scale 未读取；半速(0.5x)系统动画仍按正常时长/不缩短处理（保持与
+  desktop 二值 reduced-motion 语义对齐）。没有逐动画 token/时长配置。
+- 未在 WSA 或实体设备验证：Settings.Global 读取（Robolectric 合成值已验证纯读取逻辑）、
+  UI 动画是否完全停止、骨架静态显示与歌词律动回退未做真机/目视检查。WSA 窗口仍被外部
+  占用；不改变版本号，v0.7.0 发布物保持不变。

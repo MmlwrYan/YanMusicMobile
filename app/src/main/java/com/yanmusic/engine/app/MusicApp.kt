@@ -99,6 +99,7 @@ fun MusicApp(
     onOpenNotificationSettings: () -> Unit,
     onExportDiagnostics: () -> Unit,
 ) {
+    val reducedMotion = LocalReduceMotion.current
     val state by manager.state.collectAsState()
     val library by manager.library.collectAsState()
     val authState by auth.state.collectAsState()
@@ -177,7 +178,10 @@ fun MusicApp(
             )
             AnimatedContent(
                 targetState = showPlayer && state.current != null,
-                transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+                transitionSpec = {
+                    fadeIn(tween(if (reducedMotion) 0 else 240)) togetherWith
+                        fadeOut(tween(if (reducedMotion) 0 else 180))
+                },
                 label = "playerRoute",
             ) { playerOpen ->
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -374,6 +378,7 @@ private fun RegularShell(
     libraryPage: String,
     onOpenLibraryPage: (String) -> Unit,
 ) {
+    val reducedMotion = LocalReduceMotion.current
     Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val expanded = maxWidth >= 840.dp
@@ -415,7 +420,11 @@ private fun RegularShell(
                                 onCloseAlbum = onCloseAlbum,
                                 onLoadMoreAlbumSongs = onLoadMoreAlbumSongs,
                             )
-                        } else Crossfade(targetState = tab, animationSpec = tween(260), label = "tabContent") { currentTab ->
+                        } else Crossfade(
+                            targetState = tab,
+                            animationSpec = tween(if (reducedMotion) 0 else 260),
+                            label = "tabContent",
+                        ) { currentTab ->
                             when (currentTab) {
                                 MusicTab.Home -> HomeScreen(
                                     catalog = catalog,
@@ -546,8 +555,10 @@ private fun RegularShell(
                     }
                     AnimatedVisibility(
                         visible = state.current != null,
-                        enter = slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(200)),
-                        exit = slideOutVertically(tween(220)) { it / 2 } + fadeOut(tween(160)),
+                        enter = slideInVertically(tween(if (reducedMotion) 0 else 260)) { it / 2 } +
+                            fadeIn(tween(if (reducedMotion) 0 else 200)),
+                        exit = slideOutVertically(tween(if (reducedMotion) 0 else 220)) { it / 2 } +
+                            fadeOut(tween(if (reducedMotion) 0 else 160)),
                     ) {
                         val miniPlayer: @Composable () -> Unit = {
                             state.current?.let { current ->
@@ -1301,13 +1312,19 @@ internal fun YanSongGrid(
 @Composable
 internal fun ShimmerBox(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(12.dp)) {
     val palette = YanTheme.palette
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.78f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "shimmerAlpha",
-    )
+    val reducedMotion = LocalReduceMotion.current
+    val alpha = if (reducedMotion) {
+        0.5f
+    } else {
+        val transition = rememberInfiniteTransition(label = "shimmer")
+        val animated by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.78f,
+            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+            label = "shimmerAlpha",
+        )
+        animated
+    }
     Box(
         modifier = modifier
             .clip(shape)

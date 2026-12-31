@@ -109,6 +109,8 @@ class PlaybackManager(
     val lyricFilterEnabled: StateFlow<Boolean> = _lyricFilterEnabled.asStateFlow()
     private val _lyricFilterPattern = MutableStateFlow("")
     val lyricFilterPattern: StateFlow<String> = _lyricFilterPattern.asStateFlow()
+    private val _reducedMotion = MutableStateFlow(false)
+    val reducedMotion: StateFlow<Boolean> = _reducedMotion.asStateFlow()
 
     private var playJob: kotlinx.coroutines.Job? = null
     private var generation = 0L
@@ -187,6 +189,7 @@ class PlaybackManager(
         journal.ensureBaseline(storedHistory)
         _themeMode.value = stored.themeMode
         _darkTheme.value = stored.themeMode.resolve(isSystemDarkTheme())
+        _reducedMotion.value = MotionSettings.systemReduceMotion(appContext)
         _accentMode.value = stored.accentMode
         _accentPresetId.value = stored.accentPresetId
         _accentCustomColor.value = stored.accentCustomColor
@@ -598,6 +601,7 @@ class PlaybackManager(
         if (_themeMode.value == ThemeMode.SYSTEM) {
             _darkTheme.value = isSystemDarkTheme()
         }
+        _reducedMotion.value = MotionSettings.systemReduceMotion(appContext)
     }
 
     fun setThemeMode(mode: ThemeMode) {

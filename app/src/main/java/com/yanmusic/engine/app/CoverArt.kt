@@ -296,6 +296,7 @@ fun ImmersiveBackdrop(
     coverBlur: Boolean = true,
     backgroundRhythm: Boolean = false,
 ) {
+    val reduceMotion = LocalReduceMotion.current
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = if (coverBlur) CoverCache.peek(coverUrl) else null,
         key1 = coverUrl,
@@ -313,7 +314,7 @@ fun ImmersiveBackdrop(
         ),
     ) {
         val image = bitmap
-        val rhythmEnabled = coverBlur && backgroundRhythm && image != null
+        val rhythmEnabled = coverBlur && backgroundRhythm && image != null && !reduceMotion
         if (image != null && coverBlur) {
             if (rhythmEnabled) {
                 FluidCoverBackdrop(image = image, modifier = Modifier.matchParentSize())

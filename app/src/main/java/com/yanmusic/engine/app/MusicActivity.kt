@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -142,6 +143,7 @@ class MusicActivity : ComponentActivity() {
         setContent {
             val darkTheme by manager.darkTheme.collectAsState()
             val themeMode by manager.themeMode.collectAsState()
+            val reducedMotion by manager.reducedMotion.collectAsState()
             val context = LocalContext.current
             var verificationEventId by remember { mutableStateOf(previewVerification) }
             var verificationTimeoutMs by remember { mutableStateOf(previewTimeoutMs) }
@@ -164,28 +166,30 @@ class MusicActivity : ComponentActivity() {
                     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                 }
             }
-            MusicApp(
-                manager = manager,
-                auth = auth,
-                explore = explore,
-                fm = fm,
-                favorites = favorites,
-                artist = artist,
-                cloud = cloud,
-                listenTogether = listenTogether,
-                darkTheme = darkTheme,
-                themeMode = themeMode,
-                onImportLocal = { pickAudio.launch(arrayOf("audio/*")) },
-                onPickCloudUpload = { pickCloudUpload.launch(arrayOf("audio/*")) },
-                phonePreview = BuildConfig.DEBUG && intent?.getBooleanExtra("phone_preview", false) == true,
-                notificationsEnabled = notificationsEnabled.value,
-                notificationPermissionMissing = notificationPermissionMissing.value,
-                notificationPrompted = notificationPrompted.value,
-                onRequestNotificationPermission = ::requestNotificationPermission,
-                onDismissNotificationPrompt = ::dismissNotificationPrompt,
-                onOpenNotificationSettings = ::openNotificationSettings,
-                onExportDiagnostics = ::exportDiagnostics,
-            )
+            CompositionLocalProvider(LocalReduceMotion provides reducedMotion) {
+                MusicApp(
+                    manager = manager,
+                    auth = auth,
+                    explore = explore,
+                    fm = fm,
+                    favorites = favorites,
+                    artist = artist,
+                    cloud = cloud,
+                    listenTogether = listenTogether,
+                    darkTheme = darkTheme,
+                    themeMode = themeMode,
+                    onImportLocal = { pickAudio.launch(arrayOf("audio/*")) },
+                    onPickCloudUpload = { pickCloudUpload.launch(arrayOf("audio/*")) },
+                    phonePreview = BuildConfig.DEBUG && intent?.getBooleanExtra("phone_preview", false) == true,
+                    notificationsEnabled = notificationsEnabled.value,
+                    notificationPermissionMissing = notificationPermissionMissing.value,
+                    notificationPrompted = notificationPrompted.value,
+                    onRequestNotificationPermission = ::requestNotificationPermission,
+                    onDismissNotificationPrompt = ::dismissNotificationPrompt,
+                    onOpenNotificationSettings = ::openNotificationSettings,
+                    onExportDiagnostics = ::exportDiagnostics,
+                )
+            }
             verificationEventId?.let { eventId ->
                 KugouVerificationDialog(
                     eventId = eventId,
