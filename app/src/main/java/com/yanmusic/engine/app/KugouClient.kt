@@ -506,6 +506,72 @@ class KugouClient(
         VipProtocol.parseActionResult(root, upgrade = true)
     }
 
+    /** 已购单曲：桌面 `/user/purchased/songs` 的 Android 签名上游调用。仅登录后可用。 */
+    suspend fun purchasedSongs(
+        device: KugouDevice,
+        session: KugouSession,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): PurchasedSongsPage = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("userid", session.userId)
+            put("token", session.token)
+            put("page", page.coerceAtLeast(1))
+            put("pagesize", pageSize.coerceIn(1, 100))
+            put("deleted", 0)
+            put("need_audio_info", 1)
+            put("area_code", "1")
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/openapi/copyright/v1/audio/get_goods",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        )
+        val root = JSONObject(response.body)
+        ensurePurchasedSuccess(root)
+        PurchasedProtocol.parseSongs(root)
+    }
+
+    /** 已购专辑：桌面 `/user/purchased/albums` 的 Android 签名上游调用。 */
+    suspend fun purchasedAlbums(
+        device: KugouDevice,
+        session: KugouSession,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): PurchasedAlbumsPage = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("userid", session.userId)
+            put("token", session.token)
+            put("page", page.coerceAtLeast(1))
+            put("pagesize", pageSize.coerceIn(1, 100))
+            put("deleted", 0)
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/openapi/v1/copyright/get_album_goods",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        )
+        val root = JSONObject(response.body)
+        ensurePurchasedSuccess(root)
+        PurchasedProtocol.parseAlbums(root)
+    }
+
+    private fun ensurePurchasedSuccess(root: JSONObject) {
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        val hasStatus = root.has("status")
+        if ((hasStatus && root.optInt("status", 0) != 1) ||
+            (!hasStatus && root.optInt("error_code", 0) != 0)
+        ) {
+            throw KugouException(loginErrorMessage(root, "已购音乐加载失败，请稍后重试"))
+        }
+    }
+
     suspend fun registerDevice(device: KugouDevice, session: KugouSession? = null): String =
         withContext(Dispatchers.IO) {
             val now = nowSeconds()

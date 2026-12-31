@@ -1219,6 +1219,7 @@ fun MeScreen(
     onUpgradeVip: () -> Unit,
     onSetAutoReceiveVip: (Boolean) -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenPurchased: () -> Unit,
 ) {
     val palette = YanTheme.palette
     val current = state.current
@@ -1267,6 +1268,26 @@ fun MeScreen(
                     onClaim = onClaimVip,
                     onUpgrade = onUpgradeVip,
                     onRetry = onRefreshProfile,
+                )
+            }
+        }
+        item(key = "libraryTitle") {
+            YanSectionTitle(title = "我的乐库")
+        }
+        item(key = "libraryCard") {
+            val shape = RoundedCornerShape(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(palette.card.copy(alpha = 0.92f))
+                    .border(1.dp, palette.border.copy(alpha = 0.72f), shape),
+            ) {
+                MeActionRow(
+                    icon = Icons.Rounded.ShoppingBag,
+                    title = "已购音乐",
+                    subtitle = if (session != null) "已购单曲与专辑" else "登录后查看已购单曲与专辑",
+                    onClick = onOpenPurchased,
                 )
             }
         }

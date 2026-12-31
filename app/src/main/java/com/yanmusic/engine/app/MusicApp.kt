@@ -97,6 +97,7 @@ fun MusicApp(
     var showNotificationPrompt by rememberSaveable { mutableStateOf(false) }
     var showLogin by rememberSaveable { mutableStateOf(false) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    var showPurchased by rememberSaveable { mutableStateOf(false) }
     var accent by remember { mutableStateOf(DefaultAccent) }
     val coverUrl = state.current?.coverUrl.orEmpty()
 
@@ -126,9 +127,14 @@ fun MusicApp(
 
     YanMusicTheme(darkTheme = darkTheme, accent = accent) {
         val palette = YanTheme.palette
-        BackHandler(enabled = !showLogin && (showPlayer || tab != MusicTab.Home || catalog.openedPlaylist != null)) {
+        BackHandler(
+            enabled = !showLogin && (
+                showPlayer || showPurchased || tab != MusicTab.Home || catalog.openedPlaylist != null
+                ),
+        ) {
             when {
                 showPlayer -> showPlayer = false
+                showPurchased -> showPurchased = false
                 catalog.openedPlaylist != null -> catalog.closePlaylist()
                 else -> tab = MusicTab.Home
             }
@@ -169,6 +175,7 @@ fun MusicApp(
                                 tab = tab,
                                 onSelectTab = { selected ->
                                     catalog.closePlaylist()
+                                    showPurchased = false
                                     tab = selected
                                 },
                                 darkTheme = darkTheme,
@@ -192,6 +199,13 @@ fun MusicApp(
                                 onUpgradeVip = { auth.upgradeToConceptVip() },
                                 onSetAutoReceiveVip = { auth.setAutoReceiveVip(it) },
                                 onOpenDiagnostics = { showDiagnostics = true },
+                                purchasedOpen = showPurchased,
+                                onOpenPurchased = { showPurchased = true },
+                                onClosePurchased = { showPurchased = false },
+                                onLoadPurchasedSongs = { force -> auth.loadPurchasedSongs(force) },
+                                onLoadMorePurchasedSongs = { auth.loadMorePurchasedSongs() },
+                                onLoadPurchasedAlbums = { force -> auth.loadPurchasedAlbums(force) },
+                                onLoadMorePurchasedAlbums = { auth.loadMorePurchasedAlbums() },
                             )
                         }
                     }
@@ -268,6 +282,13 @@ private fun RegularShell(
     onUpgradeVip: () -> Unit,
     onSetAutoReceiveVip: (Boolean) -> Unit,
     onOpenDiagnostics: () -> Unit,
+    purchasedOpen: Boolean,
+    onOpenPurchased: () -> Unit,
+    onClosePurchased: () -> Unit,
+    onLoadPurchasedSongs: (Boolean) -> Unit,
+    onLoadMorePurchasedSongs: () -> Unit,
+    onLoadPurchasedAlbums: (Boolean) -> Unit,
+    onLoadMorePurchasedAlbums: () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -291,7 +312,23 @@ private fun RegularShell(
                 }
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        Crossfade(targetState = tab, animationSpec = tween(260), label = "tabContent") { currentTab ->
+                        if (purchasedOpen) {
+                            PurchasedScreen(
+                                authState = authState,
+                                state = state,
+                                manager = manager,
+                                horizontalPadding = horizontal,
+                                columns = columns,
+                                onBack = onClosePurchased,
+                                onOpenPlayer = onOpenPlayer,
+                                onLogin = onLogin,
+                                onRefreshProfile = onRefreshProfile,
+                                onLoadSongs = onLoadPurchasedSongs,
+                                onLoadMoreSongs = onLoadMorePurchasedSongs,
+                                onLoadAlbums = onLoadPurchasedAlbums,
+                                onLoadMoreAlbums = onLoadMorePurchasedAlbums,
+                            )
+                        } else Crossfade(targetState = tab, animationSpec = tween(260), label = "tabContent") { currentTab ->
                             when (currentTab) {
                                 MusicTab.Home -> HomeScreen(
                                     catalog = catalog,
@@ -338,6 +375,7 @@ private fun RegularShell(
                                     onUpgradeVip = onUpgradeVip,
                                     onSetAutoReceiveVip = onSetAutoReceiveVip,
                                     onOpenDiagnostics = onOpenDiagnostics,
+                                    onOpenPurchased = onOpenPurchased,
                                 )
                             }
                         }

@@ -567,3 +567,48 @@ YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫
   真实系统切换测试。
 - 当前所有 UI 仍不是桌面端完整重构；登录页和权益卡已按桌面结构实现，其余页面/导航的
   全局 UI 对齐仍需在 v0.8 后续完成。
+
+## ADR-009：已购音乐的只读协议、分页状态与页面边界（2026-12-31，实施中）
+
+### 背景
+
+桌面侧边栏“我的乐库 → 已购音乐”由 `Purchased.vue` 提供单曲/专辑两个页签、本地搜索、
+加载更多与数量统计；请求经桌面服务端调用酷狗 `/openapi/copyright/v1/audio/get_goods`
+与 `/openapi/v1/copyright/get_album_goods`（Android 签名、POST，需要 userid/token）。
+移动端此前完全没有已购音乐功能。
+
+### 决定
+
+1. `PurchasedProtocol` 对照 `Purchased.vue` 的解析逻辑实现两个解析器：优先读 `data.goods`
+   与 `data.total`，兼容根级 `goods/list`；歌曲从 `audio_info` 取最高优先 hash
+   （hash_high → hash_flac → hash_320 → hash_128 → item.hash）、时长、专辑信息与
+   `album_cover`（`{size}` → 400）；专辑取 `album_id`、`album_name`、`singer_name`、
+   `cover`。缺 hash/歌名/专辑 ID 的条目跳过，不补假数据。
+2. `KugouClient.purchasedSongs/purchasedAlbums` 复用 Android 签名 POST，与桌面模块字段
+   对齐（page/pagesize/deleted/need_audio_info/area_code）。`status` 存在且非 1、或缺少
+   `status` 但 `error_code != 0` 视为失败；20018 按登录失效处理。
+3. `AuthManager` 新增 `purchased` 分页状态：单曲与专辑独立加载、互不阻塞；第一页成功后
+   记录真实 total 与 hasMore；加载更多按 id 去重追加；失败保留已有条目与错误信息供重试；
+   登出/失效/切换账号清空已购状态并取消任务。分页大小 30（与桌面 PAGE_SIZE 一致）。
+4. `PurchasedScreen` 对照桌面结构：返回按钮、标题与单曲/专辑计数、单曲/专辑页签、各自
+   的本地搜索、单曲列表（YanSongRow，支持播放全部、单项操作）、专辑封面网格、加载中/
+   空态/错误重试/加载更多/刷新。歌曲列表点击即把当前筛选结果作为队列从该索引播放。
+   未登录时显示“登录后查看已购音乐”与登录入口；登录后自动加载。
+5. 入口暂放在 Me 页“我的乐库”分区的“已购音乐”行，由 MusicApp 的页面浮层承载，系统
+   返回键先关闭该页面；后续导航按桌面 9 项重构时会迁移到侧边栏对应位置。
+
+### 未选择的方案与原因
+
+- **用本地收藏/最近播放冒充已购**：语义完全不同，会误导用户；不采用。
+- **未登录也请求接口**：上游必须 userid/token，会出现假空列表；先提示登录。
+- **专辑卡做成可点击打开详情**：专辑详情页/专辑歌曲接口尚未移植，做成点击会是无响应的
+  死按钮；本版专辑卡只读展示，待专辑详情页面实现后再接入点击。
+
+### 后果与限制
+
+- 已购音乐页面与协议均未在 WSA 目视/交互验证，也未用真实已登录账号调用上游；已购记录
+  是否存在、字段真实形态、分页与 20018 行为都待真实账号验证。
+- 专辑详情/播放尚未实现；排序、批量操作等桌面能力未做。当前入口在 Me 页而非桌面侧边栏，
+  导航重构尚未进行。
+- `PurchasedProtocolTest` 3 例覆盖嵌套/根级 goods、hash 优先级、字段映射、封面尺寸替换、
+  缺字段跳过与空响应；完整单测 98 例通过。

@@ -60,6 +60,7 @@ data class AuthUiState(
     val loginForm: LoginFormUiState = LoginFormUiState(),
     val vip: VipUiState = VipUiState(),
     val autoReceiveVip: Boolean = false,
+    val purchased: PurchasedUiState = PurchasedUiState(),
     val profileLoading: Boolean = false,
     val profileError: String? = null,
 )
@@ -95,6 +96,8 @@ class AuthManager(context: Context) {
     private var smsCountdownJob: Job? = null
     private var profileJob: Job? = null
     private var vipJob: Job? = null
+    private var purchasedSongsJob: Job? = null
+    private var purchasedAlbumsJob: Job? = null
     private var qrGeneration = 0L
     private var loginGeneration = 0L
     private var pendingLoginRetry: (suspend () -> KugouSession)? = null
@@ -193,10 +196,15 @@ class AuthManager(context: Context) {
                             if (!store.saveSession(session)) {
                                 throw KugouException("无法安全保存登录凭据，请重试")
                             }
+                            purchasedSongsJob?.cancel()
+                            purchasedAlbumsJob?.cancel()
+                            purchasedSongsJob = null
+                            purchasedAlbumsJob = null
                             _state.update {
                                 it.copy(
                                     session = session,
                                     qr = QrLoginUiState(phase = QrLoginPhase.SUCCESS, message = "登录成功"),
+                                    purchased = PurchasedUiState(),
                                     profileLoading = true,
                                     profileError = null,
                                 )
@@ -718,6 +726,202 @@ class AuthManager(context: Context) {
         )
     }
 
+    /** 已购单曲第一页；只在登录后加载，成功后记录真实总数，失败保留错误供重试。 */
+    fun loadPurchasedSongs(force: Boolean = false) {
+        val session = _state.value.session ?: return
+        val current = _state.value.purchased.songs
+        if (current.loading || current.loadingMore) return
+        if (current.loaded && !force) return
+        purchasedSongsJob?.cancel()
+        _state.update {
+            it.copy(purchased = it.purchased.copy(songs = current.copy(loading = true, error = null)))
+        }
+        purchasedSongsJob = scope.launch {
+            try {
+                val device = ensureDeviceRegistered()
+                val page = client.purchasedSongs(device, session, page = 1, pageSize = PURCHASED_PAGE_SIZE)
+                if (_state.value.session?.userId != session.userId) return@launch
+                _state.update { state ->
+                    state.copy(
+                        purchased = state.purchased.copy(
+                            songs = PurchasedListUiState(
+                                items = page.songs,
+                                total = page.total,
+                                page = 1,
+                                hasMore = page.songs.isNotEmpty() && page.songs.size < page.total,
+                                loading = false,
+                                loaded = true,
+                            ),
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                invalidateSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (_state.value.session?.userId != session.userId) return@launch
+                _state.update {
+                    it.copy(
+                        purchased = it.purchased.copy(
+                            songs = it.purchased.songs.copy(
+                                loading = false,
+                                error = error.message ?: "已购单曲加载失败，请稍后重试",
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMorePurchasedSongs() {
+        val session = _state.value.session ?: return
+        val current = _state.value.purchased.songs
+        if (current.loading || current.loadingMore || !current.hasMore) return
+        val nextPage = current.page + 1
+        purchasedSongsJob?.cancel()
+        _state.update {
+            it.copy(purchased = it.purchased.copy(songs = current.copy(loadingMore = true, error = null)))
+        }
+        purchasedSongsJob = scope.launch {
+            try {
+                val device = ensureDeviceRegistered()
+                val page = client.purchasedSongs(device, session, nextPage, PURCHASED_PAGE_SIZE)
+                if (_state.value.session?.userId != session.userId) return@launch
+                _state.update { state ->
+                    val old = state.purchased.songs
+                    val merged = old.items + page.songs.filter { item -> old.items.none { it.id == item.id } }
+                    state.copy(
+                        purchased = state.purchased.copy(
+                            songs = old.copy(
+                                items = merged,
+                                total = page.total,
+                                page = nextPage,
+                                hasMore = page.songs.isNotEmpty() && merged.size < page.total,
+                                loadingMore = false,
+                            ),
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                invalidateSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (_state.value.session?.userId != session.userId) return@launch
+                _state.update {
+                    it.copy(
+                        purchased = it.purchased.copy(
+                            songs = it.purchased.songs.copy(
+                                loadingMore = false,
+                                error = error.message ?: "加载更多已购单曲失败，请稍后重试",
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** 已购专辑第一页；与单曲独立加载。 */
+    fun loadPurchasedAlbums(force: Boolean = false) {
+        val session = _state.value.session ?: return
+        val current = _state.value.purchased.albums
+        if (current.loading || current.loadingMore) return
+        if (current.loaded && !force) return
+        purchasedAlbumsJob?.cancel()
+        _state.update {
+            it.copy(purchased = it.purchased.copy(albums = current.copy(loading = true, error = null)))
+        }
+        purchasedAlbumsJob = scope.launch {
+            try {
+                val device = ensureDeviceRegistered()
+                val page = client.purchasedAlbums(device, session, page = 1, pageSize = PURCHASED_PAGE_SIZE)
+                if (_state.value.session?.userId != session.userId) return@launch
+                _state.update { state ->
+                    state.copy(
+                        purchased = state.purchased.copy(
+                            albums = PurchasedListUiState(
+                                items = page.albums,
+                                total = page.total,
+                                page = 1,
+                                hasMore = page.albums.isNotEmpty() && page.albums.size < page.total,
+                                loading = false,
+                                loaded = true,
+                            ),
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                invalidateSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (_state.value.session?.userId != session.userId) return@launch
+                _state.update {
+                    it.copy(
+                        purchased = it.purchased.copy(
+                            albums = it.purchased.albums.copy(
+                                loading = false,
+                                error = error.message ?: "已购专辑加载失败，请稍后重试",
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMorePurchasedAlbums() {
+        val session = _state.value.session ?: return
+        val current = _state.value.purchased.albums
+        if (current.loading || current.loadingMore || !current.hasMore) return
+        val nextPage = current.page + 1
+        purchasedAlbumsJob?.cancel()
+        _state.update {
+            it.copy(purchased = it.purchased.copy(albums = current.copy(loadingMore = true, error = null)))
+        }
+        purchasedAlbumsJob = scope.launch {
+            try {
+                val device = ensureDeviceRegistered()
+                val page = client.purchasedAlbums(device, session, nextPage, PURCHASED_PAGE_SIZE)
+                if (_state.value.session?.userId != session.userId) return@launch
+                _state.update { state ->
+                    val old = state.purchased.albums
+                    val merged = old.items + page.albums.filter { item -> old.items.none { it.id == item.id } }
+                    state.copy(
+                        purchased = state.purchased.copy(
+                            albums = old.copy(
+                                items = merged,
+                                total = page.total,
+                                page = nextPage,
+                                hasMore = page.albums.isNotEmpty() && merged.size < page.total,
+                                loadingMore = false,
+                            ),
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                invalidateSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (_state.value.session?.userId != session.userId) return@launch
+                _state.update {
+                    it.copy(
+                        purchased = it.purchased.copy(
+                            albums = it.purchased.albums.copy(
+                                loadingMore = false,
+                                error = error.message ?: "加载更多已购专辑失败，请稍后重试",
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     fun logout() {
         qrGeneration++
         loginGeneration++
@@ -728,12 +932,16 @@ class AuthManager(context: Context) {
         smsCountdownJob?.cancel()
         profileJob?.cancel()
         vipJob?.cancel()
+        purchasedSongsJob?.cancel()
+        purchasedAlbumsJob?.cancel()
         qrJob = null
         loginJob = null
         smsCodeJob = null
         smsCountdownJob = null
         profileJob = null
         vipJob = null
+        purchasedSongsJob = null
+        purchasedAlbumsJob = null
         pendingLoginRetry = null
         verificationRetryEventId = null
         if (_state.value.session == null) {
@@ -742,6 +950,7 @@ class AuthManager(context: Context) {
                     qr = QrLoginUiState(),
                     loginForm = LoginFormUiState(),
                     vip = VipUiState(),
+                    purchased = PurchasedUiState(),
                     profileError = null,
                     profileLoading = false,
                 )
@@ -771,6 +980,10 @@ class AuthManager(context: Context) {
     private fun invalidateSession(message: String) {
         vipJob?.cancel()
         vipJob = null
+        purchasedSongsJob?.cancel()
+        purchasedAlbumsJob?.cancel()
+        purchasedSongsJob = null
+        purchasedAlbumsJob = null
         autoVipAttemptedKey = null
         if (_state.value.session != null) {
             store.clearSession()
@@ -820,6 +1033,7 @@ class AuthManager(context: Context) {
                     it.copy(
                         session = session,
                         qr = QrLoginUiState(),
+                        purchased = PurchasedUiState(),
                         loginForm = it.loginForm.copy(
                             method = method,
                             loading = false,
@@ -899,5 +1113,6 @@ class AuthManager(context: Context) {
         const val QR_POLL_INTERVAL_MS = 2500L
         const val QR_LOGIN_TIMEOUT_MS = 120_000L
         const val SMS_COUNTDOWN_SECONDS = 60
+        const val PURCHASED_PAGE_SIZE = 30
     }
 }
