@@ -52,6 +52,10 @@ data class StoredSettings(
     val lyricFontScale: Float = LyricDisplaySettings.DEFAULT_SCALE,
     val lyricFontWeightIndex: Int = LyricDisplaySettings.DEFAULT_WEIGHT_INDEX,
     val lyricPageBackgroundBlur: Boolean = false,
+    val lyricPlayedColor: String = "",
+    val lyricUnplayedColor: String = "",
+    val lyricFilterEnabled: Boolean = false,
+    val lyricFilterPattern: String = "",
 )
 
 /** 主题、音质等小型偏好用 DataStore；曲目表和播放状态在 Room。 */
@@ -92,6 +96,10 @@ class SettingsStore(context: Context) {
                 prefs[KEY_LYRIC_FONT_WEIGHT] ?: LyricDisplaySettings.DEFAULT_WEIGHT_INDEX,
             ),
             lyricPageBackgroundBlur = prefs[KEY_LYRIC_BLUR_BG] ?: false,
+            lyricPlayedColor = LyricDisplaySettings.normalizeColor(prefs[KEY_LYRIC_PLAYED_COLOR]),
+            lyricUnplayedColor = LyricDisplaySettings.normalizeColor(prefs[KEY_LYRIC_UNPLAYED_COLOR]),
+            lyricFilterEnabled = prefs[KEY_LYRIC_FILTER_ENABLED] ?: false,
+            lyricFilterPattern = LyricFilter.sanitizePattern(prefs[KEY_LYRIC_FILTER_PATTERN].orEmpty()),
         )
     }
 
@@ -165,6 +173,22 @@ class SettingsStore(context: Context) {
         }
     }
 
+    suspend fun saveLyricColors(playedColor: String, unplayedColor: String) {
+        store.edit {
+            it[KEY_LYRIC_PLAYED_COLOR] = LyricDisplaySettings.normalizeColor(playedColor)
+            it[KEY_LYRIC_UNPLAYED_COLOR] = LyricDisplaySettings.normalizeColor(unplayedColor)
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
+    suspend fun saveLyricFilter(enabled: Boolean, pattern: String) {
+        store.edit {
+            it[KEY_LYRIC_FILTER_ENABLED] = enabled
+            it[KEY_LYRIC_FILTER_PATTERN] = LyricFilter.sanitizePattern(pattern)
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
     suspend fun migrateLegacy(quality: AudioQuality, darkTheme: Boolean) {
         store.edit {
             it[KEY_QUALITY] = quality.name
@@ -190,6 +214,10 @@ class SettingsStore(context: Context) {
         private val KEY_LYRIC_FONT_SCALE = floatPreferencesKey("lyric_font_scale")
         private val KEY_LYRIC_FONT_WEIGHT = intPreferencesKey("lyric_font_weight")
         private val KEY_LYRIC_BLUR_BG = booleanPreferencesKey("lyric_page_background_blur")
+        private val KEY_LYRIC_PLAYED_COLOR = stringPreferencesKey("lyric_played_color")
+        private val KEY_LYRIC_UNPLAYED_COLOR = stringPreferencesKey("lyric_unplayed_color")
+        private val KEY_LYRIC_FILTER_ENABLED = booleanPreferencesKey("lyric_filter_enabled")
+        private val KEY_LYRIC_FILTER_PATTERN = stringPreferencesKey("lyric_filter_pattern")
         private val KEY_SCHEMA_VERSION = intPreferencesKey("schema_version")
         private val settingsCorrupted = AtomicBoolean(false)
 

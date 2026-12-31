@@ -1749,3 +1749,60 @@ ADR-025/026/027 完成了云盘列表、容量、删除与播放，上传仍是�
   需手动刷新。上传进度是客户端阶段估算，不代表服务器处理比例。
 - **未在 WSA 真机验证**（WSA 窗口仍被外部占用）：SAF 选择器交互、大文件/长上传、失败
   重试、UI 进度与边界均未做真机/目视检查。不改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-031：页面歌词颜色（已播/未播）与歌词过滤（2026-12-31，实施中）
+
+### 背景
+
+ADR-029 已实现翻译开关、字号、字重与封面模糊背景，但歌词仍固定使用白色，且没有桌面端的
+歌词过滤。桌面 `lyric.ts` 默认已播字色 `#31cfa1`、未播字色 `#ffffff`，支持预设、跟随封面
+（`__cover__`）与自定义 hex；`testLyricFilter` 在启用时用正则（留空为默认表达式）过滤
+制作人/版权声明等行，非法表达式不过滤任何行；当前行被过滤时回退到上一条可见行。本轮
+把这两项接入 Android 播放页与设置。
+
+### 决定
+
+1. `LyricDisplaySettings` 新增 `DEFAULT_PLAYED_COLOR/DEFAULT_UNPLAYED_COLOR/COVER_COLOR`、
+   12 个桌面同源预设色；`normalizeColor` 将空/非法值归一为默认（空字符串），
+   `#RGB/#RRGGBB` 归一为小写 `#rrggbb`，保留 `__cover__`；`resolveColor` 按
+   “封面/自定义/默认”生成 Compose Color；`colorLabel` 生成设置摘要。
+2. 新增 `LyricFilter`：`DEFAULT_PATTERN` 逐字复制桌面默认正则；`effectivePattern` 留空
+   使用默认；`compile` 用 Kotlin/Java `Regex`，编译失败返回 null；`shouldFilter` 对空文本
+   或未启用返回 false、非法正则返回 false；`visibleIndices` 返回未过滤行索引（保持原顺序）；
+   `resolveActiveLineIndex` 在实际行被过滤时回退到最后一条更早的可见行，没有则返回 -1，
+   不把其他歌词冒充当前行；`sanitizePattern` 限制 2000 字符。
+3. `SettingsStore` 新增键 `lyric_played_color`、`lyric_unplayed_color`（默认空）、
+   `lyric_filter_enabled`（默认 false）、`lyric_filter_pattern`（默认空，读取/写入限制
+   长度）；新增 `saveLyricColors`、`saveLyricFilter`。StoredSettings/StoredState/
+   StateBackend（默认空实现）/LibraryStore/StateRepository/loadRoom 贯通。旧数据得到桌面
+   同默认值（已播 #31cfa1、未播 #ffffff、过滤关闭、空 pattern 使用默认正则）。
+4. `PlaybackManager` 新增 `lyricPlayedColor/lyricUnplayedColor/lyricFilterEnabled/
+   lyricFilterPattern` StateFlow 与 `setLyricPlayedColor/setLyricUnplayedColor/
+   setLyricFilterEnabled/setLyricFilterPattern`，归一化后持久化。
+5. 播放页：`PlayerScreen` 新增 `coverAccent` 参数（由 MusicApp 当前封面提取的 accent 传入），
+   解析已播/未播颜色并传入宽屏/紧凑布局 → LyricPanel → LyricWindow。LyricWindow 先按过滤
+   得到可见行，再以过滤后的当前行计算窗口：高亮行用已播色，其余行用未播色叠加原有的距离
+   alpha 层级；翻译行使用相同基色（当前行透明度 0.70，其余行随距离衰减），字号/字重保持
+   ADR-029 规则。当前行被过滤时高亮回退到上一条可见行；全部被过滤时显示“现有歌词均被过滤
+   表达式隐藏”而不是空白假状态。翻译行数占位判断只基于过滤后的可见行。
+6. 设置弹窗：新增“歌词颜色”区（已播/未播当前值色块，打开字色选择器；支持 12 预设、
+   跟随封面、hex 自定义、恢复默认与输入校验）与“歌词过滤”区（开关；启用后显示多行正则
+   输入，实时显示生效/无效提示，支持恢复默认表达式）。预览使用解析后的已播/未播颜色。
+   桌面颜色选择器的原生色盘由预设+hex 输入替代，未引入第三方取色库。
+7. 测试：新增颜色归一化/解析、过滤正则与可见行回退 2 例，以及颜色/过滤持久化与清洗
+   （含非法颜色回退、超长 pattern 截断）1 例；完整单测 146 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- 颜色与过滤均为真实生效并持久化；不改变默认观感之外的既有字号/字重/模糊设置。
+- **未实现**：逐字卡拉 OK 渐变（Android 仍按行高亮，无法用已播/未播色做逐字填充）；
+  背景律动、音译/音译显示、写真透明度/自动轮播/自动收起、动效 token/减少动画；桌面歌词
+  窗口（平台不适用）。过滤只作用于播放页面歌词窗口的主歌词文本，不影响通知/锁屏/迷你
+  播放器（歌词仅在播放页显示）或其他页面；不提供桌面歌词过滤。
+- 颜色支持预设、跟随封面、hex 与恢复默认；没有桌面端原生色盘的任意取色交互。跟随封面
+  使用 `extractAccentFromCover` 的提取结果，可能与桌面端 `coverColor` 归一化后的颜色略有
+  差异；设置弹窗的封面预览从当前曲目异步提取，无曲目时用默认蓝。
+- 过滤表达式使用 Android/JVM 正则，桌面使用 JS RegExp；常见表达式一致，但个别语法差异
+  未逐项验证。非法表达式按桌面语义不过滤任何行。逐字符输入即持久化 pattern（未做防抖）。
+- **未在 WSA 真机验证**（WSA 窗口仍被外部占用）：颜色选择器/过滤输入交互、窄屏布局、
+  全部被过滤时的显示与已播字色目视效果均未检查。不改变版本号，v0.7.0 发布物保持不变。

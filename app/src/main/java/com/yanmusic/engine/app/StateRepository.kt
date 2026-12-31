@@ -23,6 +23,8 @@ interface StateBackend {
         fontWeightIndex: Int,
         backgroundBlur: Boolean,
     ) {}
+    suspend fun saveLyricColors(playedColor: String, unplayedColor: String) {}
+    suspend fun saveLyricFilter(enabled: Boolean, pattern: String) {}
     suspend fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int?)
     suspend fun savePosition(positionMs: Long)
     suspend fun saveTheme(darkTheme: Boolean)
@@ -182,6 +184,12 @@ class StateRepository(context: Context) : StateBackend {
         backgroundBlur: Boolean,
     ) = settings.saveLyricDisplay(showTranslation, fontScale, fontWeightIndex, backgroundBlur)
 
+    override suspend fun saveLyricColors(playedColor: String, unplayedColor: String) =
+        settings.saveLyricColors(playedColor, unplayedColor)
+
+    override suspend fun saveLyricFilter(enabled: Boolean, pattern: String) =
+        settings.saveLyricFilter(enabled, pattern)
+
     override suspend fun saveQuality(quality: AudioQuality) = settings.saveQuality(quality)
 
     private suspend fun loadRoom(settingsSnapshot: StoredSettings): StoredState {
@@ -236,6 +244,10 @@ class StateRepository(context: Context) : StateBackend {
             lyricFontScale = settingsSnapshot.lyricFontScale,
             lyricFontWeightIndex = settingsSnapshot.lyricFontWeightIndex,
             lyricPageBackgroundBlur = settingsSnapshot.lyricPageBackgroundBlur,
+            lyricPlayedColor = settingsSnapshot.lyricPlayedColor,
+            lyricUnplayedColor = settingsSnapshot.lyricUnplayedColor,
+            lyricFilterEnabled = settingsSnapshot.lyricFilterEnabled,
+            lyricFilterPattern = settingsSnapshot.lyricFilterPattern,
             forcedNextIndex = forcedNextIndex,
         )
     }

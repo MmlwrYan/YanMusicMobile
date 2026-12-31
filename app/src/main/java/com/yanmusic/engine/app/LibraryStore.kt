@@ -33,6 +33,10 @@ data class StoredState(
     val lyricFontScale: Float = LyricDisplaySettings.DEFAULT_SCALE,
     val lyricFontWeightIndex: Int = LyricDisplaySettings.DEFAULT_WEIGHT_INDEX,
     val lyricPageBackgroundBlur: Boolean = false,
+    val lyricPlayedColor: String = "",
+    val lyricUnplayedColor: String = "",
+    val lyricFilterEnabled: Boolean = false,
+    val lyricFilterPattern: String = "",
     val forcedNextIndex: Int? = null,
     val warnings: List<String> = emptyList(),
 )
@@ -109,6 +113,14 @@ class LibraryStore(
         backgroundBlur: Boolean,
     ) {
         enqueue { repository.saveLyricDisplay(showTranslation, fontScale, fontWeightIndex, backgroundBlur) }
+    }
+
+    fun saveLyricColors(playedColor: String, unplayedColor: String) {
+        enqueue { repository.saveLyricColors(playedColor, unplayedColor) }
+    }
+
+    fun saveLyricFilter(enabled: Boolean, pattern: String) {
+        enqueue { repository.saveLyricFilter(enabled, pattern) }
     }
 
     fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int? = null) {

@@ -58,6 +58,7 @@ fun PlayerScreen(
     library: LibrarySnapshot,
     manager: PlaybackManager,
     accent: Color,
+    coverAccent: Color,
     onBack: () -> Unit,
 ) {
     val current = state.current ?: return
@@ -68,6 +69,20 @@ fun PlayerScreen(
     val lyricFontScale by manager.lyricFontScale.collectAsState()
     val lyricFontWeightIndex by manager.lyricFontWeightIndex.collectAsState()
     val lyricPageBackgroundBlur by manager.lyricPageBackgroundBlur.collectAsState()
+    val lyricPlayedColor by manager.lyricPlayedColor.collectAsState()
+    val lyricUnplayedColor by manager.lyricUnplayedColor.collectAsState()
+    val lyricFilterEnabled by manager.lyricFilterEnabled.collectAsState()
+    val lyricFilterPattern by manager.lyricFilterPattern.collectAsState()
+    val playedColor = LyricDisplaySettings.resolveColor(
+        lyricPlayedColor,
+        coverAccent,
+        LyricDisplaySettings.DEFAULT_PLAYED_COLOR,
+    )
+    val unplayedColor = LyricDisplaySettings.resolveColor(
+        lyricUnplayedColor,
+        coverAccent,
+        LyricDisplaySettings.DEFAULT_UNPLAYED_COLOR,
+    )
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     val favorite = library.favorites.any { it.id == current.id }
     BackHandler(enabled = queueOpen) { queueOpen = false }
@@ -107,6 +122,10 @@ fun PlayerScreen(
                     showLyricTranslation = showLyricTranslation,
                     lyricFontScale = lyricFontScale,
                     lyricFontWeightIndex = lyricFontWeightIndex,
+                    playedColor = playedColor,
+                    unplayedColor = unplayedColor,
+                    lyricFilterEnabled = lyricFilterEnabled,
+                    lyricFilterPattern = lyricFilterPattern,
                     onRetryLyrics = { manager.retryLyrics() },
                     onRetryPlayback = { manager.retryCurrent() },
                     modifier = Modifier.weight(1f),
@@ -120,6 +139,10 @@ fun PlayerScreen(
                     showLyricTranslation = showLyricTranslation,
                     lyricFontScale = lyricFontScale,
                     lyricFontWeightIndex = lyricFontWeightIndex,
+                    playedColor = playedColor,
+                    unplayedColor = unplayedColor,
+                    lyricFilterEnabled = lyricFilterEnabled,
+                    lyricFilterPattern = lyricFilterPattern,
                     compactCoverMax = compactCoverMax,
                     onRetryLyrics = { manager.retryLyrics() },
                     onRetryPlayback = { manager.retryCurrent() },
@@ -236,6 +259,10 @@ private fun WidePlayerBody(
     showLyricTranslation: Boolean,
     lyricFontScale: Float,
     lyricFontWeightIndex: Int,
+    playedColor: Color,
+    unplayedColor: Color,
+    lyricFilterEnabled: Boolean,
+    lyricFilterPattern: String,
     onRetryLyrics: () -> Unit,
     onRetryPlayback: () -> Unit,
     modifier: Modifier = Modifier,
@@ -310,6 +337,10 @@ private fun WidePlayerBody(
             showTranslation = showLyricTranslation,
             fontScale = lyricFontScale,
             fontWeightIndex = lyricFontWeightIndex,
+            playedColor = playedColor,
+            unplayedColor = unplayedColor,
+            filterEnabled = lyricFilterEnabled,
+            filterPattern = lyricFilterPattern,
             onRetryLyrics = onRetryLyrics,
             modifier = Modifier.weight(0.60f).fillMaxHeight(),
         )
@@ -325,6 +356,10 @@ private fun CompactPlayerBody(
     showLyricTranslation: Boolean,
     lyricFontScale: Float,
     lyricFontWeightIndex: Int,
+    playedColor: Color,
+    unplayedColor: Color,
+    lyricFilterEnabled: Boolean,
+    lyricFilterPattern: String,
     compactCoverMax: androidx.compose.ui.unit.Dp,
     onRetryLyrics: () -> Unit,
     onRetryPlayback: () -> Unit,
@@ -392,6 +427,10 @@ private fun CompactPlayerBody(
             showTranslation = showLyricTranslation,
             fontScale = lyricFontScale,
             fontWeightIndex = lyricFontWeightIndex,
+            playedColor = playedColor,
+            unplayedColor = unplayedColor,
+            filterEnabled = lyricFilterEnabled,
+            filterPattern = lyricFilterPattern,
             onRetryLyrics = onRetryLyrics,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -519,6 +558,10 @@ private fun LyricPanel(
     showTranslation: Boolean,
     fontScale: Float,
     fontWeightIndex: Int,
+    playedColor: Color,
+    unplayedColor: Color,
+    filterEnabled: Boolean,
+    filterPattern: String,
     onRetryLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -531,6 +574,10 @@ private fun LyricPanel(
                 showTranslation = showTranslation,
                 fontScale = fontScale,
                 fontWeightIndex = fontWeightIndex,
+                playedColor = playedColor,
+                unplayedColor = unplayedColor,
+                filterEnabled = filterEnabled,
+                filterPattern = filterPattern,
             )
         } else {
             when (state.lyricState) {
@@ -583,31 +630,56 @@ private fun LyricWindow(
     showTranslation: Boolean,
     fontScale: Float,
     fontWeightIndex: Int,
+    playedColor: Color,
+    unplayedColor: Color,
+    filterEnabled: Boolean,
+    filterPattern: String,
 ) {
     val lines = state.lyrics
     val roomy = maxLines > 5
     val scale = LyricDisplaySettings.normalizeScale(fontScale)
     val lyricWeight = LyricDisplaySettings.fontWeight(fontWeightIndex)
-    val hasTranslations = showTranslation && lines.any { it.translation.isNotBlank() }
+    val visibleIndices = remember(lines, filterEnabled, filterPattern) {
+        LyricFilter.visibleIndices(lines, filterEnabled, filterPattern)
+    }
+    val displayLines = visibleIndices.map { lines[it] }
+    val hasTranslations = showTranslation && displayLines.any { it.translation.isNotBlank() }
+    val actualActive = state.lyricIndex.takeIf { it in lines.indices }
+    val resolvedActiveLine = if (actualActive != null) {
+        LyricFilter.resolveActiveLineIndex(visibleIndices, actualActive)
+    } else {
+        -1
+    }
+    val active = if (resolvedActiveLine >= 0) visibleIndices.indexOf(resolvedActiveLine) else -1
     val visibleCount = if (hasTranslations) {
         if (roomy) 5 else 3
     } else {
         maxLines
     }.coerceAtMost(maxLines)
-    val active = state.lyricIndex.takeIf { it in lines.indices }
-    val center = active ?: 0
+    if (displayLines.isEmpty()) {
+        Text(
+            text = "现有歌词均被过滤表达式隐藏",
+            color = unplayedColor.copy(alpha = 0.6f),
+            fontFamily = fontFamily,
+            fontSize = (if (roomy) 15f else 13f).times(scale).sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        )
+        return
+    }
+    val center = if (active >= 0) active else 0
     val halfBefore = (visibleCount - 1) / 2
-    val maxFrom = (lines.size - visibleCount).coerceAtLeast(0)
+    val maxFrom = (displayLines.size - visibleCount).coerceAtLeast(0)
     val from = (center - halfBefore).coerceIn(0, maxFrom)
-    val to = min(lines.lastIndex, from + visibleCount - 1)
+    val to = min(displayLines.lastIndex, from + visibleCount - 1)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (roomy) 10.dp else 7.dp),
     ) {
         for (index in from..to) {
-            val line = lines[index]
-            val isActive = active != null && index == active
-            val distance = if (active != null) abs(index - active) else index + 1
+            val line = displayLines[index]
+            val isActive = active >= 0 && index == active
+            val distance = if (active >= 0) abs(index - active) else index + 1
             val alpha = when {
                 isActive -> 1f
                 distance == 1 -> 0.70f
@@ -622,7 +694,7 @@ private fun LyricWindow(
                 if (line.text.isNotBlank()) {
                     Text(
                         text = line.text,
-                        color = PlayerWhite.copy(alpha = alpha),
+                        color = (if (isActive) playedColor else unplayedColor).copy(alpha = alpha),
                         fontFamily = fontFamily,
                         fontSize = if (isActive) {
                             (if (roomy) 23f else 18f).times(scale).sp
@@ -643,7 +715,9 @@ private fun LyricWindow(
                 if (showTranslation && line.translation.isNotBlank()) {
                     Text(
                         text = line.translation,
-                        color = PlayerWhite.copy(alpha = if (isActive) 0.84f else alpha * 0.82f),
+                        color = (if (isActive) playedColor else unplayedColor).copy(
+                            alpha = if (isActive) 0.70f else (alpha * 0.70f).coerceIn(0f, 1f),
+                        ),
                         fontFamily = fontFamily,
                         fontSize = (if (isActive) {
                             if (roomy) 14f else 12.5f

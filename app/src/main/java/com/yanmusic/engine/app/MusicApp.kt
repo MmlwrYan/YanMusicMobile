@@ -194,6 +194,7 @@ fun MusicApp(
                                     library = library,
                                     manager = manager,
                                     accent = playbackAccent,
+                                    coverAccent = coverAccent,
                                     onBack = { showPlayer = false },
                                 )
                             }

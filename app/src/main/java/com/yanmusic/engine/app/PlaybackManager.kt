@@ -97,6 +97,14 @@ class PlaybackManager(
     val lyricFontWeightIndex: StateFlow<Int> = _lyricFontWeightIndex.asStateFlow()
     private val _lyricPageBackgroundBlur = MutableStateFlow(false)
     val lyricPageBackgroundBlur: StateFlow<Boolean> = _lyricPageBackgroundBlur.asStateFlow()
+    private val _lyricPlayedColor = MutableStateFlow("")
+    val lyricPlayedColor: StateFlow<String> = _lyricPlayedColor.asStateFlow()
+    private val _lyricUnplayedColor = MutableStateFlow("")
+    val lyricUnplayedColor: StateFlow<String> = _lyricUnplayedColor.asStateFlow()
+    private val _lyricFilterEnabled = MutableStateFlow(false)
+    val lyricFilterEnabled: StateFlow<Boolean> = _lyricFilterEnabled.asStateFlow()
+    private val _lyricFilterPattern = MutableStateFlow("")
+    val lyricFilterPattern: StateFlow<String> = _lyricFilterPattern.asStateFlow()
 
     private var playJob: kotlinx.coroutines.Job? = null
     private var generation = 0L
@@ -185,6 +193,10 @@ class PlaybackManager(
         _lyricFontScale.value = stored.lyricFontScale
         _lyricFontWeightIndex.value = stored.lyricFontWeightIndex
         _lyricPageBackgroundBlur.value = stored.lyricPageBackgroundBlur
+        _lyricPlayedColor.value = stored.lyricPlayedColor
+        _lyricUnplayedColor.value = stored.lyricUnplayedColor
+        _lyricFilterEnabled.value = stored.lyricFilterEnabled
+        _lyricFilterPattern.value = stored.lyricFilterPattern
         networkAvailable = networkMonitor.isOnline()
         _state.value = _state.value.copy(networkAvailable = networkAvailable)
         diagnostics.record(
@@ -676,6 +688,41 @@ class PlaybackManager(
             fontWeightIndex = _lyricFontWeightIndex.value,
             backgroundBlur = _lyricPageBackgroundBlur.value,
         )
+    }
+
+    fun setLyricPlayedColor(value: String) {
+        val normalized = LyricDisplaySettings.normalizeColor(value)
+        if (_lyricPlayedColor.value == normalized) return
+        _lyricPlayedColor.value = normalized
+        persistLyricColors()
+    }
+
+    fun setLyricUnplayedColor(value: String) {
+        val normalized = LyricDisplaySettings.normalizeColor(value)
+        if (_lyricUnplayedColor.value == normalized) return
+        _lyricUnplayedColor.value = normalized
+        persistLyricColors()
+    }
+
+    private fun persistLyricColors() {
+        store.saveLyricColors(_lyricPlayedColor.value, _lyricUnplayedColor.value)
+    }
+
+    fun setLyricFilterEnabled(enabled: Boolean) {
+        if (_lyricFilterEnabled.value == enabled) return
+        _lyricFilterEnabled.value = enabled
+        persistLyricFilter()
+    }
+
+    fun setLyricFilterPattern(pattern: String) {
+        val sanitized = LyricFilter.sanitizePattern(pattern)
+        if (_lyricFilterPattern.value == sanitized) return
+        _lyricFilterPattern.value = sanitized
+        persistLyricFilter()
+    }
+
+    private fun persistLyricFilter() {
+        store.saveLyricFilter(_lyricFilterEnabled.value, _lyricFilterPattern.value)
     }
 
     private fun isSystemDarkTheme(): Boolean =
