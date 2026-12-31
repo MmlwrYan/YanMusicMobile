@@ -415,8 +415,9 @@ YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫
 3. **统一 AuthManager 表单状态机。** 新增 `LoginMethod`、`LoginFormUiState` 和
    `sendSmsCode/loginBySms/loginByPassword/loginByToken`：验证码 60 秒倒计时、发送与登录
    分开的 loading、任务取消和代次、字段校验、错误/成功/安全验证事件、会话保存后刷新资料。
-   UI 还未重构，旧二维码弹窗暂未替换；接入 UI 时必须按桌面 `Login.vue` 的登录设计，
-   不能把旧弹窗当作 v0.8 的登录页。
+   UI 已按桌面 `Login.vue` 重构为全屏 `YanLoginScreen`：渐变背景、返回圆钮、首次使用提示、
+   420dp 圆角卡片、底部“其他登录方式”圆形图标，内容覆盖扫码/验证码/账号密码/Token；
+   旧二维码弹窗已移除。微信在决定前不显示为可用入口。
 4. **微信登录暂缓直接移植。** 桌面 `login_wx_create.js`/`login_openplat.js` 在服务端使用
    WeChat Open Platform 的 appid/secret 去换 access_token、ticket/二维码，再换 code 调
    `/v6/login_by_openplat`。Android 无服务端时，直接实现需要把第三方 secret 放进 APK，或
@@ -426,7 +427,7 @@ YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫
 5. **测试分两层。** 纯协议层用桌面 CryptoJS/node-forge 的固定向量做单测（全是假手机号/
    假 token）；真实环境验证需要真实手机号验证码、账号密码、微信扫码和有效 token。没有
    凭据时不得用模拟响应冒充真实登录成功。二维码/验证码/密码/token 的取消、过期、限流、
-   重复点击和网络失败都要在 UI 接入后补真机/状态测试。
+   重复点击和网络失败都要在真机补状态/交互测试（UI 已接入，但本轮 WSA 窗口不可用）。
 
 ### 未选择的方案与原因
 
@@ -441,7 +442,9 @@ YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫
 
 - 截至 2026-12-31，已落地手机验证码发送/登录、账号密码登录、手动 token 登录的协议加解密/
   签名/响应解析，以及 AuthManager 状态机；新增 `KugouLoginProtocolTest` 7 例，完整单测
-  86 例通过。**登录 UI、整体登录页重构、微信扫码链路和真实账号登录验证尚未完成**。
+  86 例通过。登录页 UI 已按桌面 `Login.vue` 实现（扫码/验证码/账号密码/Token，旧二维码
+  弹窗已移除；微信未显示为可用入口），但尚未在 WSA 目视/交互验证；**微信扫码链路、
+  登录安全验证容器与真实账号登录验证尚未完成**。
 - 本轮没有向真实手机号发送验证码，也没有提交任何真实 token/密码；真实验证需要后续
   用户提供可用方式或有效凭据。
 - WSA 窗口本轮被外部最小化，v0.7 的长播/长离线等真机验证继续被阻塞；v0.8 的未发布书面

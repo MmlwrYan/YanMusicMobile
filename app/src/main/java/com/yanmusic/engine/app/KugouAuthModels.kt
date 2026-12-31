@@ -1,7 +1,7 @@
 package com.yanmusic.engine.app
 
 class KugouAuthExpiredException(
-    message: String = "登录已失效，请重新扫码登录",
+    message: String = "登录已失效，请重新登录",
 ) : Exception(message)
 
 /** 登录接口要求完成酷狗官方安全验证；eventId 用于打开受限验证容器。 */

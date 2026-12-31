@@ -62,7 +62,7 @@ internal val PlaybackErrorKind.actionHint: String
         PlaybackErrorKind.UPSTREAM_PROTOCOL -> "酷狗接口可能已变更或返回缺字段，请稍后重试或检查更新"
         PlaybackErrorKind.UPSTREAM_UNAVAILABLE -> "酷狗服务暂时不可用，请稍后重试"
         PlaybackErrorKind.VERIFICATION -> "请在酷狗安全验证页完成验证后重试"
-        PlaybackErrorKind.AUTH_EXPIRED -> "请重新扫码登录"
+        PlaybackErrorKind.AUTH_EXPIRED -> "请重新登录"
         PlaybackErrorKind.RIGHTS -> "当前账号没有这首歌的播放权益，可切换其他曲目"
         PlaybackErrorKind.REGION -> "当前地区暂不支持播放这首歌"
         PlaybackErrorKind.URL_EXPIRED -> "重试时会刷新当前曲目的播放地址"

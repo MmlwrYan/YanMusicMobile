@@ -110,7 +110,7 @@ class AuthManager(context: Context) {
         val dfid = try {
             client.registerDevice(current, sessionSnapshot())
         } catch (expired: KugouAuthExpiredException) {
-            invalidateSession("登录已失效，请重新扫码登录")
+            invalidateSession("登录已失效，请重新登录")
             throw expired
         }
         val updated = current.copy(dfid = dfid)
@@ -351,6 +351,18 @@ class AuthManager(context: Context) {
         _state.update { it.copy(loginForm = LoginFormUiState()) }
     }
 
+    /** 关闭登录页/切换入口时取消未完成的验证码、登录任务和倒计时，不把迟到结果写入会话。 */
+    fun cancelLogin() {
+        loginGeneration++
+        loginJob?.cancel()
+        smsCodeJob?.cancel()
+        smsCountdownJob?.cancel()
+        loginJob = null
+        smsCodeJob = null
+        smsCountdownJob = null
+        _state.update { it.copy(loginForm = LoginFormUiState()) }
+    }
+
     fun refreshProfile() {
         val session = _state.value.session ?: return
         if (profileJob?.isActive == true) return
@@ -382,7 +394,7 @@ class AuthManager(context: Context) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (expired: KugouAuthExpiredException) {
-                invalidateSession("登录已失效，请重新扫码登录")
+                invalidateSession("登录已失效，请重新登录")
             } catch (error: Throwable) {
                 _state.update {
                     it.copy(
@@ -425,7 +437,7 @@ class AuthManager(context: Context) {
     }
 
     fun onAuthExpired() {
-        invalidateSession("登录已失效，请重新扫码登录")
+        invalidateSession("登录已失效，请重新登录")
     }
 
     /** 仅 Debug 构建可用的登录失效演练入口：保存一个无效 token，让真实接口返回 20018。 */

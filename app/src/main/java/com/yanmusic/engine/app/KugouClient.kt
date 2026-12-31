@@ -961,7 +961,7 @@ class KugouClient(
     private fun nowSeconds(): Long = System.currentTimeMillis() / 1000L
 
     private fun apiErrorMessage(root: JSONObject, fallback: String): String = when (root.optInt("error_code", 0)) {
-        20018 -> "登录已失效，请重新扫码登录"
+        20018 -> "登录已失效，请重新登录"
         20028 -> "需要完成酷狗安全验证"
         35104 -> "这首歌需要会员或购买权益，当前账号暂时无法播放"
         31863 -> "当前账号暂时无法播放所请求的音质，可能需要会员或购买权益"

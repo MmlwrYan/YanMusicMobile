@@ -1520,7 +1520,7 @@ private fun ProfileHeroCard(
             ) {
                 if (session == null) {
                     YanPillButton(
-                        text = "扫码登录",
+                    text = "立即登录",
                         icon = Icons.Rounded.Login,
                         onClick = onLogin,
                     )

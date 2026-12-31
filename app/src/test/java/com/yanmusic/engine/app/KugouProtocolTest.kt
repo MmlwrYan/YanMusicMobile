@@ -230,7 +230,7 @@ class KugouProtocolTest {
         val expired = assertFailsWith<KugouAuthExpiredException> {
             KugouClient.parseSongUrlResult(JSONObject().put("error_code", 20018), "128", 0L)
         }
-        assertTrue(expired.message!!.contains("重新扫码"))
+            assertTrue(expired.message!!.contains("重新登录"))
 
         val verification = assertFailsWith<KugouSongUrlException> {
             KugouClient.parseSongUrlResult(JSONObject().put("error_code", 20028), "128", 0L)
