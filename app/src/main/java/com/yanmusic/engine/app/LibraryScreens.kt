@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -313,6 +314,8 @@ fun HistoryScreen(
         }
     }
     val tracks = remember(filtered) { filtered.map { it.track } }
+    var tab by rememberSaveable { mutableStateOf(0) }
+    val stats = remember(entries, nowMs) { HistoryStatsCalculator.compute(entries, nowMs) }
 
     Column(
         modifier = Modifier
@@ -324,10 +327,18 @@ fun HistoryScreen(
             subtitle = "${entries.size} 条 · 本机最多保留 100 首",
             onBack = onBack,
         )
-        if (entries.isNotEmpty()) {
-            HistorySearchField(value = query, onValueChange = { query = it })
-        }
-        YanSectionTitle(
+        HistorySectionTabs(tab = tab, onSelect = { tab = it })
+        if (tab == 1) {
+            HistoryStatsContent(
+                stats = stats,
+                onBrowse = onBrowse,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        } else {
+            if (entries.isNotEmpty()) {
+                HistorySearchField(value = query, onValueChange = { query = it })
+            }
+            YanSectionTitle(
             title = "最近播放",
             subtitle = when {
                 entries.isEmpty() -> null
@@ -340,7 +351,7 @@ fun HistoryScreen(
                 { confirmClear = true }
             } else null,
         )
-        when {
+            when {
             entries.isEmpty() -> YanEmptyState(
                 title = "还没有播放记录",
                 subtitle = "在首页或搜索页播放一首歌，它会自动出现在最近播放里。",
@@ -406,6 +417,7 @@ fun HistoryScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -497,6 +509,438 @@ private fun HistoryDayHeader(label: String, count: Int) {
         Text(
             text = "$count 首",
             color = palette.textTertiary,
+            fontSize = 11.sp,
+        )
+    }
+}
+
+@Composable
+private fun HistorySectionTabs(tab: Int, onSelect: (Int) -> Unit) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 2.dp)
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.78f))
+            .border(1.dp, palette.border.copy(alpha = 0.72f), shape)
+            .padding(4.dp),
+    ) {
+        listOf(
+            Triple(0, "歌曲", Icons.Rounded.MusicNote),
+            Triple(1, "统计", Icons.Rounded.BarChart),
+        ).forEach { (index, label, icon) ->
+            val active = tab == index
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (active) palette.accentSoft else Color.Transparent)
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (active) palette.accent else palette.textTertiary,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    color = if (active) palette.accent else palette.textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryStatsContent(
+    stats: HistoryStats,
+    onBrowse: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (stats.totalSongs == 0) {
+        Column(modifier = modifier) {
+            YanEmptyState(
+                title = "还没有播放记录",
+                subtitle = "在首页或搜索页播放一首歌，它会自动出现在这里。",
+                icon = Icons.Rounded.BarChart,
+                actionLabel = "去首页听听",
+                onAction = onBrowse,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        }
+        return
+    }
+    LazyColumn(modifier = modifier, contentPadding = PaddingValues(bottom = 20.dp)) {
+        item(key = "historyStatCards") { HistoryStatCards(stats.cards) }
+        item(key = "historyWeek") { HistoryWeekPanel(stats.recentDays) }
+        item(key = "historyTime") { HistoryTimePanel(stats.timeBuckets) }
+        item(key = "historyArtists") { HistoryArtistPanel(stats.topArtists) }
+        item(key = "historySongs") { HistoryTopSongsPanel(stats.topSongs) }
+        stats.topAlbum?.let { album ->
+            item(key = "historyAlbum") { HistoryAlbumHighlight(album) }
+        }
+    }
+}
+
+@Composable
+private fun HistoryStatCards(cards: List<HistoryStatCard>) {
+    val palette = YanTheme.palette
+    Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        cards.chunked(2).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                row.forEach { card ->
+                    val shape = RoundedCornerShape(14.dp)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(shape)
+                            .background(palette.card.copy(alpha = 0.9f))
+                            .border(1.dp, palette.border.copy(alpha = 0.7f), shape)
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            text = card.label,
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp,
+                        )
+                        Text(
+                            text = card.value,
+                            color = palette.textPrimary,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                        Text(
+                            text = card.caption,
+                            color = palette.textTertiary,
+                            fontSize = 10.5.sp,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryPanel(
+    title: String,
+    subtitle: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.85f))
+            .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
+            .padding(14.dp),
+    ) {
+        Text(
+            text = title,
+            color = palette.textPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = subtitle,
+            color = palette.textSecondary,
+            fontSize = 11.5.sp,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        content()
+    }
+}
+
+@Composable
+private fun HistoryWeekPanel(days: List<HistoryDayStat>) {
+    val palette = YanTheme.palette
+    HistoryPanel(title = "最近 7 天", subtitle = "按最后播放日期统计歌曲回访") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            days.forEach { day ->
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = day.value.toString(),
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier.height(64.dp).fillMaxWidth(),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        val barHeight = if (day.value > 0) {
+                            64.dp * maxOf(0.12f, day.ratio)
+                        } else {
+                            3.dp
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(12.dp)
+                                .height(barHeight)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (day.label == "今天") palette.accent
+                                    else palette.accent.copy(alpha = 0.55f),
+                                ),
+                        )
+                    }
+                    Text(
+                        text = day.label,
+                        color = palette.textSecondary,
+                        fontSize = 10.5.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Text(
+                        text = day.dateLabel,
+                        color = palette.textTertiary,
+                        fontSize = 9.5.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryTimePanel(buckets: List<HistoryTimeBucketStat>) {
+    val palette = YanTheme.palette
+    HistoryPanel(title = "时段偏好", subtitle = "按最后播放时间归类") {
+        buckets.forEach { bucket ->
+            Column(modifier = Modifier.padding(vertical = 5.dp)) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = bucket.label,
+                        color = palette.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "${bucket.value} 首",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(palette.track),
+                ) {
+                    if (bucket.value > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(maxOf(0.08f, bucket.ratio).coerceAtMost(1f))
+                                .fillMaxHeight()
+                                .background(palette.accent),
+                        )
+                    }
+                }
+                Text(
+                    text = bucket.hint,
+                    color = palette.textTertiary,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryArtistPanel(artists: List<HistoryArtistStat>) {
+    val palette = YanTheme.palette
+    HistoryPanel(title = "常听歌手", subtitle = "按本地累计播放次数排序") {
+        if (artists.isEmpty()) {
+            Text("暂无歌手统计", color = palette.textTertiary, fontSize = 12.sp)
+        }
+        val topPlays = maxOf(1, artists.firstOrNull()?.plays ?: 1)
+        artists.forEachIndexed { index, artist ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(palette.accentSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "${index + 1}",
+                        color = palette.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = artist.name,
+                        color = palette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = "${artist.songs} 首歌曲",
+                        color = palette.textSecondary,
+                        fontSize = 10.5.sp,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(palette.track),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((artist.plays.toFloat() / topPlays).coerceAtLeast(0.10f).coerceAtMost(1f))
+                                .fillMaxHeight()
+                                .background(palette.accent),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${artist.plays} 次",
+                    color = palette.textSecondary,
+                    fontSize = 11.5.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryTopSongsPanel(songs: List<HistorySongStat>) {
+    val palette = YanTheme.palette
+    HistoryPanel(title = "高频歌曲", subtitle = "越常复听越靠前") {
+        if (songs.isEmpty()) {
+            Text("暂无歌曲统计", color = palette.textTertiary, fontSize = 12.sp)
+        }
+        songs.forEachIndexed { index, song ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${index + 1}",
+                    color = palette.textTertiary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.width(20.dp),
+                )
+                CoverArt(
+                    url = song.track.coverUrl,
+                    title = song.track.title,
+                    modifier = Modifier.size(38.dp),
+                    shape = RoundedCornerShape(9.dp),
+                )
+                Spacer(Modifier.width(9.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = song.track.title,
+                        color = palette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${song.track.artist} · ${song.lastPlayedLabel}",
+                        color = palette.textSecondary,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${song.plays} 次",
+                    color = palette.textSecondary,
+                    fontSize = 11.5.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryAlbumHighlight(album: HistoryAlbumStat) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .clip(shape)
+            .background(palette.accentSoft)
+            .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Album,
+            contentDescription = null,
+            tint = palette.accent,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "最常回访专辑",
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+            )
+            Text(
+                text = album.name,
+                color = palette.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "${album.plays} 次 · ${album.songs} 首",
+            color = palette.textSecondary,
             fontSize = 11.sp,
         )
     }
