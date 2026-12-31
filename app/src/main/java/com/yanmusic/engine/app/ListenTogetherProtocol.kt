@@ -777,4 +777,15 @@ object ListenTogetherProtocol {
         val url = readNestedString(payload, "url", "play_url", "playurl")
         return url.takeIf { it.startsWith("http://") || it.startsWith("https://") }.orEmpty()
     }
+
+    /** 由当前播放队列生成房间初始音频引用（与桌面 toListenTogetherAudioRefs 同语义）。 */
+    fun audioRefsFromTracks(tracks: List<Track>, limit: Int = 30): List<ListenTogetherAudioRef> =
+        tracks.asSequence()
+            .filter { !it.isLocal && it.hash.isNotBlank() }
+            .take(limit)
+            .map { ListenTogetherAudioRef(hash = it.hash.trim(), mixSongId = it.albumAudioId) }
+            .toList()
+
+    fun isOwner(room: ListenTogetherRoom, userId: Long?): Boolean =
+        userId != null && room.ownerId == userId.toString()
 }

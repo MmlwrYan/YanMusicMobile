@@ -1348,7 +1348,9 @@ class KugouClient(
             extraParams = mapOf("biz" to ListenTogetherProtocol.MUSIC_BIZ),
         ).let { JSONObject(it.body) }
         ensureListenTogetherSuccess(root, "一起听房间状态查询失败，请稍后重试")
-        if (!ListenTogetherProtocol.isRoomLive(root)) throw KugouException("房间不存在或已解散")
+        if (!ListenTogetherProtocol.isRoomLive(root)) {
+            throw KugouException("房间不存在或已解散", upstreamCode = 20005)
+        }
     }
 
     suspend fun listenTogetherHeartbeat(
@@ -1597,7 +1599,7 @@ class KugouClient(
             root.optString("error").ifBlank { root.optString("msg") }
         }.trim()
         val mapped = upstream.ifBlank { ListenTogetherProtocol.errorMessage(code) }
-        throw KugouException(mapped.ifBlank { fallback })
+        throw KugouException(mapped.ifBlank { fallback }, upstreamCode = code)
     }
 
     private fun ensureCloudSuccess(root: JSONObject, fallback: String) {

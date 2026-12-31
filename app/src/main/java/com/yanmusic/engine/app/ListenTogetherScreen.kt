@@ -1,0 +1,932 @@
+package com.yanmusic.engine.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.yanmusic.engine.ui.theme.YanTheme
+import kotlin.math.max
+
+/**
+ * 一起听（众乐房）：房间列表、按房间号加入、创建房间、会话详情/成员/远端播放状态展示、
+ * 心跳与离开/结束。当前只展示房间播放状态，尚未把房间歌曲接入本地播放器、聊天或点歌。
+ */
+@Composable
+fun ListenTogetherScreen(
+    listen: ListenTogetherManager,
+    authState: AuthUiState,
+    playerState: PlayerSnapshot,
+    horizontalPadding: Dp,
+    onLogin: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    val state by listen.state.collectAsState()
+    val session = authState.session
+    var createOpen by rememberSaveable { mutableStateOf(false) }
+    var joinInput by rememberSaveable { mutableStateOf("") }
+    var copiedRoomId by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    val queueAudios = remember(playerState.queue) {
+        ListenTogetherProtocol.audioRefsFromTracks(playerState.queue)
+    }
+
+    LaunchedEffect(session?.userId) {
+        listen.onSession(session?.userId)
+        if (session != null) listen.loadRooms()
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> listen.setScreenActive(true)
+                Lifecycle.Event.ON_STOP -> listen.setScreenActive(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            listen.setScreenActive(true)
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            listen.setScreenActive(false)
+        }
+    }
+    val activeRoomId = state.activeRoom?.id
+    LaunchedEffect(activeRoomId) {
+        copiedRoomId = false
+    }
+
+    if (session == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = horizontalPadding, end = horizontalPadding, top = 8.dp),
+        ) {
+            LibrarySubpageHeader(
+                title = "一起听",
+                subtitle = "登录后创建、加入众乐房",
+                onBack = onBack,
+            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Rounded.Groups,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(46.dp),
+                    )
+                    Text(
+                        text = "登录后一起听",
+                        color = palette.textPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 14.dp),
+                    )
+                    Text(
+                        text = "一起听房间属于你的酷狗账号，需要登录后创建或加入。",
+                        color = palette.textSecondary,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 16.dp, start = 16.dp, end = 16.dp),
+                    )
+                    YanPillButton(text = "去登录", onClick = onLogin)
+                }
+            }
+        }
+        return
+    }
+
+    val activeRoom = state.activeRoom
+    if (activeRoom != null) {
+        SessionContent(
+            state = state,
+            room = activeRoom,
+            session = session,
+            listen = listen,
+            horizontalPadding = horizontalPadding,
+            copiedRoomId = copiedRoomId,
+            onCopyRoomId = {
+                clipboard.setText(AnnotatedString(activeRoom.id))
+                copiedRoomId = true
+            },
+            onBack = onBack,
+        )
+    } else {
+        RoomsContent(
+            state = state,
+            listen = listen,
+            joinInput = joinInput,
+            onJoinInputChange = { joinInput = it },
+            queueAudiosCount = queueAudios.size,
+            horizontalPadding = horizontalPadding,
+            onCreate = { createOpen = true },
+            onBack = onBack,
+        )
+    }
+
+    if (createOpen) {
+        CreateRoomDialog(
+            creating = state.creating,
+            queueAudios = queueAudios,
+            onDismiss = { if (!state.creating) createOpen = false },
+            onCreate = { name, privacy, capacity ->
+                listen.createRoom(name, privacy, capacity, queueAudios)
+                createOpen = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun RoomsContent(
+    state: ListenTogetherUiState,
+    listen: ListenTogetherManager,
+    joinInput: String,
+    onJoinInputChange: (String) -> Unit,
+    queueAudiosCount: Int,
+    horizontalPadding: Dp,
+    onCreate: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    val busy = state.joiningRoomId != null || state.creating || state.leaving
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = horizontalPadding,
+            end = horizontalPadding,
+            top = 8.dp,
+            bottom = 24.dp,
+        ),
+    ) {
+        item(key = "togetherHeader") {
+            LibrarySubpageHeader(
+                title = "一起听",
+                subtitle = "众乐房房间列表与会话（需登录）",
+                onBack = onBack,
+            )
+        }
+        item(key = "togetherNotice") {
+            Text(
+                text = "当前支持浏览/加入/创建房间、查看成员与房间播放状态、心跳、离开/结束；聊天、点歌、房间歌单与本地音频同步尚未接入。",
+                color = palette.textSecondary,
+                fontSize = 11.5.sp,
+                lineHeight = 17.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.accentSoft)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            )
+        }
+        item(key = "togetherJoinById") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val shape = RoundedCornerShape(12.dp)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(shape)
+                        .background(palette.card.copy(alpha = 0.85f))
+                        .border(1.dp, palette.border.copy(alpha = 0.8f), shape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (joinInput.isBlank()) {
+                            Text("输入房间号加入", color = palette.textTertiary, fontSize = 12.5.sp)
+                        }
+                        BasicTextField(
+                            value = joinInput,
+                            onValueChange = onJoinInputChange,
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                if (busy) {
+                    Text("处理中…", color = palette.textSecondary, fontSize = 12.sp)
+                } else {
+                    YanPillButton(
+                        text = "加入",
+                        filled = false,
+                        onClick = { listen.joinRoomById(joinInput) },
+                    )
+                }
+            }
+        }
+        item(key = "togetherCreate") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "创建房间",
+                        color = palette.textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (queueAudiosCount > 0) {
+                            "用当前播放队列中的 $queueAudiosCount 首可播放歌曲初始化房间"
+                        } else {
+                            "当前播放队列没有可播放歌曲，请先播放歌曲再创建"
+                        },
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                if (busy) {
+                    Text("处理中…", color = palette.textSecondary, fontSize = 12.sp)
+                } else {
+                    YanPillButton(
+                        text = "创建",
+                        onClick = onCreate,
+                    )
+                }
+            }
+        }
+        state.roomsError?.let { error ->
+            item(key = "togetherRoomsError") {
+                YanInlineMessage(
+                    text = error,
+                    actionLabel = if (!busy) "刷新列表" else null,
+                    onAction = if (!busy) {
+                        {
+                            listen.clearErrors()
+                            listen.loadRooms(force = true)
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            }
+        }
+        state.message?.let { message ->
+            item(key = "togetherMessage") {
+                Text(
+                    text = message,
+                    color = palette.success,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
+        item(key = "togetherRoomsTitle") {
+            YanSectionTitle(
+                title = "众乐房",
+                subtitle = if (state.roomsLoaded) {
+                    "已加载 ${state.rooms.size} 个 / 服务器总数 ${max(state.roomsTotal, state.rooms.size)}"
+                } else {
+                    null
+                },
+            )
+        }
+        when {
+            state.roomsLoading && state.rooms.isEmpty() -> item(key = "togetherRoomsLoading") {
+                YanLoadingRows(rows = 5)
+            }
+            !state.roomsLoading && state.roomsError == null && state.roomsLoaded && state.rooms.isEmpty() -> item(key = "togetherRoomsEmpty") {
+                Text(
+                    text = "暂时没有可加入的众乐房。点击上方“加入”或稍后刷新。",
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                )
+            }
+        }
+        items(
+            items = state.rooms,
+            key = { room -> "togetherRoom:${room.id}" },
+        ) { room ->
+            ListenTogetherRoomRow(
+                room = room,
+                joining = state.joiningRoomId == room.id,
+                busy = busy,
+                onJoin = { listen.joinRoom(room) },
+            )
+        }
+        if (state.rooms.isNotEmpty()) {
+            item(key = "togetherRoomsFooter") {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        state.loadingMore -> Text(
+                            text = "正在加载更多…",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                        )
+                        state.roomsHasMore -> YanPillButton(
+                            text = "加载更多",
+                            filled = false,
+                            onClick = { listen.loadMoreRooms() },
+                        )
+                        else -> Text(
+                            text = "没有更多房间",
+                            color = palette.textTertiary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListenTogetherRoomRow(
+    room: ListenTogetherRoom,
+    joining: Boolean,
+    busy: Boolean,
+    onJoin: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.9f))
+            .border(1.dp, palette.border.copy(alpha = 0.7f), shape)
+            .padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = room.name,
+                    color = palette.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "房主 ${room.ownerName} · ${room.memberCount} 人",
+                    color = palette.textSecondary,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            when {
+                joining -> Text("加入中…", color = palette.accent, fontSize = 12.sp)
+                busy -> Text("处理中…", color = palette.textSecondary, fontSize = 12.sp)
+                else -> YanPillButton(text = "加入", onClick = onJoin)
+            }
+        }
+        if (room.currentSongName.isNotBlank()) {
+            Text(
+                text = "正在听：${room.currentSongName}" +
+                    if (room.currentArtistName.isNotBlank()) " - ${room.currentArtistName}" else "",
+                color = palette.textPrimary,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        if (room.notice.isNotBlank()) {
+            Text(
+                text = room.notice,
+                color = palette.textSecondary,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        val tags = room.tags.map { it.name }.filter { it.isNotBlank() }
+        if (tags.isNotEmpty()) {
+            Text(
+                text = tags.joinToString(" · "),
+                color = palette.textTertiary,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionContent(
+    state: ListenTogetherUiState,
+    room: ListenTogetherRoom,
+    session: KugouSession,
+    listen: ListenTogetherManager,
+    horizontalPadding: Dp,
+    copiedRoomId: Boolean,
+    onCopyRoomId: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    val busy = state.syncing || state.leaving
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = horizontalPadding,
+            end = horizontalPadding,
+            top = 8.dp,
+            bottom = 24.dp,
+        ),
+    ) {
+        item(key = "togetherSessionHeader") {
+            LibrarySubpageHeader(
+                title = "一起听",
+                subtitle = "众乐房会话",
+                onBack = onBack,
+            )
+        }
+        item(key = "togetherSessionRoom") {
+            val shape = RoundedCornerShape(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .clip(shape)
+                    .background(palette.card.copy(alpha = 0.9f))
+                    .border(1.dp, palette.border.copy(alpha = 0.7f), shape)
+                    .padding(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = room.name,
+                            color = palette.textPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "房主 ${room.ownerName} · ${room.memberCount} 人",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    Text(
+                        text = if (ListenTogetherProtocol.isOwner(room, session.userId)) "我是房主" else "成员",
+                        color = palette.accent,
+                        fontSize = 11.5.sp,
+                    )
+                }
+                Text(
+                    text = "房间号：${room.id}",
+                    color = palette.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (copiedRoomId) "已复制房间号，可发给好友加入" else "复制房间号邀请好友",
+                        color = if (copiedRoomId) palette.success else palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    YanPillButton(
+                        text = if (copiedRoomId) "已复制" else "复制",
+                        filled = false,
+                        onClick = onCopyRoomId,
+                    )
+                }
+                if (room.notice.isNotBlank()) {
+                    Text(
+                        text = room.notice,
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+                if (room.currentSongName.isNotBlank()) {
+                    Text(
+                        text = "房间歌曲：${room.currentSongName}" +
+                            if (room.currentArtistName.isNotBlank()) " - ${room.currentArtistName}" else "",
+                        color = palette.textPrimary,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+        }
+        state.message?.let { message ->
+            item(key = "togetherSessionMessage") {
+                Text(
+                    text = message,
+                    color = palette.success,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
+        state.sessionError?.let { error ->
+            item(key = "togetherSessionError") {
+                YanInlineMessage(
+                    text = error,
+                    actionLabel = if (!busy) "重试刷新" else null,
+                    onAction = if (!busy) {
+                        { listen.refreshSession() }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
+        item(key = "togetherSessionPlayback") {
+            val shape = RoundedCornerShape(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .clip(shape)
+                    .background(palette.card.copy(alpha = 0.85f))
+                    .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
+                    .padding(14.dp),
+            ) {
+                Text(
+                    text = "房间播放状态",
+                    color = palette.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val playback = state.remotePlayback
+                if (playback == null) {
+                    Text(
+                        text = if (state.syncing || state.roomLoading) "正在同步房间播放状态…" else "暂未获取到房间播放状态，可点击“刷新状态”。",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                } else {
+                    Text(
+                        text = "${if (playback.playing) "播放中" else "已暂停"} · ${formatTogetherPosition(playback.positionSeconds)}",
+                        color = palette.accent,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    Text(
+                        text = "曲目标识：${playback.hash.take(12)}…",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Text(
+                        text = "本地音频同步尚未接入：这里只显示房间远端状态，暂时不能在本机播放或控制房间歌曲。",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+        }
+        item(key = "togetherSessionActions") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (busy) {
+                    Text(
+                        text = if (state.leaving) "正在处理…" else "正在刷新…",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                } else {
+                    YanPillButton(
+                        text = "刷新状态",
+                        filled = false,
+                        onClick = { listen.refreshSession() },
+                    )
+                    YanPillButton(
+                        text = "离开房间",
+                        filled = false,
+                        onClick = { listen.leaveRoom() },
+                    )
+                    if (ListenTogetherProtocol.isOwner(room, session.userId)) {
+                        YanPillButton(
+                            text = "结束房间",
+                            filled = false,
+                            onClick = { listen.dismissRoom() },
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "togetherMembersTitle") {
+            YanSectionTitle(
+                title = "房间成员",
+                subtitle = if (state.membersLoading) "正在加载成员…" else "${state.members.size} 人",
+            )
+        }
+        if (state.members.isEmpty()) {
+            item(key = "togetherMembersEmpty") {
+                Text(
+                    text = if (state.membersLoading) "正在加载成员…" else "暂无成员信息，可刷新状态或稍后重试。",
+                    color = palette.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                )
+            }
+        } else {
+            items(
+                items = state.members,
+                key = { member -> "togetherMember:${member.userId}" },
+            ) { member ->
+                ListenTogetherMemberRow(member)
+            }
+        }
+        item(key = "togetherSessionNote") {
+            Text(
+                text = "一起听当前支持房间列表、创建/按房间号加入、成员与远端播放状态刷新、心跳、离开/结束；聊天、点歌、房间歌单与本地音频同步尚未接入。",
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier.padding(top = 14.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ListenTogetherMemberRow(member: ListenTogetherMember) {
+    val palette = YanTheme.palette
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(palette.accentSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = member.nickname.take(1).ifBlank { "听" },
+                color = palette.accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = member.nickname,
+                color = palette.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = when (member.memberType) {
+                    1 -> "学习中"
+                    2 -> "围观中"
+                    else -> "房间成员"
+                },
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 1.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CreateRoomDialog(
+    creating: Boolean,
+    queueAudios: List<ListenTogetherAudioRef>,
+    onDismiss: () -> Unit,
+    onCreate: (String, Int, Int) -> Unit,
+) {
+    val palette = YanTheme.palette
+    var name by rememberSaveable { mutableStateOf("") }
+    var privacy by rememberSaveable { mutableStateOf(1) }
+    var capacity by rememberSaveable { mutableStateOf(5) }
+    val canCreate = name.trim().isNotEmpty() && queueAudios.isNotEmpty() && !creating
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val shape = RoundedCornerShape(20.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(palette.background)
+                    .border(1.dp, palette.border.copy(alpha = 0.8f), shape)
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "创建一起听房间",
+                            color = palette.textPrimary,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "众乐房 · 用当前播放队列初始化（最多 30 首）",
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "关闭",
+                            tint = palette.textSecondary,
+                        )
+                    }
+                }
+                Text(
+                    text = "房间名称",
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 14.dp),
+                )
+                val fieldShape = RoundedCornerShape(12.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clip(fieldShape)
+                        .background(palette.card.copy(alpha = 0.9f))
+                        .border(1.dp, palette.border.copy(alpha = 0.8f), fieldShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    if (name.isBlank()) {
+                        Text("例如：今晚一起听", color = palette.textTertiary, fontSize = 12.5.sp)
+                    }
+                    BasicTextField(
+                        value = name,
+                        onValueChange = { name = it.take(40) },
+                        singleLine = true,
+                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                        cursorBrush = SolidColor(palette.accent),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text(
+                    text = "房间类型",
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 14.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    YanChip(text = "公开房间", selected = privacy == 1, onClick = { privacy = 1 })
+                    YanChip(text = "私密房间", selected = privacy == 2, onClick = { privacy = 2 })
+                }
+                if (privacy == 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "人数上限",
+                            color = palette.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        YanPillButton(
+                            text = "−",
+                            filled = false,
+                            onClick = { capacity = (capacity - 1).coerceIn(2, 20) },
+                        )
+                        Text(
+                            text = capacity.toString(),
+                            color = palette.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                        YanPillButton(
+                            text = "+",
+                            filled = false,
+                            onClick = { capacity = (capacity + 1).coerceIn(2, 20) },
+                        )
+                    }
+                }
+                Text(
+                    text = if (queueAudios.isEmpty()) {
+                        "当前播放队列中没有可播放歌曲，无法创建房间。请先播放歌曲。"
+                    } else {
+                        "将使用当前队列中的 ${queueAudios.size} 首歌曲；创建后可在房间页查看成员与远端播放状态。"
+                    },
+                    color = if (queueAudios.isEmpty()) palette.danger else palette.textSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                Text(
+                    text = "说明：房间歌曲的本地播放、同步控制、聊天与点歌尚未接入；当前创建的房间只用于房间列表/成员/远端状态与会话流程。",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    YanPillButton(
+                        text = "取消",
+                        filled = false,
+                        onClick = onDismiss,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    if (creating) {
+                        Text("正在创建…", color = palette.textSecondary, fontSize = 12.sp)
+                    } else if (canCreate) {
+                        YanPillButton(
+                            text = "创建",
+                            onClick = { onCreate(name, privacy, capacity) },
+                        )
+                    } else {
+                        Text("无法创建", color = palette.textSecondary, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatTogetherPosition(seconds: Double): String {
+    val total = max(0L, seconds.toLong())
+    val minutes = total / 60
+    val remaining = total % 60
+    return "%02d:%02d".format(minutes, remaining)
+}

@@ -1985,3 +1985,69 @@ SVG `feTurbulence + feDisplacementMap`、`saturate(1.3) brightness(1.5)` 和背�
 - **未用真实账号/上游验证**：本轮没有发起任何一起听接口请求，所有字段/路径来自桌面
   reference 版本与服务端模块并用合成夹具测试；真实响应层级、错误码、时间戳单位与字段
   变体可能仍需修正。未在 WSA 真机验证（窗口仍被外部占用）。不改变版本号，v0.7.0 保持。
+
+## ADR-035：一起听（众乐房）状态机与界面（2026-12-31，实施中；本地音频同步未接入）
+
+### 背景
+
+ADR-034 只有协议/解析层，App 内没有入口。本轮把可实现且可验证的众乐房流程接到应用：
+列表、创建（当前队列初始化）、按房间号加入、房间会话/成员/远端播放状态展示、刷新、
+心跳、离开与结束；不显示假控制，不把房间状态展示说成本地同步播放。
+
+### 决定
+
+1. 新增应用级 `ListenTogetherManager`（YanApplication 持有）。`ListenTogetherUiState` 包含
+   房间列表 loading/loaded/error/total/ended/notice/page/roomsHasMore、创建/加入/离开中、
+   activeRoom、roomLoading、members/membersLoading、remotePlayback/listVersion、syncing、
+   sessionError 与 message。`onSession(userId)` 在切换账号时取消所有任务、停止定时器并
+   清空状态；YanApplication 的 `auth.onSessionChanged` 也调用它，离开页面后退出/切换账号
+   仍会立即停止轮询。
+2. 房间列表：`loadRooms` 加载第 1 页 20 条并按 `roomsTotal/roomsEnded` 维护 hasMore；
+   `loadMoreRooms` 翻页并按 room id 去重追加。创建/加入/离开进行中禁用界面动作（状态机也
+   拒绝并发）。
+3. 创建：校验登录、名称、非空音频引用；用当前播放队列的在线歌曲（`audioRefsFromTracks`，
+   最多 30 首）初始化。先以空 groupid 查询 `status`，若已有未结束会话则恢复该房间；否则
+   create → initialize → 加载详情（失败时用 roomId/名称/本人临时构造并继续）→ 进入会话。
+   私密房间由 UI 选择 2–20 人上限，公开房间不带 capacity。
+4. 加入：列表点击或输入房间号。先查询 `status`：已有其他会话则恢复当前房间；已是目标房间
+   则直接进入；否则按 ID 先取详情再 join。join 返回 20006 时再次查 status，若存在会话则
+   恢复并进入，避免把竞态当成永久失败。进入会话后立即取详情、成员与 `sync_player`。
+5. 会话刷新：`refreshSessionInternal` 首次/手动/每 3 次轮询取详情与成员并取同步状态；
+   5s 轮询的其余 tick 只取 `sync_player`（对应桌面 FAST_POLL 5s、SLOW_POLL 15s 语义）；
+   55s 心跳单独协程。成功清除 sessionError；网络/服务错误保留会话并显示可重试错误；
+   20005/55006、消息含房间不存在/已解散/群组已解散时清理本地会话；51002/20018 走既有
+   登录失效流程。后台/回前台由页面 Lifecycle ON_STOP/ON_START 调 `setScreenActive`：
+   ON_STOP 只停止定时器不离开房间，ON_START 重新注册设备、启动定时器并刷新；离开页面组合
+   也停止定时器但保留 activeRoom，再次进入恢复。
+6. 离开/房主结束：`leaveRoom`/`dismissRoom` 调用协议后清理 activeRoom/成员/远端状态并
+   显示消息；失败保留会话并显示错误（房间已解散则按清理处理）。`clearErrors` 重置错误。
+7. 新增 `ListenTogetherScreen`：
+   - 未登录显示“登录后一起听”与去登录；登录后显示房间列表、说明、输入房间号加入、创建入口、
+     错误/重试/消息、房间卡片（名称、房主、人数、当前歌曲、公告、标签）与加载更多；
+   - 创建弹窗：房间名（≤40 字）、公开/私密（私密可调 2–20 人）、当前队列可用歌曲数；
+     队列为空显示无法创建；关闭时说明当前仅支持房间/成员/远端状态，不含本地同步；
+   - 会话页：房间卡（名称、房主、人数、房间号、复制房间号、公告、房间歌曲、房主标记）、
+     消息/错误、远端播放状态卡（播放/暂停、秒数进度、曲目标识、只读说明）、刷新/离开/
+     结束按钮、成员列表（首字头像、昵称、学习中/围观中/成员）与未接入项说明。
+   - 我的乐库按桌面分区顺序在“我的云盘”后加入“一起听”入口；YanApplication/
+     MusicActivity/MusicApp/RegularShell 传递 ListenTogetherManager。LibraryHub 文档顺序更新。
+8. 新增测试：`audioRefsFromTracks` 仅取在线且 hash 非空歌曲、保留 mixSongId/上限，及
+   `isOwner` 判断；协议层 8 例保持。完整单测 159 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- 当前可用流程：查看众乐房列表、按房间号或列表加入、用当前队列创建房间、查看房间/成员/
+  远端播放快照、手动刷新、5s/15s 轮询、55s 心跳、复制房间号、离开/房主结束、会话恢复
+  及离开页面/后台时停止轮询。**仍未接入本地播放器**：房间歌曲（genting 授权源）不播放、
+  不切歌、不控制播放进度/模式/暂停，界面明确只读；直接点击加入不会开始出声。
+- **未实现**：房间歌单/最近队列（music_fetch_list/music_recent_list）、点歌队列与
+  点歌/移除、聊天消息与发送、频道搜索/发现、房间历史/我的房间、自习室（roomType=1）、
+  成员管理/聊天开关、房主与成员权限细节、房间密码/邀请链接（仅房间号复制）、房间列表
+  搜索/筛选、后台常驻会话（离开页面/ON_STOP 后停轮询，回前台恢复）、断网退避重试、
+  播放器事件回传（play/pause/seek/mode/switch）与队列版本同步、房间专用源播放授权接入
+  PlaybackManager。
+- 房间列表/详情字段来自合成夹具与桌面映射；真实账号/上游未验证。创建房间会真实调用
+  上游并可能被风控/频率/容量/隐私规则拒绝，错误按上游文案或错误码显示。无真实账号测试。
+- **未在 WSA 真机验证**（窗口仍被外部占用）：页面布局、创建弹窗、复制房间号、成员列表、
+  生命周期与轮询行为、错误/空态均未目视/交互检查；`LocalLifecycleOwner` 使用了 Compose
+  的兼容 API（有弃用警告，行为正常）。不改变版本号，v0.7.0 保持。

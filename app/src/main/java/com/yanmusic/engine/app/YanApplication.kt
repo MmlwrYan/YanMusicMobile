@@ -17,6 +17,8 @@ class YanApplication : Application() {
         private set
     lateinit var cloud: CloudManager
         private set
+    lateinit var listenTogether: ListenTogetherManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -27,8 +29,10 @@ class YanApplication : Application() {
         favorites = FavoritesManager(auth)
         artist = ArtistManager(auth, favorites = favorites)
         cloud = CloudManager(auth)
+        listenTogether = ListenTogetherManager(auth)
         auth.onSessionChanged = {
             manager.onAccountChanged()
+            listenTogether.onSession(auth.sessionSnapshot()?.userId)
         }
     }
 }

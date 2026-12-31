@@ -44,7 +44,8 @@ import com.yanmusic.engine.ui.theme.YanTheme
 
 /**
  * 移动端竖屏的“我的乐库”枢纽：按桌面侧边栏“我的乐库”分区的顺序列出已实现的入口
- * （我最喜爱 → 已购音乐 → 播放历史）。尚未实现的分区不显示，避免出现无响应入口；
+ * （我最喜爱 → 私人 FM → 我的云盘 → 一起听 → 已购音乐 → 播放历史 → 听歌档案）。
+ * 尚未实现的分区不显示，避免出现无响应入口；
  * 每个已显示入口都打开真实页面。
  */
 @Composable
@@ -56,6 +57,7 @@ fun LibraryHubScreen(
     onOpenPurchased: () -> Unit,
     onOpenFm: () -> Unit,
     onOpenCloud: () -> Unit,
+    onOpenListenTogether: () -> Unit,
     onOpenJournal: () -> Unit,
 ) {
     val palette = YanTheme.palette
@@ -111,6 +113,13 @@ fun LibraryHubScreen(
                     title = "我的云盘",
                     subtitle = "容量、云端歌曲与删除（需登录）",
                     onClick = onOpenCloud,
+                )
+                LibraryHubDivider()
+                LibraryHubRow(
+                    icon = Icons.Rounded.Groups,
+                    title = "一起听",
+                    subtitle = "众乐房房间、成员与会话（需登录）",
+                    onClick = onOpenListenTogether,
                 )
                 LibraryHubDivider()
                 LibraryHubRow(

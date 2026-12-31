@@ -394,4 +394,28 @@ class ListenTogetherProtocolTest {
         assertEquals("一起听服务暂不可用（9999）", ListenTogetherProtocol.errorMessage(9999))
         assertEquals("", ListenTogetherProtocol.errorMessage(0))
     }
+
+    @Test
+    fun queueAudioRefsUseOnlineHashesAndOwnerCheckMatchesSession() {
+        val tracks = listOf(
+            Track(id = "online-1", title = "歌一", artist = "歌手", hash = "H1", albumAudioId = "M1"),
+            Track(id = "local:1", title = "本地", artist = "", localUri = "content://local/1"),
+            Track(id = "online-2", title = "无 hash", artist = "", hash = "   "),
+            Track(id = "online-3", title = "歌三", artist = "歌手", hash = " H2 ", albumAudioId = ""),
+        )
+        val refs = ListenTogetherProtocol.audioRefsFromTracks(tracks)
+        assertEquals(
+            listOf(
+                ListenTogetherAudioRef(hash = "H1", mixSongId = "M1"),
+                ListenTogetherAudioRef(hash = "H2", mixSongId = ""),
+            ),
+            refs,
+        )
+        assertEquals(1, ListenTogetherProtocol.audioRefsFromTracks(tracks, limit = 1).size)
+
+        val room = ListenTogetherRoom(id = "room", name = "房间", ownerId = "4242")
+        assertTrue(ListenTogetherProtocol.isOwner(room, 4242L))
+        assertFalse(ListenTogetherProtocol.isOwner(room, 1L))
+        assertFalse(ListenTogetherProtocol.isOwner(room, null))
+    }
 }

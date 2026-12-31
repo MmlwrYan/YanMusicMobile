@@ -84,6 +84,7 @@ fun MusicApp(
     favorites: FavoritesManager,
     artist: ArtistManager,
     cloud: CloudManager,
+    listenTogether: ListenTogetherManager,
     darkTheme: Boolean,
     themeMode: ThemeMode,
     catalog: CatalogViewModel = viewModel(),
@@ -207,6 +208,7 @@ fun MusicApp(
                                 fm = fm,
                                 favorites = favorites,
                                 cloud = cloud,
+                                listenTogether = listenTogether,
                                 catalog = catalog,
                                 tab = tab,
                                 onSelectTab = { selected ->
@@ -336,6 +338,7 @@ private fun RegularShell(
     fm: PersonalFmController,
     favorites: FavoritesManager,
     cloud: CloudManager,
+    listenTogether: ListenTogetherManager,
     catalog: CatalogViewModel,
     tab: MusicTab,
     onSelectTab: (MusicTab) -> Unit,
@@ -483,6 +486,14 @@ private fun RegularShell(
                                         onPickUpload = onPickCloudUpload,
                                         onBack = { onOpenLibraryPage("hub") },
                                     )
+                                    "listenTogether" -> ListenTogetherScreen(
+                                        listen = listenTogether,
+                                        authState = authState,
+                                        playerState = state,
+                                        horizontalPadding = horizontal,
+                                        onLogin = onLogin,
+                                        onBack = { onOpenLibraryPage("hub") },
+                                    )
                                     "history" -> HistoryScreen(
                                         library = library,
                                         state = state,
@@ -505,6 +516,7 @@ private fun RegularShell(
                                         onOpenPurchased = onOpenPurchased,
                                         onOpenFm = { onOpenLibraryPage("fm") },
                                         onOpenCloud = { onOpenLibraryPage("cloud") },
+                                        onOpenListenTogether = { onOpenLibraryPage("listenTogether") },
                                         onOpenJournal = { onOpenLibraryPage("journal") },
                                     )
                                 }
