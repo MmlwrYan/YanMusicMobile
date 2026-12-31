@@ -134,6 +134,10 @@ internal object KugouProtocol {
     internal fun signParamsKey(data: String): String =
         md5Hex(APP_ID + ANDROID_SALT + CLIENT_VER + data)
 
+    /** 云盘 URL 签名：MD5("musicclound" + hash + pid + 固定盐)，沿用桌面 signCloudKey。 */
+    fun signCloudKey(hash: String, pid: Int = 20026): String =
+        md5Hex("musicclound${hash.lowercase()}$pid" + "ebd1ac3134c880bda6a2194537843caa0162e2e7")
+
     internal fun loginRandomT1(nowMs: Long, existingT1: String = ""): String =
         aesCbcEncryptHex("${existingT1.ifBlank { "" }}|$nowMs", LOGIN_T1_KEY, LOGIN_T1_IV)
 

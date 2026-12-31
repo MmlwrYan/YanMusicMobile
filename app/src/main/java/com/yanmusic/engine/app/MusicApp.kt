@@ -469,8 +469,11 @@ private fun RegularShell(
                                     "cloud" -> CloudScreen(
                                         cloud = cloud,
                                         authState = authState,
+                                        playerState = state,
+                                        playback = manager,
                                         horizontalPadding = horizontal,
                                         onLogin = onLogin,
+                                        onOpenPlayer = onOpenPlayer,
                                         onBack = { onOpenLibraryPage("hub") },
                                     )
                                     "history" -> HistoryScreen(

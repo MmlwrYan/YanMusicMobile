@@ -1514,3 +1514,65 @@ ADR-025 只完成云盘列表/删除协议层。桌面 `Cloud.vue` 还需要登�
   的条目不可删除且无 UI 说明（无删除按钮），此限制需后续补展示。
 - 加密请求/列表/删除尚未用真实账号和真实上游验证（本轮未调用真实云盘接口）；WSA 窗口
   仍被占用，未做真机交互验证；不改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-027：云盘歌曲 URL 取链与播放层识别（2026-12-31，实施中）
+
+### 背景
+
+ADR-025/026 完成了云盘列表、删除协议与页面，但点击云盘歌曲不会播放（页面只提示未接入）。
+桌面 `Cloud.vue` 把云盘歌曲放入队列，PlayerResolver 对 `song.source === 'cloud'` 单独调用
+`getCloudSongUrl(track.hash)` → `/user/cloud/url` → 服务端 `user_cloud_url.js` 的
+`/bsstrackercdngz/v2/query_musicclound_url`（Android 签名 GET，query 含
+ssa_flag/version/ssl/album_audio_id/pid/audio_id/kv_id/key=signCloudKey/bucket/name/
+with_res_tag）。Android 需识别来自云盘的 Track 并在取链时走该接口，不伪装普通歌曲 URL。
+
+### 决定
+
+1. `KugouProtocol.signCloudKey(hash, pid=20026)`：`md5("musicclound" + hash.lowercase() +
+   pid + "ebd1ac3134c880bda6a2194537843caa0162e2e7")`（MD5 小写 hex），对齐桌面
+   `signCloudKey`。
+2. `CloudProtocol.parseUrl(root)`：优先 `data.url`（字符串或数组首项），兼容
+   `data.play_url/playUrl/url_list` 与根级 `url/url_list`；仅接受 http(s) 地址，否则返回
+   null（调用方报不可播放）。对应桌面 getCloudSongUrl 的 `data.url` 检查并更宽容。
+3. `KugouClient.cloudSongUrl(device, session, hash)`：`getAndroidJson` GET 网关
+   `/bsstrackercdngz/v2/query_musicclound_url`，query 对齐桌面模块：
+   hash（小写）、ssa_flag=is_fromtrack、version=20102、ssl=0、album_audio_id=0、pid=20026、
+   audio_id=0、kv_id=2、key=signCloudKey(hash,20026)、bucket=musicclound、name=""、
+   with_res_tag=0；需登录会话；20018 按登录失效，status 非 1 抛错，解析不到 URL 抛
+   “云盘歌曲暂时没有可用的播放地址”。
+4. `KugouClient.resolve` 在原有逻辑前识别 `track.id.startsWith("cloud:")`：
+   - hash 为空 → 明确的“云盘歌曲缺少播放 hash，无法播放”；
+   - 设备未注册 / 未登录 → 明确错误（不降级普通取链）；
+   - 调用 cloudSongUrl，返回真实 URL 构造 StreamLease。`StreamLease.quality` 按 URL 路径
+     扩展名推断（flac→LOSSLESS，其余 STANDARD），bitRate=0，contentType 按扩展名映射；
+     不伪造音质/码率，界面流信息可能只是近似档位。
+   PlaybackManager 的既有 `resolveTrack` 仍负责确保会话/设备注册与故障注入；预解析/重试
+   也复用 `client.resolve`，因此云盘歌曲的常规播放、恢复、重试共用同一取链路径；普通歌曲
+   行为不变。
+5. `CloudScreen` 增加 `playerState/playback/onOpenPlayer`：歌曲行点击把当前筛选/排序后的
+   列表映射为队列并从该索引 `playQueue`，随后打开播放页；当前曲目高亮使用播放状态；
+   hash 为空的条目仍保留在列表但点击只提示不可播放；提示文案改为已支持云盘播放、仅上传
+   尚未接入；删除/搜索/排序/容量逻辑不变。MusicApp 传递 playback/state/onOpenPlayer。
+6. 测试：`CloudProtocolTest` 增加 2 例（URL 从 data 字符串/数组与根级读取、拒绝非 http、
+   空响应；signCloudKey 对 hash 大小写不敏感且为 32 位小写 hex）；完整单测 132 例通过、
+   Debug 构建成功。
+
+### 未选择的方案与原因
+
+- **把云盘 Track 当普通歌曲取链**：普通 rights/URL 接口不适用于云盘文件；会误报权益/
+  不可用；改用云盘专用 URL 接口。
+- **没有 URL 时使用占位或旧的 CDN 地址**：会伪造可播放；解析失败直接报错并保留重试。
+- **不要求设备注册/登录**：云盘 URL 需账号鉴权；缺设备/会话明确报错，不匿名绕回。
+- **用 URL 扩展名不改 StreamLease 模型**：Android StreamLease 需要 quality 枚举；按扩展名
+  推断并在 ADR 记录可能不精确，避免大改模型。
+
+### 后果与限制
+
+- 真实云盘 URL 响应字段、signCloudKey 算法对应、真实 hash/kv_id 与上游可用性**尚未用真实
+  账号验证**（本轮未调用真实云盘接口）；如果上游返回形态与 data.url 不同，parseUrl 的
+  其他候选可能命中，也可能需要补充。
+- 流信息显示的音质按 URL 扩展名近似（flac→无损，其余标准），不一定代表真实原文件档位；
+  码率显示为 0。云盘 URL 可能有有效期，依赖既有播放失败/重试流程重新取链，未单独实现
+  云盘 URL 到期预刷新。
+- 上传尚未实现；无 hash 的云盘条目（cloud:file:）保留但不可播放；下载/离线缓存无。
+- 未在 WSA 真机验证；不改变版本号，v0.7.0 发布物保持不变。

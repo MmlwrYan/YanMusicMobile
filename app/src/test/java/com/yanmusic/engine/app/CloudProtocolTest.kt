@@ -5,6 +5,7 @@ import org.junit.Test
 import java.util.Base64
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CloudProtocolTest {
@@ -114,5 +115,36 @@ class CloudProtocolTest {
         assertEquals("100 KB", CloudFormat.formatBytes(100 * 1024))
         assertEquals("1.00 GB", CloudFormat.formatBytes(1_073_741_824L))
         assertEquals("1.00 TB", CloudFormat.formatBytes(1_099_511_627_776L))
+    }
+
+    @Test
+    fun cloudUrlAcceptsDataStringOrArrayAndRejectsNonHttp() {
+        assertEquals(
+            "https://cdn.example/song.mp3",
+            CloudProtocol.parseUrl(JSONObject("""{"status":1,"data":{"url":"https://cdn.example/song.mp3"}}""")),
+        )
+        val arrayRoot = JSONObject().put(
+            "data",
+            JSONObject().put(
+                "url",
+                org.json.JSONArray().put("https://cdn.example/a.flac").put("https://cdn.example/b.mp3"),
+            ),
+        )
+        assertEquals("https://cdn.example/a.flac", CloudProtocol.parseUrl(arrayRoot))
+        assertEquals(
+            "https://cdn.example/root.mp3",
+            CloudProtocol.parseUrl(JSONObject("""{"url":"https://cdn.example/root.mp3"}""")),
+        )
+        assertNull(CloudProtocol.parseUrl(JSONObject("""{"data":{"url":"ftp://cdn.example/a.mp3"}}""")))
+        assertNull(CloudProtocol.parseUrl(JSONObject("{}")))
+    }
+
+    @Test
+    fun cloudUrlSignatureIsLowercaseMd5AndHashCaseInsensitive() {
+        val upper = KugouProtocol.signCloudKey("ABCDEF")
+        val lower = KugouProtocol.signCloudKey("abcdef")
+        assertEquals(lower, upper)
+        assertEquals(32, lower.length)
+        assertTrue(lower.all { it in '0'..'9' || it in 'a'..'f' })
     }
 }

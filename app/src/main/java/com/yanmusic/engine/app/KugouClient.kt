@@ -136,6 +136,31 @@ class KugouClient(
         device: KugouDevice? = null,
         session: KugouSession? = null,
     ): StreamLease = withContext(Dispatchers.IO) {
+        if (track.id.startsWith("cloud:")) {
+            if (track.hash.isBlank()) {
+                throw KugouException("云盘歌曲缺少播放 hash，无法播放", PlaybackErrorKind.UPSTREAM_PROTOCOL)
+            }
+            if (device?.readyForSongUrl != true) {
+                throw KugouException(
+                    "设备标识尚未注册，暂时无法获取云盘播放地址",
+                    PlaybackErrorKind.UPSTREAM_UNAVAILABLE,
+                )
+            }
+            if (session == null) {
+                throw KugouException("请先登录后播放云盘歌曲", PlaybackErrorKind.UPSTREAM_UNAVAILABLE)
+            }
+            val url = cloudSongUrl(device, session, track.hash)
+            val path = runCatching { url.toHttpUrl().encodedPath }.getOrDefault("").lowercase()
+            val ext = path.substringAfterLast('.', "")
+            val leaseQuality = if (ext == "flac") AudioQuality.LOSSLESS else AudioQuality.STANDARD
+            return@withContext StreamLease(
+                url = url,
+                quality = leaseQuality,
+                bitRate = 0,
+                contentType = contentTypeFor(ext.ifBlank { "mp3" }),
+                isTrialHint = false,
+            )
+        }
         if (track.hash.isBlank()) {
             throw KugouException("这不是一首可播放的在线歌曲", PlaybackErrorKind.UPSTREAM_PROTOCOL)
         }
@@ -939,6 +964,47 @@ class KugouClient(
         val root = cloudEncryptedRequest(device, session, "/v1/get_list", dataMap, nowSeconds())
         ensureCloudSuccess(root, "云盘加载失败，请稍后重试")
         CloudProtocol.parseList(root)
+    }
+
+    /**
+     * 云盘播放地址：桌面 `/user/cloud/url` 对应的 `/bsstrackercdngz/v2/query_musicclound_url`。
+     * 需登录会话；返回真实 URL 或抛出明确错误，不返回伪造地址。
+     */
+    suspend fun cloudSongUrl(
+        device: KugouDevice,
+        session: KugouSession,
+        hash: String,
+    ): String = withContext(Dispatchers.IO) {
+        val normalizedHash = hash.trim().lowercase()
+        if (normalizedHash.isBlank()) {
+            throw KugouException("云盘歌曲缺少播放 hash，无法播放")
+        }
+        val root = getAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/bsstrackercdngz/v2/query_musicclound_url",
+            query = mapOf(
+                "hash" to normalizedHash,
+                "ssa_flag" to "is_fromtrack",
+                "version" to "20102",
+                "ssl" to "0",
+                "album_audio_id" to "0",
+                "pid" to "20026",
+                "audio_id" to "0",
+                "kv_id" to "2",
+                "key" to KugouProtocol.signCloudKey(normalizedHash, 20026),
+                "bucket" to "musicclound",
+                "name" to "",
+                "with_res_tag" to "0",
+            ),
+            device = device,
+            session = session,
+        )
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        if (root.has("status") && root.optInt("status", 0) != 1) {
+            throw KugouException(loginErrorMessage(root, "云盘歌曲暂时无法播放，请稍后重试"))
+        }
+        CloudProtocol.parseUrl(root)
+            ?: throw KugouException("云盘歌曲暂时没有可用的播放地址，请稍后重试")
     }
 
     /**

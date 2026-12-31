@@ -157,6 +157,31 @@ object CloudProtocol {
         )
     }
 
+    /**
+     * 云盘播放地址响应：桌面 `/user/cloud/url` 优先读取 `data.url`（字符串）；
+     * 兼容 `data.url` 数组、`data.play_url/playUrl/url_list` 与根级 `url` 等形态。
+     * 不是 http(s) 地址的候选被忽略，找不到时返回 null（调用方如实报不可播放）。
+     */
+    fun parseUrl(root: JSONObject): String? {
+        fun readUrl(obj: JSONObject?, key: String): String? {
+            val value = obj?.opt(key) ?: return null
+            return when (value) {
+                is String -> value.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                is JSONArray -> (0 until value.length()).asSequence()
+                    .mapNotNull { value.optString(it).trim().takeIf { url -> url.startsWith("http://") || url.startsWith("https://") } }
+                    .firstOrNull()
+                else -> null
+            }
+        }
+        val data = root.optJSONObject("data")
+        return readUrl(data, "url")
+            ?: readUrl(data, "play_url")
+            ?: readUrl(data, "playUrl")
+            ?: readUrl(data, "url_list")
+            ?: readUrl(root, "url")
+            ?: readUrl(root, "url_list")
+    }
+
     private fun cleanupAudioExtension(name: String): String {
         val trimmed = name.trim()
         val dot = trimmed.lastIndexOf('.')

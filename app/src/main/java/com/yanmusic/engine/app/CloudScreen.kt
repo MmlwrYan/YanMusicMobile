@@ -48,8 +48,11 @@ import kotlin.math.max
 fun CloudScreen(
     cloud: CloudManager,
     authState: AuthUiState,
+    playerState: PlayerSnapshot,
+    playback: PlaybackManager,
     horizontalPadding: Dp,
     onLogin: () -> Unit,
+    onOpenPlayer: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = YanTheme.palette
@@ -215,7 +218,7 @@ fun CloudScreen(
         }
         item(key = "cloudNotice") {
             Text(
-                text = "当前支持查看容量、搜索、排序、加载与删除；移动端上传和云盘播放尚未接入。",
+                text = "当前支持查看容量、搜索、排序、加载、删除与云盘播放；移动端上传尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 17.sp,
@@ -350,16 +353,19 @@ fun CloudScreen(
         itemsIndexed(
             items = displaySongs,
             key = { _, item -> "cloudSong:${item.track.id}" },
-        ) { _, item ->
+        ) { index, item ->
             YanSongRow(
                 track = item.track,
-                current = false,
+                current = playerState.current?.id == item.track.id,
                 showAlbum = true,
                 onClick = {
-                    clickHint = if (item.track.hash.isBlank()) {
-                        "《${item.track.title}》缺少播放 hash，当前无法播放"
+                    if (item.track.hash.isBlank()) {
+                        clickHint = "《${item.track.title}》缺少播放 hash，当前无法播放"
                     } else {
-                        "云盘播放尚未接入；当前可查看、搜索、排序与删除。"
+                        clickHint = null
+                        val queue = displaySongs.map { it.track }
+                        playback.playQueue(queue, index)
+                        onOpenPlayer()
                     }
                 },
                 trailing = if (item.fileId.isNotBlank()) {
