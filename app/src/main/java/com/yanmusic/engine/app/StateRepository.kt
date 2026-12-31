@@ -16,6 +16,7 @@ interface StateBackend {
         customColor: String,
         globalAccent: Boolean,
     ) {}
+    suspend fun saveFonts(globalFont: String, lyricFont: String) {}
     suspend fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int?)
     suspend fun savePosition(positionMs: Long)
     suspend fun saveTheme(darkTheme: Boolean)
@@ -165,6 +166,9 @@ class StateRepository(context: Context) : StateBackend {
         globalAccent: Boolean,
     ) = settings.saveAccent(mode, presetId, customColor, globalAccent)
 
+    override suspend fun saveFonts(globalFont: String, lyricFont: String) =
+        settings.saveFonts(globalFont, lyricFont)
+
     override suspend fun saveQuality(quality: AudioQuality) = settings.saveQuality(quality)
 
     private suspend fun loadRoom(settingsSnapshot: StoredSettings): StoredState {
@@ -213,6 +217,8 @@ class StateRepository(context: Context) : StateBackend {
             accentPresetId = settingsSnapshot.accentPresetId,
             accentCustomColor = settingsSnapshot.accentCustomColor,
             globalAccent = settingsSnapshot.globalAccent,
+            globalFont = settingsSnapshot.globalFont,
+            lyricFont = settingsSnapshot.lyricFont,
             forcedNextIndex = forcedNextIndex,
         )
     }

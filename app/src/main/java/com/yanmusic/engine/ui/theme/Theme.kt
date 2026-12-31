@@ -3,6 +3,7 @@ package com.yanmusic.engine.ui.theme
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -12,6 +13,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -192,6 +194,7 @@ object YanSpace {
 fun YanMusicTheme(
     darkTheme: Boolean = true,
     accent: Color? = null,
+    fontFamily: FontFamily? = null,
     content: @Composable () -> Unit,
 ) {
     val basePalette = if (darkTheme) DarkPalette else LightPalette
@@ -241,9 +244,35 @@ fun YanMusicTheme(
         )
     }
 
+    // 嵌套主题（播放页/迷你播放器）未显式传字体时继承外层 MaterialTheme 的排版，
+    // 避免覆盖全局字体设置。
+    val inheritedTypography = MaterialTheme.typography
+    val typography = if (fontFamily != null) {
+        val base = inheritedTypography
+        Typography(
+            displayLarge = base.displayLarge.copy(fontFamily = fontFamily),
+            displayMedium = base.displayMedium.copy(fontFamily = fontFamily),
+            displaySmall = base.displaySmall.copy(fontFamily = fontFamily),
+            headlineLarge = base.headlineLarge.copy(fontFamily = fontFamily),
+            headlineMedium = base.headlineMedium.copy(fontFamily = fontFamily),
+            headlineSmall = base.headlineSmall.copy(fontFamily = fontFamily),
+            titleLarge = base.titleLarge.copy(fontFamily = fontFamily),
+            titleMedium = base.titleMedium.copy(fontFamily = fontFamily),
+            titleSmall = base.titleSmall.copy(fontFamily = fontFamily),
+            bodyLarge = base.bodyLarge.copy(fontFamily = fontFamily),
+            bodyMedium = base.bodyMedium.copy(fontFamily = fontFamily),
+            bodySmall = base.bodySmall.copy(fontFamily = fontFamily),
+            labelLarge = base.labelLarge.copy(fontFamily = fontFamily),
+            labelMedium = base.labelMedium.copy(fontFamily = fontFamily),
+            labelSmall = base.labelSmall.copy(fontFamily = fontFamily),
+        )
+    } else {
+        inheritedTypography
+    }
     CompositionLocalProvider(LocalYanPalette provides palette) {
         MaterialTheme(
             colorScheme = scheme,
+            typography = typography,
             content = content,
         )
     }

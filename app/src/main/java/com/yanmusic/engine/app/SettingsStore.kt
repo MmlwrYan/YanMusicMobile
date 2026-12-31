@@ -45,6 +45,8 @@ data class StoredSettings(
     val accentPresetId: String = "default",
     val accentCustomColor: String = AccentSettings.DEFAULT_COLOR,
     val globalAccent: Boolean = true,
+    val globalFont: String = "system-ui",
+    val lyricFont: String = AppFont.FOLLOW,
 )
 
 /** 主题、音质等小型偏好用 DataStore；曲目表和播放状态在 Room。 */
@@ -75,6 +77,8 @@ class SettingsStore(context: Context) {
                 ?.let(AccentSettings::normalizeHex)
                 ?: AccentSettings.DEFAULT_COLOR,
             globalAccent = prefs[KEY_GLOBAL_ACCENT] ?: true,
+            globalFont = AppFont.normalizeGlobal(prefs[KEY_GLOBAL_FONT]),
+            lyricFont = AppFont.normalizeLyric(prefs[KEY_LYRIC_FONT]),
         )
     }
 
@@ -125,6 +129,14 @@ class SettingsStore(context: Context) {
         }
     }
 
+    suspend fun saveFonts(globalFont: String, lyricFont: String) {
+        store.edit {
+            it[KEY_GLOBAL_FONT] = AppFont.normalizeGlobal(globalFont)
+            it[KEY_LYRIC_FONT] = AppFont.normalizeLyric(lyricFont)
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
     suspend fun migrateLegacy(quality: AudioQuality, darkTheme: Boolean) {
         store.edit {
             it[KEY_QUALITY] = quality.name
@@ -144,6 +156,8 @@ class SettingsStore(context: Context) {
         private val KEY_ACCENT_PRESET = stringPreferencesKey("accent_preset")
         private val KEY_ACCENT_CUSTOM = stringPreferencesKey("accent_custom_color")
         private val KEY_GLOBAL_ACCENT = booleanPreferencesKey("global_accent")
+        private val KEY_GLOBAL_FONT = stringPreferencesKey("global_font")
+        private val KEY_LYRIC_FONT = stringPreferencesKey("lyric_font")
         private val KEY_SCHEMA_VERSION = intPreferencesKey("schema_version")
         private val settingsCorrupted = AtomicBoolean(false)
 

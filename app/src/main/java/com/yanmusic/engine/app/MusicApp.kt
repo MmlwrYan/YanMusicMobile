@@ -112,6 +112,7 @@ fun MusicApp(
     val accentPresetId by manager.accentPresetId.collectAsState()
     val accentCustomColor by manager.accentCustomColor.collectAsState()
     val globalAccent by manager.globalAccent.collectAsState()
+    val globalFont by manager.globalFont.collectAsState()
     var coverAccent by remember { mutableStateOf(DefaultAccent) }
     val coverUrl = state.current?.coverUrl.orEmpty()
 
@@ -125,6 +126,7 @@ fun MusicApp(
         coverColor = coverAccent,
     )
     val accent = if (globalAccent) playbackAccent else DefaultAccent
+    val appFontFamily = AppFont.fromKey(globalFont).family()
     LaunchedEffect(state.current == null && showPlayer) {
         if (state.current == null) showPlayer = false
     }
@@ -146,7 +148,7 @@ fun MusicApp(
     }
     SystemBarsAppearance(darkTheme)
 
-    YanMusicTheme(darkTheme = darkTheme, accent = accent) {
+    YanMusicTheme(darkTheme = darkTheme, accent = accent, fontFamily = appFontFamily) {
         val palette = YanTheme.palette
         BackHandler(
             enabled = !showLogin && (

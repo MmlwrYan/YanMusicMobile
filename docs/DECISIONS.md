@@ -1576,3 +1576,66 @@ with_res_tag）。Android 需识别来自云盘的 Track 并在取链时走该�
   云盘 URL 到期预刷新。
 - 上传尚未实现；无 hash 的云盘条目（cloud:file:）保留但不可播放；下载/离线缓存无。
 - 未在 WSA 真机验证；不改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-028：全局字体与页面歌词字体设置（2026-12-31，实施中）
+
+### 背景
+
+桌面 `FontSettingsSection.vue` 提供“全局字体”（默认 `system-ui`，应用到软件内所有区域）
+和“页面歌词字体”（默认 `follow`，跟随全局或单独指定），并可从系统字体列表筛选；另有
+“桌面歌词字体”属于桌面窗口能力，不在 Android 范围内。Android 无法枚举 Windows 已安装
+字体，Compose 只能使用系统保证/常用的字体族；路线图要求“Android 使用系统可用字体族与
+用户可选项，缺失的桌面字体以明确映射或说明呈现，不偷偷替换”。此前 Android 无字体设置。
+
+### 决定
+
+1. 新增 `AppFont`：`system-ui`（系统默认）、`sans-serif`（无衬线）、`serif`（衬线）、
+   `monospace`（等宽）、`cursive`（手写），映射到 Compose `FontFamily.Default/SansSerif/
+   Serif/Monospace/Cursive`。`FOLLOW = "follow"` 表示歌词跟随全局。
+   `normalizeGlobal` 非法值回退 `system-ui`；`normalizeLyric` 仅接受 `follow` 或已知系统族，
+   非法回退 `follow`；`globalLabel`/`lyricLabel`（跟随全局时显示全局字体名）/
+   `resolveLyricFont` 生成实际 FontFamily。**不提供也无法提供桌面端其他已安装字体名**。
+2. `SettingsStore` 新增键 `global_font`、`lyric_font`，默认 `system-ui`/`follow`；读取与
+   `saveFonts` 都做上述校验。`StoredSettings`/`StoredState`/`StateBackend.saveFonts`
+   （默认空实现）/`LibraryStore.saveFonts`/`StateRepository.saveFonts`/`loadRoom` 贯通，
+   旧数据得到桌面同默认值。
+3. `PlaybackManager` 新增 `globalFont`/`lyricFont` StateFlow 与
+   `setGlobalFont`/`setLyricFont`（立即校验/更新/持久化）。字体与主题色/主题设置相互独立。
+4. `YanMusicTheme` 新增可选 `fontFamily`：传入时以当前 Material3 排版为基底，把 15 个
+   text style（display/headline/title/body/label）全部复制为该 fontFamily；未传入时沿用
+   外层 `MaterialTheme.typography`。这样播放页/迷你播放器的嵌套主题不会把全局字体重置。
+   MusicApp 在顶层 `YanMusicTheme` 传入 `AppFont.fromKey(globalFont).family()`，其余页面
+   文本（未显式指定 family 的 Text/TextField 等 Material 默认样式）随全局字体生效。
+5. 歌词字体：PlayerScreen 收集 globalFont/lyricFont，按 `resolveLyricFont` 解析后传入
+   WidePlayerBody/CompactPlayerBody → LyricPanel → LyricWindow；**歌词正文与翻译行**的
+   `Text` 显式使用该 fontFamily（歌词的强调色、字号、字重逻辑保持原样）。
+6. Me 页“播放与外观”卡片在主题色之后新增“字体”行（图标 TextFields），副标题显示
+   “全局：… · 歌词：…”（歌词跟随全局时显示全局字体名）。点击打开 `FontSettingsDialog`：
+   预览（全局/歌词各一行）、全局字体五个系统族选项、页面歌词字体“跟随全局（全局字体名）”
+   + 五个系统族选项、说明“Android 仅提供系统可用字体族；桌面端其他已安装字体会明确标注
+   为不可用，不会偷偷替换”。选择即时生效并持久化；完成关闭。
+7. 测试：`FontSettingsTest` 1 例（映射、校验回退、标签、follow 解析）；`SettingsFontTest`
+   （Robolectric）1 例（默认值、保存/重读、非法值回退）。完整单测 134 例通过、Debug 构建成功。
+
+### 未选择的方案与原因
+
+- **通过安全/文件 API 枚举 Android 系统所有字体并展示**：Android 公共 API 不提供通用的
+  字体枚举/任意字体族名称加载；使用系统通用族，避免依赖私有接口和伪造“桌面字体”。
+- **照抄桌面字体列表**：Windows 字体名在 Android 不可用；会退化成假选项或静默换字。
+  因此只列出 Android 可用的字体族并明示限制。
+- **只在设置里保存 fontFamily 字符串而不应用**：会变成假设置；实际改写 Material3 排版
+  并传入歌词 Text。
+- **嵌套 YanMusicTheme 重建默认 Typography**：会把播放页/迷你播放器字体重置；改为
+  fontFamily 为空时继承外层排版。
+
+### 后果与限制
+
+- Android 仅提供 generic 字体族（Default/SansSerif/Serif/Monospace/Cursive）；具体字形
+  由设备系统决定，不同厂商可能相同或不同；桌面端任意已安装字体不可选。歌词字体跟随/
+  单独选择只影响 PlayerScreen 的歌词正文与翻译；**其他歌词展示（通知/锁屏/桌面歌词无）**
+  未单独应用；全局字体覆盖使用 Material 默认排版的文本，不代表所有自绘/第三方文本。
+- 桌面“桌面歌词字体”不适用（无桌面歌词窗口），未提供假选项；字体族可选项没有逐项设备
+  可用性检测。
+- 仍未实现歌词字号/字重/颜色/背景模糊/律动/过滤，动效 token/减少动画，完整外观 token
+  对照；本轮无字体文件打包、无字号缩放。
+- 未在 WSA 真机验证；不改变版本号，v0.7.0 发布物保持不变。

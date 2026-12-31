@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +61,9 @@ fun PlayerScreen(
     onBack: () -> Unit,
 ) {
     val current = state.current ?: return
+    val globalFont by manager.globalFont.collectAsState()
+    val lyricFont by manager.lyricFont.collectAsState()
+    val lyricFontFamily = AppFont.resolveLyricFont(globalFont, lyricFont)
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     val favorite = library.favorites.any { it.id == current.id }
     BackHandler(enabled = queueOpen) { queueOpen = false }
@@ -94,6 +98,7 @@ fun PlayerScreen(
                     state = state,
                     current = current,
                     accent = accent,
+                    lyricFontFamily = lyricFontFamily,
                     onRetryLyrics = { manager.retryLyrics() },
                     onRetryPlayback = { manager.retryCurrent() },
                     modifier = Modifier.weight(1f),
@@ -103,6 +108,7 @@ fun PlayerScreen(
                     state = state,
                     current = current,
                     accent = accent,
+                    lyricFontFamily = lyricFontFamily,
                     compactCoverMax = compactCoverMax,
                     onRetryLyrics = { manager.retryLyrics() },
                     onRetryPlayback = { manager.retryCurrent() },
@@ -215,6 +221,7 @@ private fun WidePlayerBody(
     state: PlayerSnapshot,
     current: Track,
     accent: Color,
+    lyricFontFamily: FontFamily,
     onRetryLyrics: () -> Unit,
     onRetryPlayback: () -> Unit,
     modifier: Modifier = Modifier,
@@ -285,6 +292,7 @@ private fun WidePlayerBody(
             state = state,
             current = current,
             maxLines = 9,
+            fontFamily = lyricFontFamily,
             onRetryLyrics = onRetryLyrics,
             modifier = Modifier.weight(0.60f).fillMaxHeight(),
         )
@@ -296,6 +304,7 @@ private fun CompactPlayerBody(
     state: PlayerSnapshot,
     current: Track,
     accent: Color,
+    lyricFontFamily: FontFamily,
     compactCoverMax: androidx.compose.ui.unit.Dp,
     onRetryLyrics: () -> Unit,
     onRetryPlayback: () -> Unit,
@@ -359,6 +368,7 @@ private fun CompactPlayerBody(
             state = state,
             current = current,
             maxLines = 5,
+            fontFamily = lyricFontFamily,
             onRetryLyrics = onRetryLyrics,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -482,12 +492,13 @@ private fun LyricPanel(
     state: PlayerSnapshot,
     current: Track,
     maxLines: Int,
+    fontFamily: FontFamily,
     onRetryLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (state.lyrics.isNotEmpty()) {
-            LyricWindow(state = state, maxLines = maxLines)
+            LyricWindow(state = state, maxLines = maxLines, fontFamily = fontFamily)
         } else {
             when (state.lyricState) {
                 LyricLoadState.IDLE, LyricLoadState.LOADING -> LyricStatus(
@@ -532,7 +543,7 @@ private fun LyricPanel(
  * 高亮索引只读 [PlayerSnapshot.lyricIndex]（由 tick/seek 基于播放位置计算），这里不请求网络。
  */
 @Composable
-private fun LyricWindow(state: PlayerSnapshot, maxLines: Int) {
+private fun LyricWindow(state: PlayerSnapshot, maxLines: Int, fontFamily: FontFamily) {
     val lines = state.lyrics
     val roomy = maxLines > 5
     val hasTranslations = lines.any { it.translation.isNotBlank() }
@@ -570,6 +581,7 @@ private fun LyricWindow(state: PlayerSnapshot, maxLines: Int) {
                     Text(
                         text = line.text,
                         color = PlayerWhite.copy(alpha = alpha),
+                        fontFamily = fontFamily,
                         fontSize = if (isActive) {
                             if (roomy) 23.sp else 18.sp
                         } else {
@@ -586,6 +598,7 @@ private fun LyricWindow(state: PlayerSnapshot, maxLines: Int) {
                     Text(
                         text = line.translation,
                         color = PlayerWhite.copy(alpha = if (isActive) 0.84f else alpha * 0.82f),
+                        fontFamily = fontFamily,
                         fontSize = if (isActive) (if (roomy) 14.sp else 12.5.sp) else (if (roomy) 12.sp else 11.sp),
                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                         textAlign = TextAlign.Center,

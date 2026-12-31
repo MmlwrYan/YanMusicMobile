@@ -85,6 +85,10 @@ class PlaybackManager(
     val accentCustomColor: StateFlow<String> = _accentCustomColor.asStateFlow()
     private val _globalAccent = MutableStateFlow(true)
     val globalAccent: StateFlow<Boolean> = _globalAccent.asStateFlow()
+    private val _globalFont = MutableStateFlow("system-ui")
+    val globalFont: StateFlow<String> = _globalFont.asStateFlow()
+    private val _lyricFont = MutableStateFlow(AppFont.FOLLOW)
+    val lyricFont: StateFlow<String> = _lyricFont.asStateFlow()
 
     private var playJob: kotlinx.coroutines.Job? = null
     private var generation = 0L
@@ -167,6 +171,8 @@ class PlaybackManager(
         _accentPresetId.value = stored.accentPresetId
         _accentCustomColor.value = stored.accentCustomColor
         _globalAccent.value = stored.globalAccent
+        _globalFont.value = stored.globalFont
+        _lyricFont.value = stored.lyricFont
         networkAvailable = networkMonitor.isOnline()
         _state.value = _state.value.copy(networkAvailable = networkAvailable)
         diagnostics.record(
@@ -605,6 +611,24 @@ class PlaybackManager(
             customColor = _accentCustomColor.value,
             globalAccent = _globalAccent.value,
         )
+    }
+
+    fun setGlobalFont(key: String) {
+        val normalized = AppFont.normalizeGlobal(key)
+        if (_globalFont.value == normalized) return
+        _globalFont.value = normalized
+        persistFonts()
+    }
+
+    fun setLyricFont(key: String) {
+        val normalized = AppFont.normalizeLyric(key)
+        if (_lyricFont.value == normalized) return
+        _lyricFont.value = normalized
+        persistFonts()
+    }
+
+    private fun persistFonts() {
+        store.saveFonts(_globalFont.value, _lyricFont.value)
     }
 
     private fun isSystemDarkTheme(): Boolean =

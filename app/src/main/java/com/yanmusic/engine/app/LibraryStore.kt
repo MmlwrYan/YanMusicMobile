@@ -27,6 +27,8 @@ data class StoredState(
     val accentPresetId: String = "default",
     val accentCustomColor: String = AccentSettings.DEFAULT_COLOR,
     val globalAccent: Boolean = true,
+    val globalFont: String = "system-ui",
+    val lyricFont: String = AppFont.FOLLOW,
     val forcedNextIndex: Int? = null,
     val warnings: List<String> = emptyList(),
 )
@@ -90,6 +92,10 @@ class LibraryStore(
         globalAccent: Boolean,
     ) {
         enqueue { repository.saveAccent(mode, presetId, customColor, globalAccent) }
+    }
+
+    fun saveFonts(globalFont: String, lyricFont: String) {
+        enqueue { repository.saveFonts(globalFont, lyricFont) }
     }
 
     fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int? = null) {

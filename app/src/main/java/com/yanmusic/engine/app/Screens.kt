@@ -1072,6 +1072,9 @@ fun MeScreen(
     val accentCustomColor by manager.accentCustomColor.collectAsState()
     val globalAccent by manager.globalAccent.collectAsState()
     var showAccentDialog by rememberSaveable { mutableStateOf(false) }
+    val globalFont by manager.globalFont.collectAsState()
+    val lyricFont by manager.lyricFont.collectAsState()
+    var showFontDialog by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(session?.userId) {
         if (session != null) onRefreshProfile()
     }
@@ -1195,6 +1198,13 @@ fun MeScreen(
                                 .background(swatch),
                         )
                     },
+                )
+                MeDivider()
+                MeActionRow(
+                    icon = Icons.Rounded.TextFields,
+                    title = "字体",
+                    subtitle = "全局：${AppFont.globalLabel(globalFont)} · 歌词：${AppFont.lyricLabel(lyricFont, globalFont)}",
+                    onClick = { showFontDialog = true },
                 )
                 MeDivider()
                 MeActionRow(
@@ -1333,6 +1343,9 @@ fun MeScreen(
     }
     if (showAccentDialog) {
         AccentSettingsDialog(manager = manager, onDismiss = { showAccentDialog = false })
+    }
+    if (showFontDialog) {
+        FontSettingsDialog(manager = manager, onDismiss = { showFontDialog = false })
     }
 }
 
