@@ -77,6 +77,14 @@ class PlaybackManager(
     val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
     private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+    private val _accentMode = MutableStateFlow(AccentMode.COVER)
+    val accentMode: StateFlow<AccentMode> = _accentMode.asStateFlow()
+    private val _accentPresetId = MutableStateFlow("default")
+    val accentPresetId: StateFlow<String> = _accentPresetId.asStateFlow()
+    private val _accentCustomColor = MutableStateFlow(AccentSettings.DEFAULT_COLOR)
+    val accentCustomColor: StateFlow<String> = _accentCustomColor.asStateFlow()
+    private val _globalAccent = MutableStateFlow(true)
+    val globalAccent: StateFlow<Boolean> = _globalAccent.asStateFlow()
 
     private var playJob: kotlinx.coroutines.Job? = null
     private var generation = 0L
@@ -155,6 +163,10 @@ class PlaybackManager(
         journal.ensureBaseline(storedHistory)
         _themeMode.value = stored.themeMode
         _darkTheme.value = stored.themeMode.resolve(isSystemDarkTheme())
+        _accentMode.value = stored.accentMode
+        _accentPresetId.value = stored.accentPresetId
+        _accentCustomColor.value = stored.accentCustomColor
+        _globalAccent.value = stored.globalAccent
         networkAvailable = networkMonitor.isOnline()
         _state.value = _state.value.copy(networkAvailable = networkAvailable)
         diagnostics.record(
@@ -559,6 +571,40 @@ class PlaybackManager(
     /** 保留给旧调用点：把当前解析后的主题切到相反显式模式。 */
     fun toggleTheme() {
         setThemeMode(if (_darkTheme.value) ThemeMode.LIGHT else ThemeMode.DARK)
+    }
+
+    fun setAccentMode(mode: AccentMode) {
+        _accentMode.value = mode
+        persistAccent()
+    }
+
+    fun selectAccentPreset(presetId: String) {
+        _accentPresetId.value = AccentSettings.preset(presetId).id
+        _accentMode.value = AccentMode.PRESET
+        persistAccent()
+    }
+
+    /** 校验并应用自定义颜色；非法输入返回 false，不修改当前设置。 */
+    fun setAccentCustomColor(hex: String): Boolean {
+        val normalized = AccentSettings.normalizeHex(hex) ?: return false
+        _accentCustomColor.value = normalized
+        _accentMode.value = AccentMode.CUSTOM
+        persistAccent()
+        return true
+    }
+
+    fun setGlobalAccent(enabled: Boolean) {
+        _globalAccent.value = enabled
+        persistAccent()
+    }
+
+    private fun persistAccent() {
+        store.saveAccent(
+            mode = _accentMode.value,
+            presetId = _accentPresetId.value,
+            customColor = _accentCustomColor.value,
+            globalAccent = _globalAccent.value,
+        )
     }
 
     private fun isSystemDarkTheme(): Boolean =

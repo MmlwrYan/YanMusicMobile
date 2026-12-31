@@ -23,6 +23,10 @@ data class StoredState(
     val quality: AudioQuality = AudioQuality.HIGH,
     val darkTheme: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accentMode: AccentMode = AccentMode.COVER,
+    val accentPresetId: String = "default",
+    val accentCustomColor: String = AccentSettings.DEFAULT_COLOR,
+    val globalAccent: Boolean = true,
     val forcedNextIndex: Int? = null,
     val warnings: List<String> = emptyList(),
 )
@@ -77,6 +81,15 @@ class LibraryStore(
     fun saveHistory(entries: List<HistoryEntry>) {
         val snapshot = entries.distinctBy { it.track.id }
         enqueue { repository.saveHistory(snapshot) }
+    }
+
+    fun saveAccent(
+        mode: AccentMode,
+        presetId: String,
+        customColor: String,
+        globalAccent: Boolean,
+    ) {
+        enqueue { repository.saveAccent(mode, presetId, customColor, globalAccent) }
     }
 
     fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int? = null) {

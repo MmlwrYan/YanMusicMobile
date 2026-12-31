@@ -41,6 +41,10 @@ data class StoredSettings(
     val darkTheme: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val autoReceiveVip: Boolean = false,
+    val accentMode: AccentMode = AccentMode.COVER,
+    val accentPresetId: String = "default",
+    val accentCustomColor: String = AccentSettings.DEFAULT_COLOR,
+    val globalAccent: Boolean = true,
 )
 
 /** 主题、音质等小型偏好用 DataStore；曲目表和播放状态在 Room。 */
@@ -65,6 +69,12 @@ class SettingsStore(context: Context) {
             darkTheme = themeMode == ThemeMode.DARK,
             themeMode = themeMode,
             autoReceiveVip = prefs[KEY_AUTO_RECEIVE_VIP] ?: false,
+            accentMode = AccentMode.fromKey(prefs[KEY_ACCENT_MODE]),
+            accentPresetId = AccentSettings.preset(prefs[KEY_ACCENT_PRESET]).id,
+            accentCustomColor = prefs[KEY_ACCENT_CUSTOM]
+                ?.let(AccentSettings::normalizeHex)
+                ?: AccentSettings.DEFAULT_COLOR,
+            globalAccent = prefs[KEY_GLOBAL_ACCENT] ?: true,
         )
     }
 
@@ -98,6 +108,23 @@ class SettingsStore(context: Context) {
         }
     }
 
+    suspend fun saveAccent(
+        mode: AccentMode,
+        presetId: String,
+        customColor: String,
+        globalAccent: Boolean,
+    ) {
+        val preset = AccentSettings.preset(presetId).id
+        val custom = AccentSettings.normalizeHex(customColor) ?: AccentSettings.DEFAULT_COLOR
+        store.edit {
+            it[KEY_ACCENT_MODE] = mode.key
+            it[KEY_ACCENT_PRESET] = preset
+            it[KEY_ACCENT_CUSTOM] = custom
+            it[KEY_GLOBAL_ACCENT] = globalAccent
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
     suspend fun migrateLegacy(quality: AudioQuality, darkTheme: Boolean) {
         store.edit {
             it[KEY_QUALITY] = quality.name
@@ -113,6 +140,10 @@ class SettingsStore(context: Context) {
         private val KEY_DARK_THEME = booleanPreferencesKey("dark_theme")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_AUTO_RECEIVE_VIP = booleanPreferencesKey("auto_receive_vip")
+        private val KEY_ACCENT_MODE = stringPreferencesKey("accent_mode")
+        private val KEY_ACCENT_PRESET = stringPreferencesKey("accent_preset")
+        private val KEY_ACCENT_CUSTOM = stringPreferencesKey("accent_custom_color")
+        private val KEY_GLOBAL_ACCENT = booleanPreferencesKey("global_accent")
         private val KEY_SCHEMA_VERSION = intPreferencesKey("schema_version")
         private val settingsCorrupted = AtomicBoolean(false)
 

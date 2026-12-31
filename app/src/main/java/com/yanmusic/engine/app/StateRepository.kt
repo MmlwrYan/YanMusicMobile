@@ -10,6 +10,12 @@ interface StateBackend {
     suspend fun saveLibrary(favorites: List<Track>, recent: List<Track>)
     /** 保存历史元数据；测试假实现可以沿用 saveLibrary 的默认行为。 */
     suspend fun saveHistory(entries: List<HistoryEntry>) {}
+    suspend fun saveAccent(
+        mode: AccentMode,
+        presetId: String,
+        customColor: String,
+        globalAccent: Boolean,
+    ) {}
     suspend fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int?)
     suspend fun savePosition(positionMs: Long)
     suspend fun saveTheme(darkTheme: Boolean)
@@ -152,6 +158,13 @@ class StateRepository(context: Context) : StateBackend {
 
     override suspend fun saveThemeMode(themeMode: ThemeMode) = settings.saveThemeMode(themeMode)
 
+    override suspend fun saveAccent(
+        mode: AccentMode,
+        presetId: String,
+        customColor: String,
+        globalAccent: Boolean,
+    ) = settings.saveAccent(mode, presetId, customColor, globalAccent)
+
     override suspend fun saveQuality(quality: AudioQuality) = settings.saveQuality(quality)
 
     private suspend fun loadRoom(settingsSnapshot: StoredSettings): StoredState {
@@ -196,6 +209,10 @@ class StateRepository(context: Context) : StateBackend {
             quality = settingsSnapshot.quality,
             darkTheme = settingsSnapshot.darkTheme,
             themeMode = settingsSnapshot.themeMode,
+            accentMode = settingsSnapshot.accentMode,
+            accentPresetId = settingsSnapshot.accentPresetId,
+            accentCustomColor = settingsSnapshot.accentCustomColor,
+            globalAccent = settingsSnapshot.globalAccent,
             forcedNextIndex = forcedNextIndex,
         )
     }

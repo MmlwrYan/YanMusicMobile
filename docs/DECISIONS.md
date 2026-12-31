@@ -1211,3 +1211,64 @@ ADR-020 完成了听歌档案的纯聚合、独立 Room 事件仓（真实事件
   标注只有预设按钮，无自定义情绪输入（桌面同样以预设按钮为主，但 shared 层支持任意
   清洗后的 24 字内文本，移动端未暴露自定义输入）。
 - 本轮不发布版本，v0.7.0 发布物保持不变。
+
+## ADR-022：主题色来源（封面/预设/自定义）与全局主题色开关（2026-12-31，实施中）
+
+### 背景
+
+桌面 `ThemeStore` 支持 `accentMode: 'cover' | 'preset' | 'custom'`、10 个预设主题色
+（默认蓝/赤焰红/玫瑰粉/暮色紫/靛青/天蓝/薄荷/森绿/琥珀/落日橙）、自定义颜色与
+`globalAccent`（true 影响整个 App，false 只影响播放相关区域），默认 cover + 全局 true。
+Android 之前只有“从封面取色”、Me 页“主题色”行不可点击，没有任何设置/持久化，也与桌面
+不一致。ADR-008 的三态主题之外，这是外观对齐的下一个缺口。
+
+### 决定
+
+1. `AppearanceSettings.kt`：`AccentMode(COVER/PRESET/CUSTOM)`、`AccentPreset` 与
+   `AccentSettings`。预设 id/名称/色值与桌面 `utils/color.ts` 的 ACCENT_PRESETS 一致
+   （默认 `#0071E3`）；`normalizeHex` 接受 `#RGB` 与 `#RRGGBB`（# 可省略）并输出大写
+   `#RRGGBB`；`resolveAccent(mode,presetId,customColor,coverColor)` 计算实际颜色，非法
+   自定义值回退默认蓝；`modeDescription` 生成“来源 · 全局/仅播放区”的可见摘要。
+2. `SettingsStore` 新增 `accent_mode`（cover/preset/custom）、`accent_preset`、
+   `accent_custom_color`、`global_accent`；缺键默认 cover/default/#0071E3/全局 true（不改
+   老用户先前行为）。读取时校验预设 id 与颜色格式，非法值回退默认；`saveAccent` 持久化
+   并写入 schema 版本。`StoredSettings`/`StoredState`/`StateBackend.saveAccent`（默认空
+   实现保护测试假实现）/`LibraryStore.saveAccent`/`StateRepository.saveAccent` 与
+   `loadRoom` 贯通这些字段；旧数据迁移/回退路径得到默认值。
+3. `PlaybackManager` 暴露 `accentMode/accentPresetId/accentCustomColor/globalAccent`
+   四个 StateFlow；`setAccentMode`、`selectAccentPreset`（自动切到 PRESET）、
+   `setAccentCustomColor`（校验失败返回 false 且不修改）、`setGlobalAccent` 立即持久化。
+4. `MusicApp` 解析当前主题色：跟随封面时使用既有 `extractAccentFromCover` 结果，无封面或
+   提取失败用默认蓝；预设/自定义用 `AccentSettings`。**globalAccent=true** 时顶层
+   `YanMusicTheme` 使用所选颜色；**false** 时顶层使用默认蓝，播放页 `PlayerScreen` 与
+   迷你播放器各自再套一层使用所选颜色的 `YanMusicTheme`（`RegularShell` 增加参数）。
+   因此关闭全局主题色是真实可见的行为差异，不是假开关。
+5. Me 页“主题色”行改为可点击：显示 `modeDescription`（如“预设 · 默认蓝 · 全局”）与色块，
+   打开 `AccentSettingsDialog`；弹窗内可切换跟随封面/预设/自定义、从预设网格选择颜色
+   （选中态与勾选）、输入自定义十六进制并校验应用、切换“全局主题色”并显示桌面同义的
+   作用域说明。关闭后返回 Me 页。
+6. 测试：`AccentSettingsTest` 2 例（10 个预设名称与默认色、hex 归一化与非法值、三种
+   来源解析与作用域文案）；`SettingsAccentTest`（Robolectric）1 例（默认 cover/default/
+   #0071E3/全局 true，保存/重读，非法预设与颜色回退）。完整单测 124 例通过、Debug 构建成功。
+
+### 未选择的方案与原因
+
+- **继续固定跟随封面且不做设置**：Me 页主题色行是说明不是设置，不符合用户“外观设置与桌面
+  同源”的要求；已替换为真实对话框与持久化。
+- **globalAccent=false 时完全不做事**：会变成假开关；实际让播放页/迷你播放器保留所选
+  颜色、其他主界面用默认蓝，与“仅影响播放相关区域”语义一致（范围见限制）。
+- **把自定义颜色做成只能选预设**：桌面支持任意自选色；移动端以带校验的 #RGB/#RRGGBB
+  文本输入实现，颜色选择器 UI 未移植。
+- **在 SettingsStore 中不校验非法值**：会让自定义颜色/预设 id 持久化出不确定颜色；
+  读取与写入都做校验与回退。
+
+### 后果与限制
+
+- 全局主题色的“仅播放区”在 Android 目前只作用于**播放页**和**迷你播放器**；通知、
+  状态栏、歌词/队列等其余播放相关组件没有独立主题层（它们主要出现在播放页内，已随
+  嵌套主题生效；播放页之外的其他页面统一使用默认蓝）。与桌面的完整作用域可能有差异。
+- 自定义颜色使用文本输入而非桌面颜色选择器；没有做桌面 600ms 主题色过渡动画；主题色
+  仍由 `YanTheme` 派生 secondary 等色，未做额外视觉 token 对照。
+- 仍未实现全局字体/歌词字体、歌词颜色/模糊/律动/字号字重、动效 token、减少动画等外观项；
+  这一轮也不改变图标、版本号或发布状态。
+- 未在 WSA 目视/交互验证；只经过 124 项单测与 Debug 构建。v0.7.0 发布物保持不变。

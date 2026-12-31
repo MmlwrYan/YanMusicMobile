@@ -105,12 +105,23 @@ fun MusicApp(
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showPurchased by rememberSaveable { mutableStateOf(false) }
     var libraryPage by rememberSaveable { mutableStateOf("hub") }
-    var accent by remember { mutableStateOf(DefaultAccent) }
+    val accentMode by manager.accentMode.collectAsState()
+    val accentPresetId by manager.accentPresetId.collectAsState()
+    val accentCustomColor by manager.accentCustomColor.collectAsState()
+    val globalAccent by manager.globalAccent.collectAsState()
+    var coverAccent by remember { mutableStateOf(DefaultAccent) }
     val coverUrl = state.current?.coverUrl.orEmpty()
 
     LaunchedEffect(coverUrl) {
-        accent = extractAccentFromCover(coverUrl) ?: DefaultAccent
+        coverAccent = extractAccentFromCover(coverUrl) ?: DefaultAccent
     }
+    val playbackAccent = AccentSettings.resolveAccent(
+        mode = accentMode,
+        presetId = accentPresetId,
+        customColor = accentCustomColor,
+        coverColor = coverAccent,
+    )
+    val accent = if (globalAccent) playbackAccent else DefaultAccent
     LaunchedEffect(state.current == null && showPlayer) {
         if (state.current == null) showPlayer = false
     }
@@ -169,13 +180,15 @@ fun MusicApp(
                         },
                     ) {
                         if (playerOpen) {
-                            PlayerScreen(
-                                state = state,
-                                library = library,
-                                manager = manager,
-                                accent = accent,
-                                onBack = { showPlayer = false },
-                            )
+                            YanMusicTheme(darkTheme = darkTheme, accent = playbackAccent) {
+                                PlayerScreen(
+                                    state = state,
+                                    library = library,
+                                    manager = manager,
+                                    accent = playbackAccent,
+                                    onBack = { showPlayer = false },
+                                )
+                            }
                         } else {
                             RegularShell(
                                 state = state,
@@ -194,6 +207,8 @@ fun MusicApp(
                                 },
                                 darkTheme = darkTheme,
                                 themeMode = themeMode,
+                                playbackAccent = playbackAccent,
+                                globalAccent = globalAccent,
                                 onOpenPlayer = { showPlayer = true },
                                 onImportLocal = onImportLocal,
                                 notificationsEnabled = notificationsEnabled,
@@ -291,6 +306,8 @@ private fun RegularShell(
     onSelectTab: (MusicTab) -> Unit,
     darkTheme: Boolean,
     themeMode: ThemeMode,
+    playbackAccent: Color,
+    globalAccent: Boolean,
     onOpenPlayer: () -> Unit,
     onImportLocal: () -> Unit,
     notificationsEnabled: Boolean,
@@ -469,21 +486,30 @@ private fun RegularShell(
                         enter = slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(200)),
                         exit = slideOutVertically(tween(220)) { it / 2 } + fadeOut(tween(160)),
                     ) {
-                        state.current?.let { current ->
-                            YanMiniPlayerBar(
-                                state = state,
-                                current = current,
-                                compact = !expanded,
-                                onOpen = onOpenPlayer,
-                                onToggle = { manager.togglePlayback() },
-                                onNext = { manager.next() },
-                                modifier = Modifier.padding(
-                                    start = if (expanded) 32.dp else if (medium) 24.dp else 8.dp,
-                                    end = if (expanded) 32.dp else if (medium) 24.dp else 8.dp,
-                                    top = 2.dp,
-                                    bottom = if (expanded) 8.dp else 4.dp,
-                                ),
-                            )
+                        val miniPlayer: @Composable () -> Unit = {
+                            state.current?.let { current ->
+                                YanMiniPlayerBar(
+                                    state = state,
+                                    current = current,
+                                    compact = !expanded,
+                                    onOpen = onOpenPlayer,
+                                    onToggle = { manager.togglePlayback() },
+                                    onNext = { manager.next() },
+                                    modifier = Modifier.padding(
+                                        start = if (expanded) 32.dp else if (medium) 24.dp else 8.dp,
+                                        end = if (expanded) 32.dp else if (medium) 24.dp else 8.dp,
+                                        top = 2.dp,
+                                        bottom = if (expanded) 8.dp else 4.dp,
+                                    ),
+                                )
+                            }
+                        }
+                        if (globalAccent) {
+                            miniPlayer()
+                        } else {
+                            YanMusicTheme(darkTheme = darkTheme, accent = playbackAccent) {
+                                miniPlayer()
+                            }
                         }
                     }
                     if (!expanded) {

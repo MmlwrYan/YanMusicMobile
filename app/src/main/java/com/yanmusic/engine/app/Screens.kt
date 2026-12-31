@@ -1067,6 +1067,11 @@ fun MeScreen(
     val palette = YanTheme.palette
     val current = state.current
     val session = authState.session
+    val accentMode by manager.accentMode.collectAsState()
+    val accentPresetId by manager.accentPresetId.collectAsState()
+    val accentCustomColor by manager.accentCustomColor.collectAsState()
+    val globalAccent by manager.globalAccent.collectAsState()
+    var showAccentDialog by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(session?.userId) {
         if (session != null) onRefreshProfile()
     }
@@ -1135,7 +1140,7 @@ fun MeScreen(
             }
         }
         item(key = "settingsTitle") {
-            YanSectionTitle(title = "播放与外观", subtitle = "和桌面端一致：主题色跟随当前封面")
+            YanSectionTitle(title = "播放与外观", subtitle = "主题、主题色来源与全局主题色均与桌面端同语义")
         }
         item(key = "settings") {
             val shape = RoundedCornerShape(16.dp)
@@ -1167,15 +1172,27 @@ fun MeScreen(
                 MeActionRow(
                     icon = Icons.Rounded.Palette,
                     title = "主题色",
-                    subtitle = "跟随当前封面取色，未播放时使用默认蓝",
+                    subtitle = AccentSettings.modeDescription(
+                        accentMode,
+                        accentPresetId,
+                        accentCustomColor,
+                        globalAccent,
+                    ),
+                    onClick = { showAccentDialog = true },
                     trailing = {
+                        val swatch = when (accentMode) {
+                            AccentMode.PRESET -> AccentSettings.colorFromHex(
+                                AccentSettings.preset(accentPresetId).hex,
+                            ) ?: palette.accent
+                            AccentMode.CUSTOM -> AccentSettings.colorFromHex(accentCustomColor)
+                                ?: palette.accent
+                            AccentMode.COVER -> palette.accent
+                        }
                         Box(
                             modifier = Modifier
                                 .size(22.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(listOf(palette.accent, palette.secondary)),
-                                ),
+                                .background(swatch),
                         )
                     },
                 )
@@ -1313,6 +1330,9 @@ fun MeScreen(
                     .padding(14.dp),
             )
         }
+    }
+    if (showAccentDialog) {
+        AccentSettingsDialog(manager = manager, onDismiss = { showAccentDialog = false })
     }
 }
 
