@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1214,6 +1216,7 @@ fun MeScreen(
     onRefreshProfile: () -> Unit,
     onClaimVip: () -> Unit,
     onUpgradeVip: () -> Unit,
+    onSetAutoReceiveVip: (Boolean) -> Unit,
     onOpenDiagnostics: () -> Unit,
 ) {
     val palette = YanTheme.palette
@@ -1330,6 +1333,56 @@ fun MeScreen(
                         onClick = onOpenNotificationSettings,
                     )
                 }
+            }
+        }
+        item(key = "experimentalTitle") {
+            YanSectionTitle(title = "实验性功能")
+        }
+        item(key = "experimental") {
+            val shape = RoundedCornerShape(16.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(palette.card.copy(alpha = 0.92f))
+                    .border(1.dp, palette.border.copy(alpha = 0.72f), shape)
+                    .clickable { onSetAutoReceiveVip(!authState.autoReceiveVip) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Science,
+                    contentDescription = null,
+                    tint = palette.accent,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "自动领取 VIP",
+                        color = palette.textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "每次启动自动领取每日 VIP",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                Switch(
+                    checked = authState.autoReceiveVip,
+                    onCheckedChange = onSetAutoReceiveVip,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = palette.accent,
+                        uncheckedThumbColor = palette.textSecondary,
+                        uncheckedTrackColor = palette.track,
+                        uncheckedBorderColor = palette.border,
+                    ),
+                )
             }
         }
         item(key = "diagTitle") {

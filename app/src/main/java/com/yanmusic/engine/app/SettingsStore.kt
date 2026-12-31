@@ -24,6 +24,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 data class StoredSettings(
     val quality: AudioQuality = AudioQuality.HIGH,
     val darkTheme: Boolean = false,
+    val autoReceiveVip: Boolean = false,
 )
 
 /** 主题、音质等小型偏好用 DataStore；曲目表和播放状态在 Room。 */
@@ -37,6 +38,7 @@ class SettingsStore(context: Context) {
                 AudioQuality.valueOf(prefs[KEY_QUALITY] ?: AudioQuality.HIGH.name)
             }.getOrDefault(AudioQuality.HIGH),
             darkTheme = prefs[KEY_DARK_THEME] ?: false,
+            autoReceiveVip = prefs[KEY_AUTO_RECEIVE_VIP] ?: false,
         )
     }
 
@@ -54,6 +56,13 @@ class SettingsStore(context: Context) {
         }
     }
 
+    suspend fun saveAutoReceiveVip(enabled: Boolean) {
+        store.edit {
+            it[KEY_AUTO_RECEIVE_VIP] = enabled
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
     suspend fun migrateLegacy(quality: AudioQuality, darkTheme: Boolean) {
         store.edit {
             it[KEY_QUALITY] = quality.name
@@ -66,6 +75,7 @@ class SettingsStore(context: Context) {
         const val SCHEMA_VERSION = 1
         private val KEY_QUALITY = stringPreferencesKey("quality")
         private val KEY_DARK_THEME = booleanPreferencesKey("dark_theme")
+        private val KEY_AUTO_RECEIVE_VIP = booleanPreferencesKey("auto_receive_vip")
         private val KEY_SCHEMA_VERSION = intPreferencesKey("schema_version")
         private val settingsCorrupted = AtomicBoolean(false)
 

@@ -59,6 +59,7 @@ data class AuthUiState(
     val qr: QrLoginUiState = QrLoginUiState(),
     val loginForm: LoginFormUiState = LoginFormUiState(),
     val vip: VipUiState = VipUiState(),
+    val autoReceiveVip: Boolean = false,
     val profileLoading: Boolean = false,
     val profileError: String? = null,
 )
@@ -73,6 +74,7 @@ class AuthManager(context: Context) {
     private val appContext = context.applicationContext
     private val store = AuthStore(appContext)
     private val client = KugouClient()
+    private val settingsStore = SettingsStore(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val deviceMutex = Mutex()
 
@@ -97,9 +99,21 @@ class AuthManager(context: Context) {
     private var loginGeneration = 0L
     private var pendingLoginRetry: (suspend () -> KugouSession)? = null
     private var verificationRetryEventId: String? = null
+    private var autoVipAttemptedKey: String? = null
 
     /** 由 Application 注入；触发时当前流和预解析必须作废。 */
     var onSessionChanged: (() -> Unit)? = null
+
+    init {
+        scope.launch {
+            val settings = runCatching { settingsStore.load() }.getOrNull() ?: return@launch
+            _state.update { it.copy(autoReceiveVip = settings.autoReceiveVip) }
+            // 默认关闭；仅显式开启且已有会话时在启动阶段加载权益并尝试自动领取一次。
+            if (settings.autoReceiveVip && _state.value.session != null) {
+                refreshVip()
+            }
+        }
+    }
 
     fun sessionSnapshot(): KugouSession? = _state.value.session
 
@@ -189,6 +203,7 @@ class AuthManager(context: Context) {
                             }
                             onSessionChanged?.invoke()
                             _messages.tryEmit("登录成功")
+                            autoVipAttemptedKey = null
                             profileJob?.cancel()
                             refreshProfile()
                             return@launch
@@ -465,13 +480,18 @@ class AuthManager(context: Context) {
             try {
                 val device = ensureDeviceRegistered()
                 val snapshot = loadVipSnapshot(device, session)
+                val finalSnapshot = if (_state.value.autoReceiveVip) {
+                    autoReceiveVipIfEnabled(device, session, snapshot)
+                } else {
+                    snapshot
+                }
                 _state.update { state ->
                     state.copy(
                         vip = state.vip.copy(
-                            tvip = snapshot.tvip,
-                            svip = snapshot.svip,
-                            today = snapshot.today,
-                            todayClaimed = snapshot.todayClaimed,
+                            tvip = finalSnapshot.tvip,
+                            svip = finalSnapshot.svip,
+                            today = finalSnapshot.today,
+                            todayClaimed = finalSnapshot.todayClaimed,
                             loading = false,
                             claimLoading = false,
                             upgradeLoading = false,
@@ -494,6 +514,43 @@ class AuthManager(context: Context) {
                         ),
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * 自动领取每日权益：每用户每天最多尝试一次，失败静默并保留原状态；不循环、不阻塞播放。
+     * 领取后如果仍未升级且当前没有概念权益，按桌面流程再尝试升级一次，最后重新拉真实状态。
+     */
+    private suspend fun autoReceiveVipIfEnabled(
+        device: KugouDevice,
+        session: KugouSession,
+        snapshot: VipSnapshot,
+    ): VipSnapshot {
+        val attemptKey = "${session.userId}:${snapshot.today}"
+        if (autoVipAttemptedKey == attemptKey) return snapshot
+        if (snapshot.todayClaimed && snapshot.svip?.active == true) {
+            autoVipAttemptedKey = attemptKey
+            return snapshot
+        }
+        autoVipAttemptedKey = attemptKey
+        if (!snapshot.todayClaimed) {
+            runCatching { client.claimDailyVip(device, session, snapshot.today) }
+        }
+        if (snapshot.svip?.active != true) {
+            runCatching { client.upgradeToConceptVip(device, session) }
+        }
+        return runCatching { loadVipSnapshot(device, session) }.getOrDefault(snapshot)
+    }
+
+    /** 外观/行为设置：autoReceiveVip 默认关闭，保存失败会提示重启后可能不保留。 */
+    fun setAutoReceiveVip(enabled: Boolean) {
+        _state.update { it.copy(autoReceiveVip = enabled) }
+        scope.launch {
+            val saved = runCatching { settingsStore.saveAutoReceiveVip(enabled) }.isSuccess
+            if (!saved) _messages.tryEmit("设置保存失败，重启后可能恢复默认")
+            if (enabled && _state.value.session != null) {
+                refreshVip()
             }
         }
     }
@@ -664,6 +721,7 @@ class AuthManager(context: Context) {
     fun logout() {
         qrGeneration++
         loginGeneration++
+        autoVipAttemptedKey = null
         qrJob?.cancel()
         loginJob?.cancel()
         smsCodeJob?.cancel()
@@ -691,7 +749,7 @@ class AuthManager(context: Context) {
             return
         }
         store.clearSession()
-        _state.value = AuthUiState()
+        _state.value = AuthUiState(autoReceiveVip = _state.value.autoReceiveVip)
         onSessionChanged?.invoke()
         _messages.tryEmit("已退出登录，匿名播放仍可用")
     }
@@ -713,9 +771,13 @@ class AuthManager(context: Context) {
     private fun invalidateSession(message: String) {
         vipJob?.cancel()
         vipJob = null
+        autoVipAttemptedKey = null
         if (_state.value.session != null) {
             store.clearSession()
-            _state.value = AuthUiState(profileError = message)
+            _state.value = AuthUiState(
+                profileError = message,
+                autoReceiveVip = _state.value.autoReceiveVip,
+            )
             onSessionChanged?.invoke()
         }
         _messages.tryEmit(message)
@@ -772,6 +834,7 @@ class AuthManager(context: Context) {
                 }
                 onSessionChanged?.invoke()
                 _messages.tryEmit("登录成功")
+                autoVipAttemptedKey = null
                 profileJob?.cancel()
                 refreshProfile()
             } catch (cancelled: CancellationException) {
