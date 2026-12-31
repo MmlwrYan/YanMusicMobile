@@ -528,4 +528,34 @@ class ListenTogetherProtocolTest {
         assertFalse(ListenTogetherProtocol.isPrivateKugouAudioUrl("https://cdn.test/a.flac"))
         assertFalse(ListenTogetherProtocol.isPrivateKugouAudioUrl("https://cdn.test/song.mp3"))
     }
+
+    @Test
+    fun expectedRemotePositionAddsElapsedOnlyWhilePlaying() {
+        val now = 1_700_000_100_000L
+        val playing = ListenTogetherRemotePlayback(
+            hash = "HASH",
+            positionSeconds = 125.5,
+            playing = true,
+            updatedAtMs = now - 10_000L,
+        )
+        assertEquals(135_500L, ListenTogetherProtocol.expectedRemotePositionMs(playing, now))
+        assertEquals(
+            125_500L,
+            ListenTogetherProtocol.expectedRemotePositionMs(playing.copy(playing = false), now),
+        )
+        assertEquals(
+            125_500L,
+            ListenTogetherProtocol.expectedRemotePositionMs(
+                playing.copy(updatedAtMs = now + 5_000L),
+                now,
+            ),
+        )
+        assertEquals(
+            0L,
+            ListenTogetherProtocol.expectedRemotePositionMs(
+                playing.copy(positionSeconds = -5.0, updatedAtMs = now),
+                now,
+            ),
+        )
+    }
 }

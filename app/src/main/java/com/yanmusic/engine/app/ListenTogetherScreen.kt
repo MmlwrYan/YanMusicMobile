@@ -15,6 +15,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -29,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
@@ -210,7 +213,7 @@ private fun RoomsContent(
         }
         item(key = "togetherNotice") {
             Text(
-                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、心跳、离开/结束；歌单可手动本机播放（不参与房间同步），自动同步、聊天、点歌尚未接入。",
+                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、心跳、离开/结束；歌单可手动本机播放，也可跟随房间远端播放（本机控制不回传房间）；聊天、点歌尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 17.sp,
@@ -632,13 +635,58 @@ private fun SessionContent(
                         modifier = Modifier.padding(top = 4.dp),
                     )
                     Text(
-                        text = "本地音频同步尚未接入：这里只显示房间远端状态，暂时不能在本机播放或控制房间歌曲。",
+                        text = if (state.followRoomPlayback) {
+                            "已开启跟随：本机播放器按房间远端状态自动切歌、暂停和调整进度；本机播放控制不会回传房间，可能被下一次远端同步覆盖。"
+                        } else {
+                            "已关闭跟随：本机播放器不会自动跟随房间；可在房间歌单手动播放（同样不会回传房间）。"
+                        },
                         color = palette.textSecondary,
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
+            }
+        }
+        item(key = "togetherFollowPlayback") {
+            val shape = RoundedCornerShape(16.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .clip(shape)
+                    .background(palette.card.copy(alpha = 0.85f))
+                    .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "跟随房间播放",
+                        color = palette.textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "开启后本机按房间远端状态自动切歌、暂停和调整进度；本机播放控制不会回传房间。关闭后可手动本机播放歌单。",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = state.followRoomPlayback,
+                    onCheckedChange = { listen.setFollowRoomPlayback(it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = palette.accent,
+                        uncheckedThumbColor = palette.textSecondary,
+                        uncheckedTrackColor = palette.track,
+                        uncheckedBorderColor = palette.border,
+                    ),
+                )
             }
         }
         item(key = "togetherSessionActions") {
@@ -753,7 +801,7 @@ private fun SessionContent(
         }
         item(key = "togetherSessionNote") {
             Text(
-                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单本机手动播放、成员与远端播放状态刷新、心跳、离开/结束；自动同步、房间控制回传、聊天与点歌尚未接入。",
+                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单手动播放、跟随房间远端播放（本机→房间控制回传未接入）、成员与远端状态刷新、心跳、离开/结束；聊天与点歌尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
@@ -1000,7 +1048,7 @@ private fun CreateRoomDialog(
                     modifier = Modifier.padding(top = 12.dp),
                 )
                 Text(
-                    text = "说明：房间歌单可在本机手动播放，但自动同步、房间控制回传、聊天与点歌尚未接入；当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
+                    text = "说明：房间歌单可手动本机播放或跟随远端播放，但本机播放控制回传房间、聊天与点歌尚未接入；当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,

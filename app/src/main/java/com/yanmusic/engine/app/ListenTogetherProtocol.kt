@@ -709,6 +709,17 @@ object ListenTogetherProtocol {
         )
     }
 
+    /** 远端快照的当前估算播放位置（毫秒）：播放中按快照时间与当前时间补 elapsed，暂停时保持快照位置。 */
+    fun expectedRemotePositionMs(playback: ListenTogetherRemotePlayback, nowMs: Long): Long {
+        val baseMs = playback.positionSeconds.coerceAtLeast(0.0) * 1000.0
+        val elapsedMs = if (playback.playing) {
+            (nowMs - playback.updatedAtMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        return (baseMs + elapsedMs).toLong().coerceAtLeast(0L)
+    }
+
     /** 创建/加入/状态响应的房间 ID：优先直接字段，再递归嵌套对象，绝不把 join_time 等数字当 ID。 */
     fun extractRoomId(payload: Any?): String = extractRoomIdRecursive(payload, 0)
 

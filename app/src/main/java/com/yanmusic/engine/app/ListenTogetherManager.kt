@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 data class ListenTogetherUiState(
     val roomsLoading: Boolean = false,
@@ -34,6 +35,7 @@ data class ListenTogetherUiState(
     val roomSongs: List<ListenTogetherSong> = emptyList(),
     val playlistLoading: Boolean = false,
     val playlistError: String? = null,
+    val followRoomPlayback: Boolean = true,
     val syncing: Boolean = false,
     val leaving: Boolean = false,
     val sessionError: String? = null,
@@ -47,7 +49,8 @@ data class ListenTogetherUiState(
 /**
  * 一起听（众乐房 roomType=0）状态机：房间列表/分页、创建（用当前播放队列初始化）、
  * 按 ID 加入、会话恢复、详情/成员/远端播放刷新、5s 同步轮询、55s 心跳、离开与房主结束。
- * 只驱动协议和 UI 状态；本轮不接管本地播放器（房间歌曲的播放与同步尚未接入）。
+ * 跟随开启时把远端播放/暂停/切歌/进度应用到本机播放器；本机控制不回传房间，手动播放
+ * 房间歌曲会关闭跟随。房间歌曲使用 room: 授权取链。
  */
 class ListenTogetherManager(
     private val auth: AuthManager,
@@ -487,10 +490,25 @@ class ListenTogetherManager(
         _state.update { it.copy(roomsError = null, sessionError = null) }
     }
 
+    /** 开启后本机播放器跟随房间远端播放/暂停/进度；关闭后允许手动本机播放且不自动改动。 */
+    fun setFollowRoomPlayback(enabled: Boolean) {
+        if (_state.value.followRoomPlayback == enabled) return
+        _state.update {
+            it.copy(
+                followRoomPlayback = enabled,
+                message = if (enabled) {
+                    "已开启跟随房间播放"
+                } else {
+                    "已关闭跟随房间播放，可在本机手动播放房间歌单"
+                },
+            )
+        }
+        if (enabled) applyRemotePlayback(sessionGeneration)
+    }
+
     /**
      * 本机播放房间歌单中的一首歌（只走房间授权取链，从 0 开始播放整份已加载歌单）。
-     * 这是显式的手动试听：不会把播放/暂停/进度/切歌回传房间，也不会自动跟随远端播放；
-     * 房间同步控制仍需后续实现，界面文案明确标注。
+     * 这是显式的手动试听：会关闭“跟随房间播放”，不会把播放/暂停/进度/切歌回传房间。
      */
     fun playRoomSong(song: ListenTogetherSong) {
         val target = playback
@@ -502,7 +520,12 @@ class ListenTogetherManager(
         val index = songs.indexOfFirst { it.track.id == song.track.id }
         if (index < 0) return
         target.playQueue(songs.map { it.track }, index)
-        _state.update { it.copy(message = "已在本机播放房间歌曲（不参与房间同步）") }
+        _state.update {
+            it.copy(
+                followRoomPlayback = false,
+                message = "已在本机播放房间歌曲（已关闭跟随房间播放，不参与房间同步）",
+            )
+        }
     }
 
     private suspend fun enterRoom(
@@ -524,6 +547,7 @@ class ListenTogetherManager(
                 roomSongs = emptyList(),
                 playlistLoading = true,
                 playlistError = null,
+                followRoomPlayback = true,
                 syncing = false,
                 leaving = false,
                 creating = false,
@@ -644,6 +668,8 @@ class ListenTogetherManager(
             }
             if (previousListVersion != sync.listVersion || (includeSummary && !hadSongs)) {
                 loadRoomPlaylistInternal(device, session, generation, room.id)
+            } else {
+                applyRemotePlayback(generation)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -720,6 +746,7 @@ class ListenTogetherManager(
                     playlistError = null,
                 )
             }
+            applyRemotePlayback(generation)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (expired: KugouAuthExpiredException) {
@@ -736,6 +763,61 @@ class ListenTogetherManager(
                         playlistError = error.message ?: "房间歌单加载失败，请稍后重试",
                     )
                 }
+                applyRemotePlayback(generation)
+            }
+        }
+    }
+
+    /**
+     * 将最近一次远端快照应用到本机播放器（仅在跟随开启、房间歌单可用且找到对应歌曲时）。
+     * 远端播放时从估算进度起播/恢复/seek；远端暂停时暂停本机；切换曲目仅在远端播放时进行。
+     * 本方法不向房间回传任何本机状态，因此不会驱动房间；跟随开启时本机播放控制可能被下一
+     * 次远端快照覆盖。
+     */
+    private fun applyRemotePlayback(generation: Long) {
+        if (generation != sessionGeneration) return
+        val ui = _state.value
+        if (!ui.followRoomPlayback || ui.leaving) return
+        val target = playback ?: return
+        val remote = ui.remotePlayback ?: return
+        val songs = ui.roomSongs
+        if (songs.isEmpty()) return
+        val index = songs.indexOfFirst {
+            it.roomHash.equals(remote.hash, ignoreCase = true) ||
+                it.track.hash.equals(remote.hash, ignoreCase = true) ||
+                (remote.mixSongId.isNotBlank() && it.roomMixSongId == remote.mixSongId)
+        }
+        if (index < 0) return
+        val song = songs[index]
+        val expectedMs = ListenTogetherProtocol.expectedRemotePositionMs(remote, System.currentTimeMillis())
+        val local = target.state.value
+        val sameTrack = local.current?.id == song.track.id
+        if (!sameTrack) {
+            if (remote.playing) {
+                target.playQueue(
+                    songs.map { it.track },
+                    startIndex = index,
+                    startPositionMs = expectedMs,
+                )
+            } else if (local.isPlaying || local.isBuffering) {
+                target.pauseForSystem()
+            }
+            return
+        }
+        if (remote.playing) {
+            if (!local.isPlaying && !local.isBuffering) {
+                target.togglePlayback()
+            } else if (local.isPlaying &&
+                abs(local.positionMs - expectedMs) > SYNC_DRIFT_TOLERANCE_MS
+            ) {
+                target.seekToMs(expectedMs)
+            }
+        } else {
+            if (local.isPlaying || local.isBuffering) target.pauseForSystem()
+            if (!local.isBuffering &&
+                abs(local.positionMs - expectedMs) > SYNC_DRIFT_TOLERANCE_MS
+            ) {
+                target.seekToMs(expectedMs)
             }
         }
     }
@@ -745,5 +827,6 @@ class ListenTogetherManager(
         const val POLL_INTERVAL_MS = 5_000L
         const val SUMMARY_EVERY = 3
         const val HEARTBEAT_INTERVAL_MS = 55_000L
+        const val SYNC_DRIFT_TOLERANCE_MS = 3_000L
     }
 }

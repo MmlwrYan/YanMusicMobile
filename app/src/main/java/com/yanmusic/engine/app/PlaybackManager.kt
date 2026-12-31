@@ -283,7 +283,8 @@ class PlaybackManager(
         store.savePlayer(_state.value, forcedNextIndex)
     }
 
-    fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
+    /** `startPositionMs` 仅用于一起听等需要从远端进度起播的场景，普通调用保持从 0 开始。 */
+    fun playQueue(tracks: List<Track>, startIndex: Int = 0, startPositionMs: Long = 0L) {
         if (tracks.isEmpty()) return
         fmSession++
         fmActive = false
@@ -305,7 +306,7 @@ class PlaybackManager(
                 queue = tracks,
                 currentIndex = index,
                 durationMs = track.durationMs,
-                positionMs = 0L,
+                positionMs = startPositionMs.coerceAtLeast(0L),
                 lyrics = emptyList(),
                 lyricIndex = -1,
                 lyricState = LyricLoadState.IDLE,
@@ -320,7 +321,12 @@ class PlaybackManager(
             )
         }
         persist()
-        loadCurrent(0L, skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
+        loadCurrent(
+            startPositionMs.coerceAtLeast(0L),
+            skipOnFailure = false,
+            resetRetryBudget = true,
+            resetFailureBudget = true,
+        )
     }
 
     /**
