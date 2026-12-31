@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 仅 debug 构建：供 adb 在播放过程中注入验收故障；release 合并不包含。 -->
+    <application>
+        <receiver
+            android:name="com.yanmusic.engine.app.DebugFaultReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.yanmusic.mobile.DEBUG_FAULTS" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

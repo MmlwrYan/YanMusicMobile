@@ -23,7 +23,7 @@ class PlatformAudioEngine(private val context: Context) {
 
     var onPrepared: (() -> Unit)? = null
     var onCompletion: (() -> Unit)? = null
-    var onError: ((String) -> Unit)? = null
+    var onError: ((String, Int, Int) -> Unit)? = null
     var onBuffering: ((Boolean) -> Unit)? = null
 
     val isReady: Boolean get() = player != null
@@ -46,7 +46,7 @@ class PlatformAudioEngine(private val context: Context) {
             mp.setOnErrorListener { _, what, extra ->
                 prepared = false
                 Log.w(TAG, "MediaPlayer error what=$what extra=$extra")
-                onError?.invoke("平台播放器错误（$what/$extra）")
+                onError?.invoke("平台播放器错误", what, extra)
                 true
             }
             mp.setOnInfoListener { _, what, _ ->
@@ -82,7 +82,7 @@ class PlatformAudioEngine(private val context: Context) {
         } catch (error: Throwable) {
             prepared = false
             Log.w(TAG, "load failed: ${error.javaClass.simpleName}")
-            onError?.invoke("无法打开音频：${error.message ?: "未知错误"}")
+            onError?.invoke("无法打开音频", 0, 0)
             false
         }
     }

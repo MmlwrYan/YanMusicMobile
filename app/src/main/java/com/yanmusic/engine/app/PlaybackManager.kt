@@ -50,8 +50,13 @@ class PlaybackManager(
     private val store = LibraryStore(appContext)
     private val client = KugouClient()
     private val lyricCache = LyricCache(File(appContext.cacheDir, "lyrics"))
+    private val diagnostics = DiagnosticLog()
+    val diagnosticEvents: StateFlow<List<DiagnosticEvent>> = diagnostics.events
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val networkMonitor = NetworkMonitor(appContext) { available ->
+        mainHandler.post { handleNetworkChanged(available) }
+    }
 
     private val _state = MutableStateFlow(PlayerSnapshot())
     val state: StateFlow<PlayerSnapshot> = _state.asStateFlow()
@@ -72,7 +77,6 @@ class PlaybackManager(
     private var generation = 0L
     private var loadedCurrent = false
     private var currentStream: StreamLease? = null
-    private var urlRetryUsed = false
     private var retryPending = false
     private var verificationRetriedEventId: String? = null
     private var consecutiveFailures = 0
@@ -86,11 +90,24 @@ class PlaybackManager(
     private var endedGeneration = -1L
     private var prefetchJob: kotlinx.coroutines.Job? = null
     private var prefetchingTrackId: String? = null
+    private var prefetchFailureCount = 0
+    private var prefetchFailedTrackId: String? = null
+    private var prefetchNextAttemptAtMs = 0L
     private var prefetchedTrackId: String? = null
     private var prefetchedQuality: AudioQuality? = null
     private var prefetchedLease: StreamLease? = null
     private var prefetchedAtMs = 0L
     private var queueVersion = 0L
+    private var networkAvailable = true
+    private var waitingForNetwork = false
+    private var offlineSinceMs = 0L
+    private var offlinePositionMs = 0L
+    private var streamNeedsRefresh = false
+    private var retryJob: kotlinx.coroutines.Job? = null
+    private var prepareTimeoutJob: kotlinx.coroutines.Job? = null
+    private var retryCountForCurrent = 0
+    private var lastProgressAtMs = 0L
+    private var lastProgressPositionMs = 0L
     private var lyricJob: kotlinx.coroutines.Job? = null
     private var lyricRequestToken = 0L
     private var lyricTrackKey: String? = null
@@ -126,6 +143,13 @@ class PlaybackManager(
         )
         _library.value = LibrarySnapshot(stored.favorites, stored.recent)
         _darkTheme.value = stored.darkTheme
+        networkAvailable = networkMonitor.isOnline()
+        _state.value = _state.value.copy(networkAvailable = networkAvailable)
+        diagnostics.record(
+            "lifecycle",
+            "startup",
+            "queue=${stored.queue.size} currentIndex=${stored.currentIndex} online=$networkAvailable paused=true",
+        )
         engine.onPrepared = {
             if (currentStream != null && !loadedCurrent) handlePlatformPrepared()
         }
@@ -133,16 +157,46 @@ class PlaybackManager(
             if (loadedCurrent) {
                 onTrackEnded()
             } else if (_state.value.isBuffering) {
-                handleFailure("播放器未能打开这个音频地址", generation)
+                handleFailure(
+                    PlaybackFailure(
+                        kind = PlaybackErrorKind.URL_EXPIRED,
+                        userMessage = "播放器未能打开这个音频地址",
+                        diagnosticCode = "URL_EXPIRED completion_before_prepared",
+                    ),
+                    generation,
+                )
             }
         }
-        engine.onError = { message -> handleFailure(message, generation) }
+        engine.onError = { message, what, extra ->
+            val current = _state.value.current
+            val failure = if (what != 0 || extra != 0) {
+                PlaybackErrorPolicy.fromMediaError(
+                    what = what,
+                    extra = extra,
+                    local = current?.isLocal == true,
+                    networkAvailable = networkAvailable,
+                )
+            } else {
+                PlaybackErrorPolicy.engineError(
+                    message = message,
+                    local = current?.isLocal == true,
+                    networkAvailable = networkAvailable,
+                )
+            }
+            handleFailure(failure, generation)
+        }
         engine.onBuffering = { buffering ->
             if (loadedCurrent) _state.update { it.copy(isBuffering = buffering) }
         }
         registerNoisyReceiver()
+        networkMonitor.start()
         scope.launch {
-            store.messages.collect { message -> emit(message) }
+            store.messages.collect { message ->
+                emit(message)
+                if (message.contains("存储")) {
+                    diagnostics.record("storage", "write_failed", message)
+                }
+            }
         }
         scope.launch {
             while (isActive) {
@@ -178,6 +232,10 @@ class PlaybackManager(
         queueVersion++
         invalidatePrefetch()
         cancelLyricRequest()
+        cancelRetryJobs()
+        waitingForNetwork = false
+        streamNeedsRefresh = false
+        retryCountForCurrent = 0
         _state.update {
             it.copy(
                 queue = tracks,
@@ -190,6 +248,11 @@ class PlaybackManager(
                 streamLabel = "",
                 audioParamsLabel = "",
                 lastError = null,
+                errorKind = null,
+                errorHint = null,
+                retryCount = 0,
+                waitingForNetwork = false,
+                networkAvailable = networkAvailable,
             )
         }
         persist()
@@ -215,7 +278,13 @@ class PlaybackManager(
     fun togglePlayback() {
         val snapshot = _state.value
         if (snapshot.current == null) return
-        if (snapshot.isPlaying || snapshot.isBuffering) pauseForSystem() else resumeForSystem()
+        if (snapshot.waitingForNetwork) {
+            pauseForSystem()
+        } else if (snapshot.isPlaying || snapshot.isBuffering) {
+            pauseForSystem()
+        } else {
+            resumeForSystem()
+        }
     }
 
     fun pauseForSystem() {
@@ -225,7 +294,22 @@ class PlaybackManager(
             abandonAudioFocus()
             return
         }
-        if (snapshot.isBuffering && !loadedCurrent) {
+        if (snapshot.waitingForNetwork) {
+            waitingForNetwork = false
+            pendingStartMs = snapshot.positionMs
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isPaused = true,
+                    isBuffering = false,
+                    waitingForNetwork = false,
+                    lastError = "已取消等待网络",
+                    errorKind = null,
+                    errorHint = "点击播放会重新取链",
+                )
+            }
+            store.savePosition(snapshot.positionMs)
+        } else if (snapshot.isBuffering && !loadedCurrent) {
             cancelLoadingAsPaused()
         } else if (loadedCurrent && (snapshot.isPlaying || snapshot.isBuffering)) {
             pauseEngineInternal(releaseFocus = false)
@@ -239,6 +323,10 @@ class PlaybackManager(
     fun resumeForSystem() {
         val snapshot = _state.value
         if (snapshot.current == null || snapshot.isBuffering || snapshot.isPlaying) return
+        if (snapshot.current?.isLocal != true && !networkAvailable) {
+            emit("当前没有网络，请恢复网络后再播放")
+            return
+        }
         if (!acquireAudioFocus()) {
             emit(
                 if (focusRequest != null && resumeOnFocusGain) {
@@ -251,11 +339,31 @@ class PlaybackManager(
         }
         resumeOnFocusGain = false
         resetDucking()
-        if (loadedCurrent && snapshot.isPaused) {
+        if (waitingForNetwork) {
+            if (!networkAvailable) return
+            waitingForNetwork = false
+        }
+        if (loadedCurrent && snapshot.isPaused && !streamNeedsRefresh) {
             engine.play()
+            lastProgressAtMs = SystemClock.elapsedRealtime()
+            lastProgressPositionMs = snapshot.positionMs
             _state.update { it.copy(isPaused = false, isPlaying = true) }
         } else if (!loadedCurrent) {
-            loadCurrent(resumePosition(snapshot), skipOnFailure = false, resetRetryBudget = true, resetFailureBudget = true)
+            loadCurrent(
+                resumePosition(snapshot),
+                skipOnFailure = false,
+                resetRetryBudget = true,
+                resetFailureBudget = true,
+                forceFreshLease = streamNeedsRefresh,
+            )
+        } else if (streamNeedsRefresh) {
+            loadCurrent(
+                resumePosition(snapshot),
+                skipOnFailure = false,
+                resetRetryBudget = true,
+                resetFailureBudget = true,
+                forceFreshLease = true,
+            )
         } else {
             abandonAudioFocus()
         }
@@ -298,6 +406,8 @@ class PlaybackManager(
         if (loadedCurrent) {
             engine.seekTo(target)
         }
+        lastProgressAtMs = SystemClock.elapsedRealtime()
+        lastProgressPositionMs = target
         _state.update {
             it.copy(
                 positionMs = target,
@@ -412,6 +522,9 @@ class PlaybackManager(
             forcedNextIndex = null
             shuffleHistory.clear()
             cancelLyricRequest()
+            cancelRetryJobs()
+            waitingForNetwork = false
+            streamNeedsRefresh = false
             _state.update {
                 it.copy(
                     queue = emptyList(),
@@ -427,6 +540,10 @@ class PlaybackManager(
                     streamLabel = "",
                     audioParamsLabel = "",
                     lastError = null,
+                    errorKind = null,
+                    errorHint = null,
+                    retryCount = 0,
+                    waitingForNetwork = false,
                 )
             }
             persist()
@@ -450,6 +567,9 @@ class PlaybackManager(
         if (removedCurrent) {
             newIndex = index.coerceAtMost(queue.lastIndex)
             cancelLyricRequest()
+            cancelRetryJobs()
+            waitingForNetwork = false
+            streamNeedsRefresh = false
         } else if (index < snapshot.currentIndex) {
             newIndex--
         }
@@ -462,6 +582,11 @@ class PlaybackManager(
                     lyrics = emptyList(),
                     lyricIndex = -1,
                     lyricState = LyricLoadState.IDLE,
+                    lastError = null,
+                    errorKind = null,
+                    errorHint = null,
+                    retryCount = 0,
+                    waitingForNetwork = false,
                 )
             } else {
                 updated
@@ -479,6 +604,9 @@ class PlaybackManager(
         queueVersion++
         invalidatePrefetch()
         cancelLyricRequest()
+        cancelRetryJobs()
+        waitingForNetwork = false
+        streamNeedsRefresh = false
         _state.update {
             it.copy(
                 queue = emptyList(),
@@ -494,6 +622,10 @@ class PlaybackManager(
                 streamLabel = "",
                 audioParamsLabel = "",
                 lastError = null,
+                errorKind = null,
+                errorHint = null,
+                retryCount = 0,
+                waitingForNetwork = false,
             )
         }
         persist()
@@ -503,15 +635,30 @@ class PlaybackManager(
     fun stopPlayback() {
         abandonAudioFocus()
         playJob?.cancel()
+        cancelRetryJobs()
         invalidatePrefetch()
         generation++
         loadedCurrent = false
         currentStream = null
         retryPending = false
         pendingStartMs = 0L
+        waitingForNetwork = false
+        streamNeedsRefresh = false
+        retryCountForCurrent = 0
         engine.stop()
         engine.release()
-        _state.update { it.copy(isPlaying = false, isPaused = false, isBuffering = false) }
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                isPaused = false,
+                isBuffering = false,
+                waitingForNetwork = false,
+                lastError = null,
+                errorKind = null,
+                errorHint = null,
+                retryCount = 0,
+            )
+        }
         store.savePosition(_state.value.positionMs)
         PlaybackService.stop(appContext)
     }
@@ -572,7 +719,13 @@ class PlaybackManager(
         } else if (snapshot.mode == PlayMode.SHUFFLE) {
             randomIndexExcluding(snapshot.queue.size, snapshot.currentIndex)
         } else {
-            (snapshot.currentIndex + 1) % snapshot.queue.size
+            val next = snapshot.currentIndex + 1
+            if (next !in snapshot.queue.indices) {
+                // 自动续播在队列末尾可以绕回列表开头；失败跳过不能绕回，否则持续失败会无限循环。
+                stopAfterFailure()
+                return
+            }
+            next
         }
         switchTo(index, skipOnFailure = true, resetFailureBudget = false)
     }
@@ -580,6 +733,10 @@ class PlaybackManager(
     private fun switchTo(index: Int, skipOnFailure: Boolean, resetFailureBudget: Boolean) {
         val track = _state.value.queue.getOrNull(index) ?: return
         cancelLyricRequest()
+        cancelRetryJobs()
+        waitingForNetwork = false
+        streamNeedsRefresh = false
+        retryCountForCurrent = 0
         _state.update {
             it.copy(
                 currentIndex = index,
@@ -590,6 +747,11 @@ class PlaybackManager(
                 lyricState = LyricLoadState.IDLE,
                 streamLabel = "",
                 audioParamsLabel = "",
+                lastError = null,
+                errorKind = null,
+                errorHint = null,
+                retryCount = 0,
+                waitingForNetwork = false,
             )
         }
         persist()
@@ -601,11 +763,13 @@ class PlaybackManager(
         skipOnFailure: Boolean,
         resetRetryBudget: Boolean,
         resetFailureBudget: Boolean,
+        forceFreshLease: Boolean = false,
     ) {
         val snapshot = _state.value
         val track = snapshot.current ?: return
         // 歌词与取链/播放器准备相互独立：网络慢或失败只影响歌词区域。
         ensureLyricsForCurrent()
+        cancelRetryJobs()
         if (!acquireAudioFocus()) {
             // 不能把上一首仍加载着的引擎留给新曲目：切歌发生在焦点暂失期间时，
             // 先清掉旧流，等焦点恢复后从新曲目的暂停位置重新取链。
@@ -617,24 +781,35 @@ class PlaybackManager(
                     isPaused = true,
                     isBuffering = false,
                     lastError = message,
+                    errorKind = PlaybackErrorKind.ENGINE,
+                    errorHint = PlaybackErrorKind.ENGINE.actionHint,
                 )
             }
             store.savePosition(_state.value.positionMs)
             emit(message)
             return
         }
-        val prefetched = takeValidPrefetch(track, snapshot.quality)
+        val prefetched = if (forceFreshLease) {
+            invalidatePrefetch()
+            null
+        } else {
+            takeValidPrefetch(track, snapshot.quality)
+        }
         if (prefetched == null) invalidatePrefetch()
-        if (resetRetryBudget) urlRetryUsed = false
+        if (resetRetryBudget) retryCountForCurrent = 0
         if (resetFailureBudget) consecutiveFailures = 0
         currentSkipOnFailure = skipOnFailure
         retryPending = false
+        waitingForNetwork = false
+        if (forceFreshLease) streamNeedsRefresh = true
         playJob?.cancel()
         val myGeneration = ++generation
         loadedCurrent = false
         currentStream = null
         pendingStartMs = startAtMs.coerceAtLeast(0L)
         engine.stop()
+        lastProgressAtMs = SystemClock.elapsedRealtime()
+        lastProgressPositionMs = pendingStartMs
         _state.update {
             it.copy(
                 isPlaying = false,
@@ -645,6 +820,11 @@ class PlaybackManager(
                 streamLabel = "",
                 audioParamsLabel = "",
                 lastError = null,
+                errorKind = null,
+                errorHint = null,
+                retryCount = retryCountForCurrent,
+                waitingForNetwork = false,
+                networkAvailable = networkAvailable,
             )
         }
         Log.i(TAG, "load start title=${track.title} quality=${snapshot.quality.name} local=${track.isLocal}")
@@ -662,39 +842,66 @@ class PlaybackManager(
                 if (prefetched != null) Log.i(TAG, "using prefetched stream title=${track.title}")
                 Log.i(TAG, "resolved title=${track.title} label=${leaseLabel(lease, track)}")
                 if (!ensureEngine()) {
-                    handleFailure("播放引擎初始化失败", myGeneration)
+                    handleFailure(
+                        PlaybackFailure(
+                            kind = PlaybackErrorKind.ENGINE,
+                            userMessage = "播放引擎初始化失败",
+                            diagnosticCode = "ENGINE create_failed",
+                        ),
+                        myGeneration,
+                    )
                     return@launch
                 }
                 currentStream = lease
                 _state.update { it.copy(streamLabel = leaseLabel(lease, track), isBuffering = true) }
                 Log.i(TAG, "engine load accepted")
                 if (!engine.load(lease.url, pendingStartMs)) {
-                    handleFailure("播放器没有接受这个音频地址", myGeneration)
+                    handleFailure(
+                        PlaybackFailure(
+                            kind = if (track.isLocal) PlaybackErrorKind.DECODE else PlaybackErrorKind.URL_EXPIRED,
+                            userMessage = "播放器没有接受这个音频地址",
+                            diagnosticCode = "URL_EXPIRED engine_load_rejected",
+                        ),
+                        myGeneration,
+                    )
                     return@launch
                 }
+                schedulePrepareTimeout(myGeneration, track, pendingStartMs)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (expired: KugouAuthExpiredException) {
                 if (myGeneration == generation) {
                     auth?.onAuthExpired()
-                    handleFailure(expired.message ?: "登录已失效，请重新扫码登录", myGeneration)
+                    handleFailure(
+                        PlaybackErrorPolicy.classify(expired, networkAvailable, track.isLocal),
+                        myGeneration,
+                    )
                 }
             } catch (verification: KugouSongUrlException) {
                 if (myGeneration == generation && verification.failure == SongUrlFailure.VERIFICATION) {
                     val eventId = verification.verificationEventId
                     if (!eventId.isNullOrBlank() && eventId != verificationRetriedEventId) {
-                        showVerification(eventId, verification.message ?: "需要完成酷狗安全验证", myGeneration)
+                        showVerification(eventId, verification, myGeneration)
                     } else {
                         // 验证后只允许重放一次；仍要求验证时不再自动弹页或循环重试。
-                        urlRetryUsed = true
-                        handleFailure("需要完成酷狗安全验证，请稍后重试", myGeneration)
+                        retryCountForCurrent = PlaybackErrorPolicy.MAX_RETRIES_PER_TRACK
+                        handleFailure(
+                            PlaybackErrorPolicy.classify(verification, networkAvailable, track.isLocal),
+                            myGeneration,
+                        )
                     }
                 } else if (myGeneration == generation) {
-                    handleFailure(verification.message ?: "这首歌暂时无法播放", myGeneration)
+                    handleFailure(
+                        PlaybackErrorPolicy.classify(verification, networkAvailable, track.isLocal),
+                        myGeneration,
+                    )
                 }
             } catch (error: Throwable) {
                 if (myGeneration == generation) {
-                    handleFailure(error.message ?: "播放失败", myGeneration)
+                    handleFailure(
+                        PlaybackErrorPolicy.classify(error, networkAvailable, track.isLocal),
+                        myGeneration,
+                    )
                 }
             }
         }
@@ -794,6 +1001,12 @@ class PlaybackManager(
                 throw cancelled
             } catch (error: Throwable) {
                 Log.w(TAG, "lyrics failed title=${track.title} type=${error.javaClass.simpleName}")
+                diagnostics.record(
+                    "lyrics",
+                    "failed",
+                    PlaybackErrorPolicy.classify(error, networkAvailable, track.isLocal).diagnosticCode,
+                    track,
+                )
                 if (myToken == lyricRequestToken) {
                     onLyricsFailure(identity)
                 }
@@ -841,11 +1054,30 @@ class PlaybackManager(
      * 酷狗要求安全验证时停止当前加载并请求界面打开受限官方页面。
      * 这里不自动重试；只有用户在验证页明确选择重试一次后才重新取链。
      */
-    private fun showVerification(eventId: String, message: String, myGeneration: Long) {
+    private fun showVerification(
+        eventId: String,
+        verification: KugouSongUrlException,
+        myGeneration: Long,
+    ) {
         if (myGeneration != generation) return
         retryPending = false
+        cancelRetryJobs()
+        val current = _state.value.current
+        val failure = PlaybackErrorPolicy.classify(verification, networkAvailable, current?.isLocal == true)
+        diagnostics.record(
+            "failure",
+            failure.diagnosticCode,
+            "verification requested eventPresent=true",
+            current,
+        )
         stopAfterFailure()
-        _state.update { it.copy(lastError = message) }
+        _state.update {
+            it.copy(
+                lastError = failure.userMessage,
+                errorKind = failure.kind,
+                errorHint = failure.actionHint,
+            )
+        }
         _messages.tryEmit("需要完成酷狗安全验证")
         _verificationRequests.tryEmit(eventId)
     }
@@ -854,11 +1086,15 @@ class PlaybackManager(
     fun retryAfterVerification(eventId: String) {
         if (_state.value.current == null || eventId.isBlank()) return
         verificationRetriedEventId = eventId
+        retryCountForCurrent = 0
+        waitingForNetwork = false
+        streamNeedsRefresh = true
         loadCurrent(
             startAtMs = 0L,
             skipOnFailure = false,
             resetRetryBudget = true,
             resetFailureBudget = true,
+            forceFreshLease = true,
         )
     }
 
@@ -889,7 +1125,14 @@ class PlaybackManager(
             }
         }
         if (session != null && device?.readyForSongUrl != true) {
-            throw KugouException("设备标识注册失败，暂时无法按账号权益取链，请检查网络后重试")
+            throw KugouException(
+                "设备标识注册失败，暂时无法按账号权益取链",
+                PlaybackErrorKind.NETWORK,
+            )
+        }
+        if (BuildConfig.DEBUG) {
+            DebugFaults.applyResolveDelay()
+            DebugFaults.nextResolveFailure()?.let { throw it }
         }
         return client.resolve(track, quality, device?.takeIf { it.readyForSongUrl }, session)
     }
@@ -910,11 +1153,15 @@ class PlaybackManager(
      */
     private fun cancelLoadingAsPaused() {
         playJob?.cancel()
+        cancelRetryJobs()
         generation++
         invalidatePrefetch()
         loadedCurrent = false
         currentStream = null
         retryPending = false
+        waitingForNetwork = false
+        streamNeedsRefresh = false
+        retryCountForCurrent = 0
         pendingStartMs = 0L
         engine.stop()
         engine.release()
@@ -927,6 +1174,10 @@ class PlaybackManager(
                 streamLabel = "",
                 audioParamsLabel = "",
                 lastError = null,
+                errorKind = null,
+                errorHint = null,
+                retryCount = 0,
+                waitingForNetwork = false,
             )
         }
         store.savePosition(_state.value.positionMs)
@@ -1035,7 +1286,7 @@ class PlaybackManager(
         }
         if (descriptor == null) {
             markLocalAvailability(track.id, false)
-            throw KugouException(LOCAL_UNAVAILABLE_MESSAGE)
+            throw KugouException(LOCAL_UNAVAILABLE_MESSAGE, PlaybackErrorKind.LOCAL_UNAVAILABLE)
         }
         runCatching { descriptor.close() }
         markLocalAvailability(track.id, true)
@@ -1070,7 +1321,13 @@ class PlaybackManager(
         }
         val current = _state.value.current
         if (current?.isLocal == true && !current.localAvailable) {
-            _state.update { it.copy(lastError = LOCAL_UNAVAILABLE_MESSAGE) }
+            _state.update {
+                it.copy(
+                    lastError = LOCAL_UNAVAILABLE_MESSAGE,
+                    errorKind = PlaybackErrorKind.LOCAL_UNAVAILABLE,
+                    errorHint = PlaybackErrorKind.LOCAL_UNAVAILABLE.actionHint,
+                )
+            }
         }
     }
 
@@ -1080,70 +1337,344 @@ class PlaybackManager(
         }
         _state.update { snapshot ->
             val queue = snapshot.queue.updated()
-            snapshot.copy(
-                queue = queue,
-                lastError = if (
-                    !available && snapshot.current?.id == trackId
-                ) {
-                    LOCAL_UNAVAILABLE_MESSAGE
-                } else {
-                    snapshot.lastError
-                },
-            )
+            if (!available && snapshot.current?.id == trackId) {
+                snapshot.copy(
+                    queue = queue,
+                    lastError = LOCAL_UNAVAILABLE_MESSAGE,
+                    errorKind = PlaybackErrorKind.LOCAL_UNAVAILABLE,
+                    errorHint = PlaybackErrorKind.LOCAL_UNAVAILABLE.actionHint,
+                )
+            } else {
+                snapshot.copy(queue = queue)
+            }
         }
         _library.update {
             it.copy(favorites = it.favorites.updated(), recent = it.recent.updated())
         }
     }
 
-    private fun handleFailure(message: String, myGeneration: Long) {
+    private fun handleFailure(
+        failure: PlaybackFailure,
+        myGeneration: Long,
+        resumeAtMs: Long? = null,
+    ) {
         if (myGeneration != generation || retryPending) return
         loadedCurrent = false
-        Log.w(TAG, "playback failure: $message")
+        prepareTimeoutJob?.cancel()
+        prepareTimeoutJob = null
+        val current = _state.value.current
+        val resumeAt = (resumeAtMs ?: pendingStartMs.takeIf { it > 0L } ?: _state.value.positionMs)
+            .coerceAtLeast(0L)
+        pendingStartMs = resumeAt
+        engine.stop()
+        Log.w(TAG, "playback failure kind=${failure.kind.name} code=${failure.diagnosticCode}")
+        diagnostics.record(
+            "failure",
+            failure.diagnosticCode,
+            "attempt=${retryCountForCurrent}/${PlaybackErrorPolicy.MAX_RETRIES_PER_TRACK} " +
+                "retryable=${failure.retryable} online=$networkAvailable",
+            current,
+        )
         _state.update {
             it.copy(
                 isPlaying = false,
                 isPaused = false,
                 isBuffering = false,
+                positionMs = resumeAt,
                 streamLabel = "",
-                lastError = message,
+                waitingForNetwork = false,
+                lastError = failure.userMessage,
+                errorKind = failure.kind,
+                errorHint = failure.actionHint,
+                retryCount = retryCountForCurrent,
             )
         }
-        if (!urlRetryUsed) {
-            urlRetryUsed = true
+        if (
+            current?.isLocal != true &&
+            PlaybackErrorPolicy.isOfflineOrNetworkFailure(failure, networkAvailable)
+        ) {
+            enterOfflineWait(failure, resumeAt, current, notify = failure.kind == PlaybackErrorKind.OFFLINE)
+            return
+        }
+        if (failure.retryable && retryCountForCurrent < PlaybackErrorPolicy.MAX_RETRIES_PER_TRACK) {
+            retryCountForCurrent++
             retryPending = true
-            emit("$message，正在重试一次")
-            _state.update { it.copy(isBuffering = true) }
-            val retryAt = pendingStartMs.takeIf { it > 0L } ?: _state.value.positionMs
-            scope.launch {
-                delay(600L)
+            val attempt = retryCountForCurrent
+            val delayMs = PlaybackErrorPolicy.retryDelayMs(attempt)
+            diagnostics.record(
+                "retry",
+                "scheduled attempt=$attempt delayMs=$delayMs",
+                failure.diagnosticCode,
+                current,
+            )
+            _state.update {
+                it.copy(
+                    isBuffering = true,
+                    isPaused = false,
+                    isPlaying = false,
+                    retryCount = retryCountForCurrent,
+                    lastError = failure.userMessage,
+                    errorKind = failure.kind,
+                    errorHint = "正在进行第 $attempt/${PlaybackErrorPolicy.MAX_RETRIES_PER_TRACK} 次重试",
+                )
+            }
+            emit("${failure.userMessage}，正在重试（$attempt/${PlaybackErrorPolicy.MAX_RETRIES_PER_TRACK}）")
+            retryJob?.cancel()
+            retryJob = scope.launch {
+                delay(delayMs)
                 if (myGeneration == generation) {
+                    retryPending = false
+                    retryJob = null
                     loadCurrent(
-                        startAtMs = retryAt,
+                        startAtMs = resumeAt,
                         skipOnFailure = currentSkipOnFailure,
                         resetRetryBudget = false,
                         resetFailureBudget = false,
+                        forceFreshLease = failure.forceFreshLease,
                     )
                 }
             }
             return
         }
-        if (currentSkipOnFailure && consecutiveFailures < MAX_AUTO_FAILURES) {
+        if (
+            currentSkipOnFailure &&
+            failure.kind.autoSkipAllowed &&
+            consecutiveFailures < MAX_AUTO_FAILURES
+        ) {
             consecutiveFailures++
-            emit("$message，已跳到下一首")
+            diagnostics.record(
+                "queue",
+                "skip_after_failure",
+                "consecutiveFailures=$consecutiveFailures kind=${failure.kind.name}",
+                current,
+            )
+            emit("${failure.userMessage}，已跳到下一首")
             advanceAfterFailure()
         } else {
-            emit(message)
+            diagnostics.record(
+                "failure",
+                "terminal kind=${failure.kind.name}",
+                "retries=$retryCountForCurrent skipAllowed=${failure.kind.autoSkipAllowed}",
+                current,
+            )
+            emit("${failure.userMessage}。${failure.actionHint}")
             stopAfterFailure()
+        }
+    }
+
+    private fun enterOfflineWait(
+        failure: PlaybackFailure,
+        resumeAt: Long,
+        current: Track?,
+        notify: Boolean,
+    ) {
+        val wasWaiting = waitingForNetwork
+        retryJob?.cancel()
+        retryJob = null
+        prepareTimeoutJob?.cancel()
+        prepareTimeoutJob = null
+        retryPending = false
+        loadedCurrent = false
+        waitingForNetwork = true
+        offlineSinceMs = SystemClock.elapsedRealtime()
+        offlinePositionMs = resumeAt
+        pendingStartMs = resumeAt
+        engine.stop()
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                isPaused = false,
+                isBuffering = false,
+                positionMs = resumeAt,
+                streamLabel = "",
+                waitingForNetwork = true,
+                lastError = if (failure.kind == PlaybackErrorKind.OFFLINE) {
+                    "网络已断开，正在等待恢复"
+                } else {
+                    failure.userMessage
+                },
+                errorKind = PlaybackErrorKind.OFFLINE,
+                errorHint = PlaybackErrorKind.OFFLINE.actionHint,
+                retryCount = retryCountForCurrent,
+            )
+        }
+        store.savePosition(resumeAt)
+        diagnostics.record(
+            "network",
+            "waiting_for_network",
+            "resumeAt=$resumeAt failure=${failure.diagnosticCode}",
+            current,
+        )
+        if (notify && !wasWaiting) emit("网络已断开，等待网络恢复后从此处继续")
+    }
+
+    private fun handleNetworkChanged(available: Boolean) {
+        if (available == networkAvailable) return
+        val previous = networkAvailable
+        networkAvailable = available
+        diagnostics.record("network", if (available) "available" else "lost", "previous=$previous")
+        invalidatePrefetch()
+        streamNeedsRefresh = true
+        _state.update { it.copy(networkAvailable = available) }
+        if (!available) {
+            if (previous) onNetworkLost()
+        } else {
+            onNetworkRestored()
+        }
+    }
+
+    private fun onNetworkLost() {
+        val snapshot = _state.value
+        val track = snapshot.current ?: return
+        if (track.isLocal || waitingForNetwork) return
+        val active = snapshot.isPlaying || snapshot.isBuffering || playJob?.isActive == true
+        if (!active) return
+        val resumeAt = if (loadedCurrent && engine.isReady) {
+            engine.positionMs().coerceAtLeast(snapshot.positionMs)
+                .let { if (snapshot.durationMs > 0L) it.coerceAtMost(snapshot.durationMs) else it }
+        } else {
+            snapshot.positionMs.coerceAtLeast(0L)
+        }
+        playJob?.cancel()
+        generation++
+        enterOfflineWait(
+            PlaybackFailure(
+                kind = PlaybackErrorKind.OFFLINE,
+                userMessage = "网络已断开",
+                diagnosticCode = "OFFLINE network_callback_lost",
+            ),
+            resumeAt,
+            track,
+            notify = true,
+        )
+    }
+
+    private fun onNetworkRestored() {
+        if (!waitingForNetwork) return
+        waitingForNetwork = false
+        val current = _state.value.current
+        val offlineForMs = (SystemClock.elapsedRealtime() - offlineSinceMs).coerceAtLeast(0L)
+        val resumeAt = offlinePositionMs
+        diagnostics.record(
+            "network",
+            "available",
+            "offlineMs=$offlineForMs resumeAt=$resumeAt autoResume=${PlaybackErrorPolicy.shouldAutoResumeAfterOffline(offlineForMs)}",
+            current,
+        )
+        if (PlaybackErrorPolicy.shouldAutoResumeAfterOffline(offlineForMs)) {
+            emit("网络已恢复，继续播放")
+            loadCurrent(
+                startAtMs = resumeAt,
+                skipOnFailure = currentSkipOnFailure,
+                resetRetryBudget = true,
+                resetFailureBudget = false,
+                forceFreshLease = true,
+            )
+        } else {
+            pendingStartMs = resumeAt
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isPaused = true,
+                    isBuffering = false,
+                    positionMs = resumeAt,
+                    waitingForNetwork = false,
+                    lastError = "网络已恢复，离线时间较长，已保持暂停",
+                    errorKind = null,
+                    errorHint = "点击播放将从上次位置继续",
+                    retryCount = 0,
+                )
+            }
+            store.savePosition(resumeAt)
+            emit("网络已恢复，已保持暂停；点击播放继续")
         }
     }
 
     private fun stopAfterFailure() {
         abandonAudioFocus()
         loadedCurrent = false
-        _state.update { it.copy(isPlaying = false, isPaused = false, isBuffering = false, streamLabel = "") }
+        prepareTimeoutJob?.cancel()
+        prepareTimeoutJob = null
+        retryJob?.cancel()
+        retryJob = null
+        waitingForNetwork = false
+        engine.stop()
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                isPaused = false,
+                isBuffering = false,
+                streamLabel = "",
+                waitingForNetwork = false,
+            )
+        }
         store.savePosition(_state.value.positionMs)
         PlaybackService.stop(appContext)
+    }
+
+    /** 手动重试当前曲目：重置本曲重试预算并按用户意图使用新地址，不改队列。 */
+    fun retryCurrent() {
+        val snapshot = _state.value
+        val track = snapshot.current ?: return
+        if (!track.isLocal && !networkAvailable) {
+            emit("当前没有网络，请恢复网络后再重试")
+            return
+        }
+        cancelRetryJobs()
+        waitingForNetwork = false
+        streamNeedsRefresh = true
+        loadCurrent(
+            startAtMs = snapshot.positionMs.coerceAtLeast(0L),
+            skipOnFailure = false,
+            resetRetryBudget = true,
+            resetFailureBudget = true,
+            forceFreshLease = true,
+        )
+    }
+
+    fun diagnosticsSnapshot(): DiagnosticsSnapshot = buildDiagnosticsSnapshot(
+        state = _state.value,
+        events = diagnostics.snapshot(),
+        audioManager = audioManager,
+    )
+
+    fun diagnosticsText(): String = diagnosticsSnapshot().toJson()
+
+    fun clearDiagnosticEvents() {
+        diagnostics.clear()
+        diagnostics.record("diagnostics", "events_cleared", "user cleared diagnostics events")
+    }
+
+    /** 仅 Debug 验收用：模拟系统网络回调，不改变真实网络。 */
+    fun debugSetNetworkAvailable(available: Boolean) {
+        if (BuildConfig.DEBUG) handleNetworkChanged(available)
+    }
+
+    private fun cancelRetryJobs() {
+        retryJob?.cancel()
+        retryJob = null
+        prepareTimeoutJob?.cancel()
+        prepareTimeoutJob = null
+        retryPending = false
+    }
+
+    private fun schedulePrepareTimeout(myGeneration: Long, track: Track, startAt: Long) {
+        prepareTimeoutJob?.cancel()
+        prepareTimeoutJob = scope.launch {
+            delay(PlaybackErrorPolicy.PREPARE_TIMEOUT_MS)
+            if (myGeneration == generation && !loadedCurrent && _state.value.isBuffering) {
+                handleFailure(
+                    PlaybackFailure(
+                        kind = PlaybackErrorKind.TIMEOUT,
+                        userMessage = "连接超时",
+                        actionHint = "播放器长时间没有完成准备，正在交给重试策略处理",
+                        diagnosticCode = "TIMEOUT prepare_timeout track=${track.hash.take(12)}",
+                    ),
+                    myGeneration,
+                    resumeAtMs = startAt,
+                )
+            }
+        }
     }
 
     private fun handleMpvEvent(type: Int, argF64: Double, argI64: Long, text: String?) {
@@ -1209,29 +1740,57 @@ class PlaybackManager(
                     "eof" -> if (loadedCurrent) {
                         onTrackEnded()
                     } else if (_state.value.isBuffering) {
-                        handleFailure("播放器未能打开这个音频地址", generation)
+                        handleFailure(
+                            PlaybackFailure(
+                                PlaybackErrorKind.URL_EXPIRED,
+                                "播放器未能打开这个音频地址",
+                                diagnosticCode = "URL_EXPIRED mpv_unopened",
+                            ),
+                            generation,
+                        )
                     }
                     "error" -> if (loadedCurrent) {
                         loadedCurrent = false
-                        handleFailure("播放器无法播放这首歌", generation)
+                        handleFailure(
+                            PlaybackFailure(
+                                PlaybackErrorKind.URL_EXPIRED,
+                                "播放器无法播放这首歌",
+                                diagnosticCode = "URL_EXPIRED mpv_playback_error",
+                            ),
+                            generation,
+                        )
                     }
                 }
             }
 
             MpvEventType.ERROR -> {
                 if (loadedCurrent || _state.value.isBuffering) {
-                    handleFailure(text?.takeIf { it.isNotBlank() } ?: "播放器出错", generation)
+                    handleFailure(
+                        PlaybackFailure(
+                            PlaybackErrorKind.ENGINE,
+                            text?.takeIf { it.isNotBlank() } ?: "播放器出错",
+                            diagnosticCode = "ENGINE mpv_error",
+                        ),
+                        generation,
+                    )
                 }
             }
         }
     }
 
     private fun handlePlatformPrepared() {
+        prepareTimeoutJob?.cancel()
+        prepareTimeoutJob = null
         loadedCurrent = true
         retryPending = false
+        val recoveredRetries = retryCountForCurrent
+        streamNeedsRefresh = false
+        waitingForNetwork = false
         loadedAtMs = SystemClock.elapsedRealtime()
+        lastProgressAtMs = loadedAtMs
         val startAt = pendingStartMs
         pendingStartMs = 0L
+        lastProgressPositionMs = startAt
         val engineDuration = engine.durationMs()
         val duration = if (engineDuration > 0L) {
             engineDuration
@@ -1248,11 +1807,39 @@ class PlaybackManager(
                 audioParamsLabel = "平台解码 · MediaPlayer",
                 lyricIndex = KugouClient.activeLyricIndex(it.lyrics, startAt),
                 lastError = null,
+                errorKind = null,
+                errorHint = null,
+                retryCount = recoveredRetries,
+                waitingForNetwork = false,
             )
         }
         Log.i(TAG, "playing title=${_state.value.current?.title} durationMs=$duration")
+        diagnostics.record(
+            "playback",
+            "prepared",
+            "afterRetries=$recoveredRetries label=${_state.value.streamLabel} quality=${_state.value.quality.name}",
+            _state.value.current,
+        )
         _state.value.current?.let(::markPlayed)
         persist()
+        if (BuildConfig.DEBUG) {
+            DebugFaults.nextCdnFailureDelayMs()?.let { delayMs ->
+                val debugGeneration = generation
+                scope.launch {
+                    delay(delayMs)
+                    if (debugGeneration == generation && loadedCurrent) {
+                        handleFailure(
+                            PlaybackFailure(
+                                kind = PlaybackErrorKind.URL_EXPIRED,
+                                userMessage = "播放地址已过期",
+                                diagnosticCode = "URL_EXPIRED debug_cdn_interrupt",
+                            ),
+                            debugGeneration,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun onTrackEnded() {
@@ -1264,10 +1851,22 @@ class PlaybackManager(
         val playedForMs = SystemClock.elapsedRealtime() - loadedAtMs
         val endedAtMs = engine.positionMs()
         if (snapshot.durationMs > 5000L && playedForMs < 1500L && endedAtMs < 1000L) {
-            handleFailure("播放器刚开始就结束了，可能是音频输出或资源不可用", generation)
+            handleFailure(
+                PlaybackFailure(
+                    kind = if (snapshot.current?.isLocal == true) {
+                        PlaybackErrorKind.DECODE
+                    } else {
+                        PlaybackErrorKind.URL_EXPIRED
+                    },
+                    userMessage = "播放器刚开始就结束了，可能是音频输出或资源不可用",
+                    diagnosticCode = "early_eof playedMs=$playedForMs endedAt=$endedAtMs",
+                ),
+                generation,
+            )
             return
         }
         consecutiveFailures = 0
+        retryCountForCurrent = 0
         _state.update { it.copy(isPlaying = false, isPaused = false, isBuffering = true) }
         if (snapshot.mode == PlayMode.SINGLE_LOOP) {
             loadCurrent(0L, skipOnFailure = true, resetRetryBudget = true, resetFailureBudget = false)
@@ -1283,7 +1882,29 @@ class PlaybackManager(
         val duration = engine.durationMs()
         val rawPosition = engine.positionMs().coerceAtLeast(0L)
         val position = if (duration > 0L) rawPosition.coerceAtMost(duration) else rawPosition
-        if (position > 3000L && consecutiveFailures > 0) consecutiveFailures = 0
+        if (position > STABLE_POSITION_MS && (consecutiveFailures > 0 || retryCountForCurrent > 0)) {
+            // 只有真正稳定播放过一段时间才清空本曲重试和连续失败预算；准备成功但立刻失败的流
+            // 仍沿用当前预算，避免“准备→立即失败→重试”无限循环。
+            consecutiveFailures = 0
+            retryCountForCurrent = 0
+            _state.update { it.copy(retryCount = 0) }
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (position != lastProgressPositionMs) {
+            lastProgressPositionMs = position
+            lastProgressAtMs = now
+        } else if (!retryPending && now - lastProgressAtMs > PlaybackErrorPolicy.STALL_TIMEOUT_MS) {
+            handleFailure(
+                PlaybackFailure(
+                    kind = PlaybackErrorKind.TIMEOUT,
+                    userMessage = "播放进度停滞",
+                    diagnosticCode = "TIMEOUT stall position=$position",
+                ),
+                generation,
+                resumeAtMs = position,
+            )
+            return
+        }
         _state.update { current ->
             val lyricIndex = KugouClient.activeLyricIndex(current.lyrics, position)
             current.copy(
@@ -1367,6 +1988,9 @@ class PlaybackManager(
         prefetchJob?.cancel()
         prefetchJob = null
         prefetchingTrackId = null
+        prefetchFailureCount = 0
+        prefetchFailedTrackId = null
+        prefetchNextAttemptAtMs = 0L
         prefetchedTrackId = null
         prefetchedQuality = null
         prefetchedLease = null
@@ -1375,7 +1999,9 @@ class PlaybackManager(
 
     private fun maybePrefetchNext(positionMs: Long) {
         if (positionMs < PREFETCH_AFTER_MS || !loadedCurrent) return
+        if (!networkAvailable) return
         if (prefetchedLease != null || prefetchingTrackId != null) return
+        if (SystemClock.elapsedRealtime() < prefetchNextAttemptAtMs) return
         val snapshot = _state.value
         val queue = snapshot.queue
         if (queue.size <= 1) return
@@ -1389,6 +2015,12 @@ class PlaybackManager(
         if (targetIndex == current) return
         val track = queue.getOrNull(targetIndex) ?: return
         if (track.isLocal || track.hash.isBlank()) return
+        if (
+            prefetchFailedTrackId == track.id &&
+            prefetchFailureCount >= PlaybackErrorPolicy.MAX_PREFETCH_FAILURES
+        ) {
+            return
+        }
         val quality = snapshot.quality
         val version = queueVersion
         val currentId = snapshot.current?.id
@@ -1407,14 +2039,36 @@ class PlaybackManager(
                     prefetchedQuality = quality
                     prefetchedLease = lease
                     prefetchedAtMs = SystemClock.elapsedRealtime()
+                    prefetchFailureCount = 0
+                    prefetchFailedTrackId = null
+                    prefetchNextAttemptAtMs = 0L
                     Log.i(TAG, "prefetched next title=${track.title}")
                 }
             } catch (expired: KugouAuthExpiredException) {
                 auth?.onAuthExpired()
+                diagnostics.record(
+                    "prefetch",
+                    "AUTH_EXPIRED",
+                    "prefetch session expired",
+                    _state.value.current,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
                 // 预解析失败不打扰当前播放；真正切歌时会再解析并走正常失败路径。
+                val failure = PlaybackErrorPolicy.classify(error, networkAvailable, track.isLocal)
+                prefetchFailureCount++
+                prefetchFailedTrackId = track.id
+                prefetchNextAttemptAtMs = SystemClock.elapsedRealtime() +
+                    PlaybackErrorPolicy.prefetchRetryDelayMs(prefetchFailureCount)
+                diagnostics.record(
+                    "prefetch",
+                    failure.diagnosticCode,
+                    "prefetch failed attempt=$prefetchFailureCount/" +
+                        "${PlaybackErrorPolicy.MAX_PREFETCH_FAILURES}; " +
+                        "current playback continues",
+                    track,
+                )
             } finally {
                 if (prefetchingTrackId == track.id) prefetchingTrackId = null
             }
@@ -1426,6 +2080,7 @@ class PlaybackManager(
         private const val MAX_AUTO_FAILURES = 3
         private const val MAX_SHUFFLE_HISTORY = 100
         private const val PREFETCH_AFTER_MS = 8_000L
+        private const val STABLE_POSITION_MS = 3_000L
         private const val PREFETCH_TTL_MS = 10 * 60 * 1000L
         private const val DUCK_VOLUME = 0.25f
         private const val AUDIO_FOCUS_UNAVAILABLE = "其他应用正在使用音频，暂时无法播放"

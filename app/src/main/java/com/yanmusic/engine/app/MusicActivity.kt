@@ -29,8 +29,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.yanmusic.engine.demo.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MusicActivity : ComponentActivity() {
     private lateinit var manager: PlaybackManager
@@ -39,6 +43,29 @@ class MusicActivity : ComponentActivity() {
     private val notificationsEnabled = mutableStateOf(true)
     private val notificationPermissionMissing = mutableStateOf(false)
     private val notificationPrompted = mutableStateOf(false)
+    private var pendingDiagnosticsText: String? = null
+
+    private val exportDiagnosticsLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val payload = pendingDiagnosticsText
+        pendingDiagnosticsText = null
+        if (uri == null || payload == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val written = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { output ->
+                        output.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: error("无法打开导出文件")
+                }.isSuccess
+            }
+            Toast.makeText(
+                this@MusicActivity,
+                if (written) "诊断已导出（已脱敏）" else "诊断导出失败，请重试",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
 
     private val pickAudio = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -64,6 +91,19 @@ class MusicActivity : ComponentActivity() {
         enableEdgeToEdge()
         manager = (application as YanApplication).manager
         auth = (application as YanApplication).auth
+        if (BuildConfig.DEBUG && savedInstanceState == null) {
+            DebugFaults.configureFromIntent(intent)
+            val dropAfterMs = intent?.getLongExtra(EXTRA_DEBUG_NETWORK_DROP_AFTER_MS, 0L) ?: 0L
+            val downForMs = intent?.getLongExtra(EXTRA_DEBUG_NETWORK_DOWN_MS, 0L) ?: 0L
+            if (dropAfterMs > 0L && downForMs > 0L) {
+                lifecycleScope.launch {
+                    delay(dropAfterMs.coerceAtMost(120_000L))
+                    manager.debugSetNetworkAvailable(false)
+                    delay(downForMs.coerceAtMost(600_000L))
+                    manager.debugSetNetworkAvailable(true)
+                }
+            }
+        }
         refreshNotificationState()
         notificationPrompted.value = uiPrefs.getBoolean(KEY_NOTIFICATION_PROMPTED, false)
         val previewVerification = if (BuildConfig.DEBUG) {
@@ -116,6 +156,7 @@ class MusicActivity : ComponentActivity() {
                 onRequestNotificationPermission = ::requestNotificationPermission,
                 onDismissNotificationPrompt = ::dismissNotificationPrompt,
                 onOpenNotificationSettings = ::openNotificationSettings,
+                onExportDiagnostics = ::exportDiagnostics,
             )
             verificationEventId?.let { eventId ->
                 KugouVerificationDialog(
@@ -184,6 +225,14 @@ class MusicActivity : ComponentActivity() {
 
     private fun dismissNotificationPrompt() {
         markNotificationPrompted()
+    }
+
+    private fun exportDiagnostics() {
+        val payload = manager.diagnosticsText()
+        pendingDiagnosticsText = payload
+        val name = "yanmusic-diagnostics-" +
+            SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".json"
+        exportDiagnosticsLauncher.launch(name)
     }
 
     private fun openNotificationSettings() {
@@ -261,5 +310,7 @@ class MusicActivity : ComponentActivity() {
         const val EXTRA_VERIFICATION_PREVIEW = "verification_preview"
         const val EXTRA_VERIFICATION_TIMEOUT_MS = "verification_timeout_ms"
         const val EXTRA_EXPIRE_SESSION_PREVIEW = "expire_session_preview"
+        const val EXTRA_DEBUG_NETWORK_DROP_AFTER_MS = "debug_network_drop_after_ms"
+        const val EXTRA_DEBUG_NETWORK_DOWN_MS = "debug_network_down_ms"
     }
 }

@@ -101,7 +101,7 @@ class CatalogViewModel : ViewModel() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                browse = browse.copy(loading = false, error = error.message ?: "榜单暂时加载失败")
+                browse = browse.copy(loading = false, error = userError(error, "榜单暂时加载失败"))
             }
         }
     }
@@ -143,7 +143,7 @@ class CatalogViewModel : ViewModel() {
                 throw cancelled
             } catch (error: Throwable) {
                 freePicksLoading = false
-                freePicksError = error.message ?: "免费推荐暂时加载失败"
+                freePicksError = userError(error, "免费推荐暂时加载失败")
             }
         }
     }
@@ -166,7 +166,7 @@ class CatalogViewModel : ViewModel() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                search = SearchUi(query = query, loading = false, error = error.message ?: "搜索失败")
+                search = SearchUi(query = query, loading = false, error = userError(error, "搜索失败"))
             }
         }
     }
@@ -184,7 +184,7 @@ class CatalogViewModel : ViewModel() {
                 throw cancelled
             } catch (error: Throwable) {
                 playlistsLoading = false
-                playlistsError = error.message ?: "公开歌单暂时加载失败"
+                playlistsError = userError(error, "公开歌单暂时加载失败")
             }
         }
     }
@@ -241,7 +241,7 @@ class CatalogViewModel : ViewModel() {
                 throw cancelled
             } catch (error: Throwable) {
                 playlistLoading = false
-                playlistError = error.message ?: "歌单歌曲暂时加载失败"
+                playlistError = userError(error, "歌单歌曲暂时加载失败")
             }
         }
     }
@@ -263,12 +263,21 @@ class CatalogViewModel : ViewModel() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                search = current.copy(loading = false, error = error.message ?: "加载更多失败")
+                search = current.copy(loading = false, error = userError(error, "加载更多失败"))
             }
         }
     }
 
     companion object {
         private const val PAGE_SIZE = 30
+
+        private fun userError(error: Throwable, fallback: String): String {
+            val failure = PlaybackErrorPolicy.classify(error, networkAvailable = true)
+            return if (failure.kind == PlaybackErrorKind.UNKNOWN && failure.userMessage == "播放遇到未知问题") {
+                fallback
+            } else {
+                "${failure.userMessage}。${failure.actionHint}"
+            }
+        }
     }
 }

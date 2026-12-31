@@ -3,6 +3,8 @@
 
     <!-- 在线曲库与播放地址只来自酷狗 HTTPS 接口。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 仅用于监听活跃网络以处理掉线与恢复，不读取或记录网络/设备标识。 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!--
       正式播放需要的前台服务权限（Demo 不启用，但先声明好，

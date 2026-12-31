@@ -1211,6 +1211,7 @@ fun MeScreen(
     onLogout: () -> Unit,
     onSwitchAccount: () -> Unit,
     onRefreshProfile: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
 ) {
     val palette = YanTheme.palette
     val current = state.current
@@ -1295,6 +1296,13 @@ fun MeScreen(
                     title = "导入本地音乐",
                     subtitle = "保留的本地播放能力，不计入在线音源",
                     onClick = onImportLocal,
+                )
+                MeDivider()
+                MeActionRow(
+                    icon = Icons.Rounded.Info,
+                    title = "诊断与导出",
+                    subtitle = "查看脱敏事件、错误分类与重试次数，手动导出",
+                    onClick = onOpenDiagnostics,
                 )
                 if (!notificationsEnabled) {
                     MeDivider()

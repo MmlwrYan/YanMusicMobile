@@ -23,7 +23,13 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class KugouException(message: String) : Exception(message)
+class KugouException(
+    message: String,
+    val kind: PlaybackErrorKind = PlaybackErrorKind.UNKNOWN,
+    val httpStatus: Int? = null,
+    val upstreamCode: Int? = null,
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 private data class TextResponse(
     val body: String,
@@ -130,12 +136,17 @@ class KugouClient(
         device: KugouDevice? = null,
         session: KugouSession? = null,
     ): StreamLease = withContext(Dispatchers.IO) {
-        if (track.hash.isBlank()) throw KugouException("这不是一首可播放的在线歌曲")
+        if (track.hash.isBlank()) {
+            throw KugouException("这不是一首可播放的在线歌曲", PlaybackErrorKind.UPSTREAM_PROTOCOL)
+        }
         if (device?.readyForSongUrl == true) {
             return@withContext resolveWithRights(track, wanted, device, session)
         }
         if (session != null) {
-            throw KugouException("设备标识尚未注册，暂时无法按账号权益取链")
+            throw KugouException(
+                "设备标识尚未注册，暂时无法按账号权益取链",
+                PlaybackErrorKind.UPSTREAM_UNAVAILABLE,
+            )
         }
         val candidates = when (wanted) {
             AudioQuality.LOSSLESS -> listOfNotNull(
@@ -153,10 +164,13 @@ class KugouClient(
             val lease = tryTracker(hash.lowercase(), branch)
             if (lease != null) return@withContext lease
         }
-        throw KugouException("这首歌暂时没有可用的播放地址，可能需要登录、会员，或已下架")
+        throw KugouException(
+            "这首歌暂时没有可用的播放地址，可能需要登录、会员，或已下架",
+            PlaybackErrorKind.UPSTREAM_UNAVAILABLE,
+        )
     }
 
-    private fun resolveWithRights(
+    private suspend fun resolveWithRights(
         track: Track,
         wanted: AudioQuality,
         device: KugouDevice,
@@ -202,8 +216,11 @@ class KugouClient(
         // 不把完整文件伪装成“试听”，也不使用试听入口绕过权益。
         val trial = tryTrial(device, session, track)
         if (trial != null) return trial
-        if (lastFailure?.failure == SongUrlFailure.VERIFICATION) throw lastFailure
-        throw KugouException(lastFailure?.message ?: "这首歌暂时没有可用的播放地址，可能需要登录、会员，或已下架")
+        if (lastFailure != null) throw lastFailure
+        throw KugouException(
+            "这首歌暂时没有可用的播放地址，可能需要登录、会员，或已下架",
+            PlaybackErrorKind.UPSTREAM_UNAVAILABLE,
+        )
     }
 
     internal fun qualityCandidates(track: Track, wanted: AudioQuality): List<QualityCandidate> = when (wanted) {
@@ -219,7 +236,7 @@ class KugouClient(
         AudioQuality.STANDARD -> listOf(QualityCandidate("128", track.hash.lowercase()))
     }.distinctBy { it.hash to it.quality }
 
-    private fun tryTrial(
+    private suspend fun tryTrial(
         device: KugouDevice,
         session: KugouSession?,
         track: Track,
@@ -345,7 +362,7 @@ class KugouClient(
             )
         }
 
-    private fun requestSongUrl(
+    private suspend fun requestSongUrl(
         device: KugouDevice,
         session: KugouSession?,
         hash: String,
@@ -375,7 +392,7 @@ class KugouClient(
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json,text/plain,*/*")
         headers.forEach { (key, value) -> builder.header(key, value) }
-        val payload = executeTextWithHeaders(builder.build())
+        val payload = executeTextWithHeadersCancellable(builder.build())
         val root = JSONObject(payload.body)
         return try {
             parseSongUrlResult(root, quality, expectedDurationMs, payload.ssaCode)
@@ -517,44 +534,7 @@ class KugouClient(
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json,text/plain,*/*")
             .build()
-        return suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
-            continuation.invokeOnCancellation {
-                runCatching { call.cancel() }
-            }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (!continuation.isActive) return
-                    Log.w("KugouClient", "lyrics request failed host=${request.url.host} type=${e.javaClass.simpleName}")
-                    continuation.resumeWithException(
-                        KugouException("歌词服务连接失败，请检查网络后重试"),
-                    )
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    try {
-                        response.use { result ->
-                            if (!result.isSuccessful) {
-                                if (continuation.isActive) {
-                                    continuation.resumeWithException(
-                                        KugouException("歌词服务暂时不可用（HTTP ${result.code}）"),
-                                    )
-                                }
-                                return
-                            }
-                            val body = result.body?.string().orEmpty()
-                            if (continuation.isActive) continuation.resume(body)
-                        }
-                    } catch (error: Throwable) {
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(
-                                KugouException("读取歌词响应失败，请稍后重试"),
-                            )
-                        }
-                    }
-                }
-            })
-        }
+        return executeTextWithHeadersCancellable(request).body
     }
 
     private fun parseSearchItem(item: JSONObject): Track? {
@@ -641,15 +621,32 @@ class KugouClient(
         )
     }
 
-    private fun tryTracker(hash: String, branch: String): StreamLease? {
+    private suspend fun tryTracker(hash: String, branch: String): StreamLease? {
         val key = md5Hex(hash + "kgcloudv2")
         val url = "https://trackercdn.kugou.com/i/v2/" +
             "?key=$key&hash=$hash&br=$branch&appid=1005&pid=2&cmd=25&behavior=play"
-        val root = JSONObject(getText(url))
-        if (root.optInt("status", 0) != 1) return null
-        val urls = root.optJSONArray("url") ?: return null
+        val root = JSONObject(getTextCancellable(url))
+        if (root.optInt("status", 0) != 1) {
+            val code = root.optInt("error_code", 0).takeIf { it != 0 }
+                ?: root.optString("errcode").toIntOrNull()
+                ?: 0
+            if (code == 20018) throw KugouAuthExpiredException()
+            if (code == 20028) {
+                throw KugouSongUrlException(
+                    "需要完成酷狗安全验证",
+                    SongUrlFailure.VERIFICATION,
+                    code,
+                )
+            }
+            // 某个档位暂不可用时试下一个档位；全部失败后 resolve 会给出明确分类。
+            return null
+        }
+        val urls = root.optJSONArray("url")
+            ?: throw KugouException("音频地址服务返回缺字段", PlaybackErrorKind.UPSTREAM_PROTOCOL)
         val rawUrl = urls.optString(0).trim()
-        if (rawUrl.isBlank()) return null
+        if (rawUrl.isBlank()) {
+            throw KugouException("音频地址服务返回空地址", PlaybackErrorKind.UPSTREAM_PROTOCOL)
+        }
         // 原始 CDN 地址为 HTTP；libmpv 内置 FFmpeg 在部分 Android/模拟器构建上对 HTTPS 音源兼容性更差。
         // 这里保留上游签名地址，仅对 *.kugou.com 放行明文（见 network_security_config.xml）。
         val streamUrl = rawUrl
@@ -695,13 +692,22 @@ class KugouClient(
         return executeText(request)
     }
 
+    private suspend fun getTextCancellable(url: String): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json,text/plain,*/*")
+            .build()
+        return executeTextWithHeadersCancellable(request).body
+    }
+
     private fun executeText(request: Request): String = executeTextWithHeaders(request).body
 
     private fun executeTextWithHeaders(request: Request): TextResponse {
         try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw KugouException("酷狗服务暂时不可用（HTTP ${response.code}）")
+                    throw httpException(request, response.code)
                 }
                 return TextResponse(
                     body = response.body?.string().orEmpty(),
@@ -711,7 +717,7 @@ class KugouClient(
         } catch (e: IOException) {
             val host = request.url.host
             Log.w("KugouClient", "request failed host=$host type=${e.javaClass.simpleName}")
-            throw KugouException("网络连接失败，请检查网络后重试")
+            throw ioException(request, e)
         }
     }
 
@@ -719,15 +725,77 @@ class KugouClient(
         try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw KugouException("酷狗服务暂时不可用（HTTP ${response.code}）")
+                    throw httpException(request, response.code)
                 }
                 return response.body?.bytes() ?: ByteArray(0)
             }
         } catch (e: IOException) {
             val host = request.url.host
             Log.w("KugouClient", "request failed host=$host type=${e.javaClass.simpleName}")
-            throw KugouException("网络连接失败，请检查网络后重试")
+            throw ioException(request, e)
         }
+    }
+
+    /**
+     * 播放取链/预解析使用的可取消文本请求。协程取消时立即取消底层 OkHttp Call；
+     * 调用方无需等待一个已经不会被使用的响应。
+     */
+    private suspend fun executeTextWithHeadersCancellable(request: Request): TextResponse =
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation {
+                runCatching { call.cancel() }
+            }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!continuation.isActive) return
+                    val host = request.url.host
+                    Log.w("KugouClient", "request failed host=$host type=${e.javaClass.simpleName}")
+                    continuation.resumeWithException(ioException(request, e))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        response.use { result ->
+                            if (!result.isSuccessful) {
+                                if (continuation.isActive) {
+                                    continuation.resumeWithException(httpException(request, result.code))
+                                }
+                                return
+                            }
+                            val text = TextResponse(
+                                body = result.body?.string().orEmpty(),
+                                ssaCode = result.header("ssa-code").orEmpty().trim(),
+                            )
+                            if (continuation.isActive) continuation.resume(text)
+                        }
+                    } catch (error: Throwable) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(
+                                KugouException(
+                                    "读取服务响应失败，请稍后重试",
+                                    PlaybackErrorKind.NETWORK,
+                                    cause = error,
+                                ),
+                            )
+                        }
+                    }
+                }
+            })
+        }
+
+    private fun httpException(request: Request, status: Int): KugouException {
+        val failure = PlaybackErrorPolicy.httpFailure(request.url.host, status)
+        return KugouException(
+            failure.userMessage,
+            failure.kind,
+            httpStatus = status,
+        )
+    }
+
+    private fun ioException(request: Request, error: IOException): KugouException {
+        val failure = PlaybackErrorPolicy.classify(error, networkAvailable = true)
+        return KugouException(failure.userMessage, failure.kind, cause = error)
     }
 
     private fun getText(url: HttpUrl, headers: Map<String, String>): String {
@@ -833,6 +901,11 @@ class KugouClient(
             ssaCode: String = "",
         ): SongUrlResult {
             val errorCode = upstreamErrorCode(root)
+            val upstreamMessage = listOf("error_msg", "msg", "info", "message")
+                .map { root.optString(it) }
+                .joinToString(" ")
+            val regionHint = Regex("(?i)地区|区域|region|area")
+                .containsMatchIn(upstreamMessage)
             val qualityLabel = when (quality) {
                 "flac" -> "无损"
                 "320" -> "HQ"
@@ -870,11 +943,20 @@ class KugouClient(
                     SongUrlFailure.UNAVAILABLE,
                     errorCode,
                 )
-                else -> throw KugouSongUrlException(
+                else -> {
+                    if (regionHint) {
+                        throw KugouSongUrlException(
+                            "这首歌在当前地区无法播放",
+                            SongUrlFailure.REGION,
+                            errorCode,
+                        )
+                    }
+                    throw KugouSongUrlException(
                     "酷狗暂时无法提供播放地址，请稍后重试",
                     SongUrlFailure.UNAVAILABLE,
                     errorCode,
-                )
+                    )
+                }
             }
             val code = root.optInt("code", -1)
             val urls = root.optJSONArray("url")?.let { array ->
@@ -885,6 +967,18 @@ class KugouClient(
                 }
             }.orEmpty()
             if (root.optInt("status", 0) != 1 || code == 2 || urls.isEmpty()) {
+                if (errorCode == 0 && regionHint) {
+                    throw KugouSongUrlException(
+                        "这首歌在当前地区无法播放",
+                        SongUrlFailure.REGION,
+                    )
+                }
+                if (errorCode == 0 && (!root.has("status") || !root.has("url"))) {
+                    throw KugouSongUrlException(
+                        "酷狗播放接口返回缺字段",
+                        SongUrlFailure.UPSTREAM,
+                    )
+                }
                 val message = if (quality == "128") {
                     "当前账号暂时无法播放这首歌，可能需要会员或购买权益"
                 } else {

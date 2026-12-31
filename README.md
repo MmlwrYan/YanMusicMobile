@@ -1,10 +1,29 @@
 # YanMusicMobile
 
-YanMusic 的 Android 原生移动端。当前发布 **v0.6.0 预览版**：在线内容只接酷狗单音源；在 Room/DataStore 持久化、本地 SAF 播放和可选账号权益取链之上，把全屏播放页补成可用的听歌页面——KRC/LRC 行级歌词与翻译、按曲目缓存、可取消的切换/重试/seek、真实音质徽标和完整的队列管理。
+YanMusic 的 Android 原生移动端。当前发布 **v0.7.0 预览版**：在线内容只接酷狗单音源；在 Room/DataStore 持久化、本地 SAF 播放、账号权益取链、歌词与队列之上，把所有播放失败统一分类、限制每曲重试次数与退避、监听掉线并用新地址从原位置恢复，还能在本机导出脱敏诊断。v0.8/v0.9 将完成桌面端侧边栏除插件外的全部功能、登录后畅听/概念 VIP 分别领取、主题/字体/动效与桌面端对齐和正式发布门槛。
 
-> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)；最新 WSA 真实验证记录见 [v0.6.0 验证记录](docs/VERIFICATION-v0.6.0.md)（旧版见 [v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md) 验证记录）。
+> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补正式版前置)）；最新 WSA 真实验证记录见 [v0.7.0 验证记录](docs/VERIFICATION-v0.7.0.md)，v0.7 的错误分类/有限重试/离线/诊断取舍见 [ADR-005](docs/DECISIONS.md)（旧版验证：[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
 
 ![平板横屏首页](docs/screenshots/tablet-home.png)
+
+## v0.7.0 新增
+
+- **统一错误分类与下一步动作**：离线、超时、网络、DNS/TLS、上游协议/服务、需要验证、登录失效、权益不足、地区受限、地址过期、CDN 拒绝、解码、本地文件、存储、播放器和未知错误都有独立分类、用户文案和“下一步：…”提示；界面不直接抛 HTTP 状态、上游原文或异常堆栈，原始码只进脱敏诊断。见 [ADR-005](docs/DECISIONS.md)。
+- **每曲有限重试与退避**：初始尝试之外每曲每轮最多再试 2 次（日志与界面显示“本曲已重试 n/2 次”），退避基准 1s/2s、±25% 抖动；只有稳定播放 3 秒后才重置预算，准备成功但立刻失败的流不会形成循环。准备超时 45s、进度停滞 25s 会进入明确超时终态。
+- **可恢复终态与队列保护**：自动续播时连续失败最多跳过 3 首，不从队尾绕回；用户主动点播失败不静默切歌；手动“重试播放”重置本曲预算并用新地址，不改队列。地址过期/CDN 拒绝强制刷新当前曲目 lease，下一首旧地址作废；预取失败同曲每轮最多 3 次并退避，不再每秒刷请求。
+- **掉线与恢复**：`NetworkMonitor` 监听默认网络；播放中掉线进入“等待网络恢复”并保留位置，恢复后 120 秒内自动重新取链从原位置继续，超过 120 秒保持暂停并明确提示，必须用户点击播放。掉线/暂停/本地曲目/终态不会因网络回调误出声或改变队列。
+- **脱敏诊断与系统导出**：我的 → 诊断与导出显示引擎/音频输出、当前曲目身份、队列/版本、最近错误分类/重试次数和最多 120 条本机事件；导出经系统文件选择器保存，不自动上传、不接第三方统计/崩溃 SDK。URL 只留 scheme/host/path，`content://` 用占位符，token、cookie、dfid、mid、signature、accesskey、qrcode、userid、guid、authorization、password、secret 等键值脱敏；本地曲目不导出 URI。
+- **Release 无调试入口**：Intent 故障注入与 debug-only 广播接收器仅存在于 Debug（release 清单已验证不含 `DebugFaultReceiver` / `DEBUG_FAULTS`），Release 的 `BuildConfig.DEBUG=false`，界面没有调试开关。
+- **真实升级**：v0.6.0 → v0.7.0 覆盖安装通过（versionCode 6→7，同一签名），8 首队列、当前曲目、16.7 秒暂停进度、收藏、深色主题与无损偏好全部保留；启动不建 PlaybackService/MediaSession、不自动出声；升级后播放可用“无损 · 378 kbps”。
+- **验证边界**：79 项单元测试、`lintVitalRelease`、签名/16KB 对齐通过。超时/权益/地区/登录/解码/缺字段/网关 403/CDN 中断/高延迟取消与脱敏导出已在 WSA 走通；**完整连续 3 首自动跳过、>120s 长离线、60 分钟/20 首长播、真实 Wi‑Fi/蜂窝切换、实机存储写满和 v0.7 后台/息屏/Activity 重建尚未完整验证**，详见 [v0.7.0 验证记录](docs/VERIFICATION-v0.7.0.md)，不计作退出门全部通过。
+
+![v0.7 超时终态、下一步与重试播放](docs/screenshots/v0.7-timeout-terminal.png)
+
+![v0.7 诊断与导出（release 升级后）](docs/screenshots/v0.7-diagnostics.png)
+
+![v0.7 等待网络恢复](docs/screenshots/v0.7-offline-wait.png)
+
+![v0.7 release 升级后真实无损播放](docs/screenshots/v0.7-release-lossless.png)
 
 ## v0.6.0 新增
 

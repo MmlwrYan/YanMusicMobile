@@ -2,6 +2,49 @@
 
 本项目从 `v0.1.0` 起按语义化版本记录。v0.x 是预发布阶段，minor 版本可以调整内部结构；patch 版本不破坏已保存的本机数据。
 
+## [0.7.0] - 2026-12-31
+
+弱网与可诊断版。把播放失败从“把异常原文显示出来”推进到“可分类、有限重试、可取消、可恢复、可脱敏导出”；计划 2026-12-30，实际交付 2026-12-31（晚 1 天）。
+
+### 新增
+
+- **统一错误模型**：`PlaybackErrors.kt` 新增 `PlaybackErrorKind`、`PlaybackFailure`、`PlaybackErrorPolicy`。把 Kotlin/Java 异常、酷狗业务码、HTTP 状态和 `MediaPlayer` `what/extra` 映射为分类、用户文案与下一步；原始码、HTTP 状态和异常类名只进脱敏诊断。UI 只显示受控标题/说明/动作，不再把 HTTP 码或异常原文直接丢给用户。
+- **有限重试和退避**：每曲每轮初始后最多重试 2 次，退避基准 1s/2s/4s/8s 封顶，±25% 抖动；重试任务可取消并按播放代次校验。稳定播放 3 秒后才清空本曲重试/连续失败预算，防止“准备成功但立刻失败”循环。准备超时 45s，进度停滞 25s 进入超时失败。
+- **自动跳过上限与不回绕**：自动续播路径连续失败最多跳过 3 首；`advanceAfterFailure` 不再从队尾绕回，持续失败停在终态并保留队列。用户主动点播/切歌失败时不静默跳过；手动“重试播放”重置本曲预算、使用新 lease、不改队列。
+- **地址刷新与预取有界**：地址过期/CDN 拒绝强制刷新当前曲目的 lease 并清空旧预取，下一首不复用过期地址；无网络不预取；预取失败不打断当前曲，同曲每轮最多 3 次、2s/4s/8s 退避（封顶 30s），解决 v0.7 实现过程中发现的“预取失败每个 tick 重发”问题。
+- **网络监听与离线恢复**：新增 `NetworkMonitor`、`ACCESS_NETWORK_STATE`。播放中掉线进入 `waitingForNetwork`（界面与通知“等待网络恢复”，记录位置、停引擎）；恢复后 <120s 自动重新取链从原位置继续，≥120s 保持暂停并提示需手动播放。暂停/失去音频焦点会取消等待；本地曲目、空闲/终态不因网络回调改变播放状态。
+- **脱敏诊断**：新增 `DiagnosticLog`（最多 120 条内存环）、`DiagnosticEvent`、`DiagnosticsSnapshot`（JSON schemaVersion 1）和 `DiagnosticsRedactor`；启动、失败分类、重试调度、跳过、网络变化、存储写失败、歌词/预取失败等事件入环。“我的 → 诊断与导出”显示引擎/音频输出、当前曲目身份、队列/版本、最近错误分类/重试次数、最近事件；系统 `CreateDocument` 保存到用户选择位置，不自动上传、不接第三方统计或崩溃 SDK。
+- **脱敏规则**：URL 只保留 scheme/host/path（丢弃查询和片段），`content://` 替换 `<local-content-uri>`，对 token、cookie、dfid、mid、signature、accesskey、qrcode、userid、guid、authorization、password、secret 等键值及 Cookie 头替换 `<redacted>`；清理控制字符、限制长度。事件/当前曲名/错误文案/导出 JSON 统一清洗，本地曲目只输出 `local`、不输出 URI。
+- **调试故障注入**：`DebugFaults` 支持解析边界注入 timeout/http403/http503/missing/cdn/region/rights/auth/decode、延迟和一次 CDN 中断；`MusicActivity` 支持 debug-only 的定时网络切换；另在 `src/debug` 提供仅 Debug 的故障广播接收器（含 `network_down/network_up/seek_end/clear`），便于播放中验收。Release 不含该接收器（已扫描清单 0 命中），release `BuildConfig.DEBUG=false`，无界面入口。
+- **播放页错误 UI 修复**：宽屏错误块出现时与进度条/控制区重叠、遮挡“重试播放”的问题已修复：状态出现时缩小封面，左侧信息列可滚动；错误提示包含分类标题、下一步和重试次数；迷你播放器/通知同步显示等待网络或错误分类。
+
+### 变更
+
+- 版本提升为 `0.7.0`，`versionCode = 7`；`applicationId`、签名证书不变；Room/DataStore schema 未变，无新增加密/账号数据字段。
+- 新增 `PlaybackErrors.kt`、`Diagnostics.kt`、`DiagnosticsUi.kt`、`NetworkMonitor.kt`、`DebugFaults.kt`；`KugouClient` 的解析/歌词请求改用可取消的 OkHttp 异步路径，歌词失败同样进入错误分类；`CatalogViewModel` 错误文案不再显示异常原文。
+- `PlayerSnapshot` 新增运行时网络/错误/重试字段，`LibraryStore.savePlayer` 不持久化这些运行时字段；新增 `ACCESS_NETWORK_STATE` 权限（仅用于网络监听，不读取/记录设备或网络标识）。
+
+### 验证
+
+- 单元测试 **79 例通过，0 失败**：新增 `PlaybackErrorsTest` 11 例（错误/业务码/HTTP/CDN/MediaPlayer 码、退避与抖动、离线阈值、预取冷却、策略常量）与 `DiagnosticsTest` 7 例（脱敏、120 条环、本地/在线身份、快照 JSON）；既有 61 例继续通过。`lintVitalRelease` 通过；`apksigner`/`zipalign -c -P 16 4` 通过。
+- Release 包 11,952,022 字节，SHA-256 `e8eea4ab7d46696e865108d16ff05d4415f40a8b68c8f5e953ad9a84699d9230`，证书 SHA-256 `c4f751fe1ae63b0e9e9feca92aa3dcd67e14b3a4a56467538a20e9ebbe461d3a`；`aapt2 dump badging` 为 `versionCode=7`/`versionName=0.7.0`，ABI `arm64-v8a/armeabi-v7a/x86/x86_64`；release 清单无 `DebugFaultReceiver`/`DEBUG_FAULTS`。
+- WSA 故障注入实测：`timeout:2` 两次失败后第 3 次成功（退避约 0.85s/1.64s）；持续超时共 3 次尝试后终态、界面显示 2/2 次重试；点击“重试播放”后新取链成功；`rights`/`missing`/`http403`/`region`/`auth`/`decode` 各只有 1 次尝试且分类/下一步正确；CDN 中断在 20:42:21.766 触发 `URL_EXPIRED`，约 1s 后新取链并恢复 `PLAYING`；3 秒高延迟下单次取消不产生迟到播放，再次播放成功。
+- 网络：Debug 注入掉线 8s 后界面进入“等待网络恢复”，恢复日志 20:41:06.713 起新 load start/resolved/playing；约 4s 后宿主窗口失焦导致音频焦点丢失、暂停（见限制）。`NetworkMonitor` 回调与离线阈值策略单测通过。
+- 诊断导出：Debug 导出 1632 字节、Release 升级后导出 1329 字节；Release JSON 为 `buildType=release`、队列 8/索引 0/position 16684/qualityPreference=无损，原始 JSON 扫描无 `https?://`、`content://`、token/cookie/dfid/mid/signature/accesskey/qrcode/userid/guid/authorization/password/secret。
+- 升级：公开 v0.6.0 → v0.7.0 覆盖安装通过（versionCode 6→7）；保留 8 首队列、当前曲目、16.684s 暂停进度、收藏（取消收藏图标）、深色主题与无损偏好；启动后无 PlaybackService/MediaSession、不自动播放；进入播放页后 release 实际取到“无损 · 378 kbps”。
+- 快速操作：连续 4 次下一首 + seek + 两次播放切换无崩溃/ANR，旧加载被代次取消，最终单一稳定播放曲目。
+
+### 已知限制
+
+- **完整退出门未全部通过**：连续 3 首自动跳过并在第 4 首/队尾停止的完整链路未在 WSA 跑完（正常自动续播和多曲失败重试已部分观察，但第 2 次失败后宿主失焦取消了重试）；跳过上限当前只有策略单测和代码路径，不是完整真机结论。
+- 离线 ≥120s 恢复后保持暂停不自动出声未在 WSA 实测（仅阈值单测）；实际只测了 8s 离线自动恢复。
+- 60 分钟/至少 20 首稳定网络连续播放未完成；v0.7 的切后台/息屏/Activity 重建未重跑。WSA 在无可见窗口时按设计停止媒体播放，且测试期间宿主窗口（用户其他前台应用）多次夺取音频焦点；这些属于测试环境限制，但未完成项仍不计作通过。
+- 真实 Wi‑Fi/蜂窝切换、实机存储写满未测（WSA 无蜂窝；存储写满仍为 `SQLiteFullException` 单测）；v0.6 的无效 Private DNS 离线模拟未重跑；真实上游超时/403/缺字段等主要由注入覆盖。
+- 只验证 WSA 1280×720dp 窗口；v0.7 未重跑 412dp 窄屏与紧凑横屏故障 UI；没有实体手机/平板。
+- 诊断事件只在内存，进程退出丢失；未验证保存到 Download 之外的文档提供器；不持久化崩溃/ANR 日志、不自动上传。
+- 继承 v0.4/v0.5/v0.6 缺口：测试账号无付费权益、真实试听、真实 20028 成功验证、真实断网形态、封面磁盘缓存、歌词启发式匹配等仍未补齐。
+- 桌面端 9 项侧边栏功能、畅听/概念 VIP 领取、主题/字体/动效对齐属于 v0.8/v0.9 前置门槛（见路线图 §4.1），不在本版本范围。
+
 ## [0.6.0] - 2026-12-29
 
 歌词与播放页版。把全屏播放页从“有歌词区域”补成可正常听歌的页面：KRC/LRC 行级歌词与翻译、按曲目缓存与取消、真实音质/封面状态、队列面板和长列表/小屏布局。

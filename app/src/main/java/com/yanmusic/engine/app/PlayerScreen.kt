@@ -95,6 +95,7 @@ fun PlayerScreen(
                     current = current,
                     accent = accent,
                     onRetryLyrics = { manager.retryLyrics() },
+                    onRetryPlayback = { manager.retryCurrent() },
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -104,6 +105,7 @@ fun PlayerScreen(
                     accent = accent,
                     compactCoverMax = compactCoverMax,
                     onRetryLyrics = { manager.retryLyrics() },
+                    onRetryPlayback = { manager.retryCurrent() },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -214,6 +216,7 @@ private fun WidePlayerBody(
     current: Track,
     accent: Color,
     onRetryLyrics: () -> Unit,
+    onRetryPlayback: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -223,14 +226,19 @@ private fun WidePlayerBody(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier.weight(0.40f),
+            modifier = Modifier
+                .weight(0.40f)
+                // 错误说明和重试按钮出现时左侧内容会变高；允许在列内滚动，保证任何窗口高度下
+                // 都不会压到下方进度条/播放控制，也不会把重试按钮藏到控制区后面。
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             BoxWithConstraints(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                val side = minOf(maxWidth, 320.dp)
+                val hasStatus = state.lastError != null || state.waitingForNetwork
+                val side = minOf(maxWidth, if (hasStatus) 248.dp else 320.dp)
                 CoverArt(
                     url = current.coverUrl,
                     title = current.title,
@@ -265,7 +273,12 @@ private fun WidePlayerBody(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 6.dp),
             )
-            PlayerQualityBadges(state = state, current = current, accent = accent)
+            PlayerQualityBadges(
+                state = state,
+                current = current,
+                accent = accent,
+                onRetryPlayback = onRetryPlayback,
+            )
         }
         Spacer(Modifier.width(36.dp))
         LyricPanel(
@@ -285,6 +298,7 @@ private fun CompactPlayerBody(
     accent: Color,
     compactCoverMax: androidx.compose.ui.unit.Dp,
     onRetryLyrics: () -> Unit,
+    onRetryPlayback: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -334,7 +348,12 @@ private fun CompactPlayerBody(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 5.dp),
         )
-        PlayerQualityBadges(state = state, current = current, accent = accent)
+        PlayerQualityBadges(
+            state = state,
+            current = current,
+            accent = accent,
+            onRetryPlayback = onRetryPlayback,
+        )
         Spacer(Modifier.height(18.dp))
         LyricPanel(
             state = state,
@@ -348,12 +367,19 @@ private fun CompactPlayerBody(
 }
 
 @Composable
-private fun PlayerQualityBadges(state: PlayerSnapshot, current: Track, accent: Color) {
+private fun PlayerQualityBadges(
+    state: PlayerSnapshot,
+    current: Track,
+    accent: Color,
+    onRetryPlayback: () -> Unit,
+) {
     val labels = buildList {
         if (state.streamLabel.isNotBlank()) add(state.streamLabel)
         if (state.audioParamsLabel.isNotBlank()) add(state.audioParamsLabel)
         if (current.freeHint) add("匿名可播")
         if (current.isLocal && !current.localAvailable) add("本地不可用")
+        if (state.waitingForNetwork) add("等待网络")
+        else if (!state.networkAvailable) add("当前离线")
     }
     if (labels.isNotEmpty()) {
         Row(
@@ -383,15 +409,71 @@ private fun PlayerQualityBadges(state: PlayerSnapshot, current: Track, accent: C
             }
         }
     }
-    state.lastError?.let { error ->
-        Text(
-            text = error,
-            color = Color(0xFFFF8A95),
-            fontSize = 11.5.sp,
-            textAlign = TextAlign.Center,
-            lineHeight = 17.sp,
-            modifier = Modifier.padding(top = 8.dp),
-        )
+    if (state.lastError != null || state.waitingForNetwork) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(top = 8.dp, start = 16.dp, end = 16.dp),
+        ) {
+            val title = when {
+                state.waitingForNetwork -> "等待网络恢复"
+                state.errorKind != null -> state.errorKind.label
+                else -> "播放提示"
+            }
+            Text(
+                text = title,
+                color = Color(0xFFFFC6CC),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            state.lastError?.let { error ->
+                Text(
+                    text = error,
+                    color = Color(0xFFFF8A95),
+                    fontSize = 11.5.sp,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            state.errorHint?.let { hint ->
+                Text(
+                    text = "下一步：$hint",
+                    color = PlayerSecondary,
+                    fontSize = 10.5.sp,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 15.sp,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+            if (state.retryCount > 0 && !state.waitingForNetwork) {
+                Text(
+                    text = "本曲已重试 ${state.retryCount}/${PlaybackErrorPolicy.MAX_RETRIES_PER_TRACK} 次",
+                    color = PlayerTertiary,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            if (!state.waitingForNetwork && !state.isBuffering && state.errorKind != null) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+                        .clickable(onClick = onRetryPlayback)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "重试播放",
+                        color = PlayerWhite,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
     }
 }
 

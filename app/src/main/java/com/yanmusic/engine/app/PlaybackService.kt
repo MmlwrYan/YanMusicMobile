@@ -146,6 +146,7 @@ class PlaybackService : Service() {
         if (nm.getNotificationChannel(CHANNEL_ID) == null) createNotificationChannel()
         val track = snapshot.current
         val contentText = when {
+            snapshot.waitingForNetwork -> "等待网络恢复…"
             snapshot.isBuffering -> "正在缓冲…"
             snapshot.isPlaying -> "正在播放${snapshot.streamLabel.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()}"
             snapshot.isPaused -> "已暂停"

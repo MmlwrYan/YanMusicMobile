@@ -86,6 +86,7 @@ fun MusicApp(
     onRequestNotificationPermission: () -> Unit,
     onDismissNotificationPrompt: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
+    onExportDiagnostics: () -> Unit,
 ) {
     val state by manager.state.collectAsState()
     val library by manager.library.collectAsState()
@@ -94,6 +95,7 @@ fun MusicApp(
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var showNotificationPrompt by rememberSaveable { mutableStateOf(false) }
     var showLogin by rememberSaveable { mutableStateOf(false) }
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var accent by remember { mutableStateOf(DefaultAccent) }
     val coverUrl = state.current?.coverUrl.orEmpty()
 
@@ -185,6 +187,7 @@ fun MusicApp(
                                     showLogin = true
                                 },
                                 onRefreshProfile = { auth.refreshProfile() },
+                                onOpenDiagnostics = { showDiagnostics = true },
                             )
                         }
                     }
@@ -210,6 +213,14 @@ fun MusicApp(
                         showLogin = false
                         auth.cancelQrLogin()
                     },
+                )
+            }
+            if (showDiagnostics) {
+                DiagnosticsDialog(
+                    manager = manager,
+                    state = state,
+                    onDismiss = { showDiagnostics = false },
+                    onExport = onExportDiagnostics,
                 )
             }
         }
@@ -247,6 +258,7 @@ private fun RegularShell(
     onLogout: () -> Unit,
     onSwitchAccount: () -> Unit,
     onRefreshProfile: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -312,6 +324,7 @@ private fun RegularShell(
                                     onLogout = onLogout,
                                     onSwitchAccount = onSwitchAccount,
                                     onRefreshProfile = onRefreshProfile,
+                                    onOpenDiagnostics = onOpenDiagnostics,
                                 )
                             }
                         }
@@ -659,6 +672,11 @@ private fun YanMiniPlayerBar(
                     text = buildString {
                         append(current.artist)
                         if (!compact && state.streamLabel.isNotBlank()) append("  ·  ${state.streamLabel}")
+                        if (state.waitingForNetwork) {
+                            append("  ·  等待网络")
+                        } else if (state.errorKind != null && !state.isPlaying && !state.isBuffering) {
+                            append("  ·  ${state.errorKind.label}")
+                        }
                     },
                     color = palette.textSecondary,
                     fontSize = 11.5.sp,
@@ -681,7 +699,7 @@ private fun YanMiniPlayerBar(
                 Spacer(Modifier.width(6.dp))
             }
             IconButton(onClick = onToggle, modifier = Modifier.size(42.dp)) {
-                if (state.isBuffering) {
+                if (state.isBuffering || state.waitingForNetwork) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(21.dp),
                         strokeWidth = 2.dp,

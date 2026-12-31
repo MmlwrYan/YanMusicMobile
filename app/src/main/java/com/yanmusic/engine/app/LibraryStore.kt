@@ -78,6 +78,10 @@ class LibraryStore(
             streamLabel = "",
             audioParamsLabel = "",
             lastError = null,
+            errorKind = null,
+            errorHint = null,
+            waitingForNetwork = false,
+            retryCount = 0,
         )
         enqueue { repository.savePlayer(snapshotCopy, forcedNextIndex) }
     }

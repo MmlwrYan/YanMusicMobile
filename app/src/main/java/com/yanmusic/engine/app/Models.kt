@@ -96,6 +96,11 @@ data class PlayerSnapshot(
     val lyrics: List<LyricLine> = emptyList(),
     val lyricIndex: Int = -1,
     val lyricState: LyricLoadState = LyricLoadState.IDLE,
+    val networkAvailable: Boolean = true,
+    val waitingForNetwork: Boolean = false,
+    val errorKind: PlaybackErrorKind? = null,
+    val errorHint: String? = null,
+    val retryCount: Int = 0,
     val audioParamsLabel: String = "",
     val lastError: String? = null,
 ) {

@@ -29,6 +29,8 @@ enum class SongUrlFailure {
     RIGHTS,
     LOGIN_EXPIRED,
     VERIFICATION,
+    REGION,
+    UPSTREAM,
     UNAVAILABLE,
     NETWORK,
 }
