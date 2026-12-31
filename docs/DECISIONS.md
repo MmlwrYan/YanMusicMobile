@@ -1103,3 +1103,61 @@ ADR-014 的探索发现页把新碟上架做成只读封面网格（因为专辑
 - `/v7/get_all_list` 按桌面模块把 token 放在 request query；不允许请求日志或错误导出包含
   URL，诊断已脱敏。若后续上游支持其他鉴权方式应优先避免 query token。
 - 本轮不发布版本，v0.7.0 发布物保持不变。
+
+## ADR-020：听歌档案的纯聚合、独立 Room 事件仓与播放记录接入（2026-12-31，数据层完成，界面待做）
+
+### 背景
+
+桌面 `MusicJournal.vue` + `shared/musicJournal.ts` 提供本地听歌档案：逐次播放事件（上限
+2000）、旧历史合成的一次性近似基线（每曲一条，时间取最后播放、次数按历史累计，显式标记
+synthetic）、总播放/曲目/活跃天数/情绪标注率、最近 N 天时间轴、epoch 对齐的最近 N 个 7 天
+块、6 个时段桶、年度回顾、手动情绪标注、复制摘要与清空。移动端此前没有该功能。
+
+### 决定（本轮只做数据层与播放接入，界面下一轮）
+
+1. **纯逻辑**：新增 `JournalStats.kt`（`JournalPlayEvent`/`JournalCalculator`），逐项移植
+   桌面口径：normalize 去重按 id、时间倒序、上限 2000、显示标题/歌手缺省值；
+   synthetic 事件按 `baselinePlayCount` 计权、真实事件每次 1；近 N 天时间轴含空日并标记
+   hasSynthetic；周汇总为 epoch 对齐的 7 天块（`floor(dayIndex/7)`）；时段 6 桶（深夜
+   0–5、清晨 5–8、上午 8–12、下午 12–17、傍晚 17–20、夜晚 20–24）；年度回顾按次数降序、
+   名称码位序升序、年度按本地偏移过滤、busiestDay 次数优先日期更早；情绪只接受手动标注
+   （去控制字符、trim、截断 24 字），不做自动推断；`buildShareText` 在无事件时明确
+   “暂无记录”，有基线时声明近似口径。
+2. **独立 Room**：新增 `JournalDatabase`（文件 `yan_music_journal.db`，版本 1，导出
+   `app/schemas/com.yanmusic.engine.app.JournalDatabase/1.json`），包含 `journal_events`
+   （id 主键、songKey/标题/歌手/专辑/时长/playedAtMs/来源/synthetic/baselinePlayCount/mood，
+   playedAtMs 索引）与 `journal_meta`（id=1，baselineSynthesized）。与 `StateDatabase`
+   v2 分开，避免将新的档案表绑进 v0.1–v0.8 升级链，也避免再改主库 schema。
+3. **JournalStore**：启动同步读入内存（与 LibraryStore 的启动策略一致），写入用独立 IO
+   scope 落 Room；`ensureBaseline(history)` 只合成为一次（旧时间 0 条目跳过；基线事件 id
+   `baseline:<songKey>:<playedAt>`），清空事件时保留 `baselineSynthesized=true`，因此清空
+   后旧历史不会重新填回；`recordPlay` 同 id 幂等、裁剪到 2000；`setMood` 单条更新；数据库
+   无法打开/写入失败时不影响播放层，仅可能丢失持久化。
+4. **播放接入**：`PlaybackManager` 在初始化时用 `StoredState.history` 调
+   `ensureBaseline`；`markPlayed` 的真实播放时间同时用于 play_history 与 `recordPlay`，
+   因此一次真实播放对应一条档案事件；公开 `journalEvents: StateFlow`、
+   `setJournalMood/clearJournal` 供下一轮档案界面使用。历史/收藏/队列逻辑不变。
+5. **测试**：`JournalCalculatorTest` 6 例覆盖合成基线计权、摘要与情绪、本地偏移时间轴/
+   时段、7 天块周汇总、年度回顾排序与忙碌日、摘要文案/空数据、归一化/幂等/情绪清洗与
+   裁剪；`JournalStoreTest`（Robolectric）覆盖基线→真实事件→情绪更新→重新打开持久化→
+   清空后基线不回流（独立 Room 文件）。完整单测 121 例通过、Debug 构建成功。
+
+### 未选择的方案与原因
+
+- **把档案表加进 StateDatabase v3**：会扩大既有升级链风险；独立 DB 更安全，档案不参与
+  收藏/队列恢复，也不需要与主库事务一致。
+- **把历史总次数摊成多条不同时间的合成事件**：会伪造时间点；采用每曲一条 synthetic +
+  baselinePlayCount 的桌面口径。
+- **自动推断情绪**：项目没有音频情绪分析能力，桌面也只有手动标注；只接受用户标注。
+- **用当前时间回填旧历史的 lastPlayed**：旧 Entry 有真实 playedAtMs/playCount，按原值
+  合成；“时间为 0”的旧记录不建基线。
+
+### 后果与限制
+
+- **听歌档案界面尚未实现**：本轮没有 JournalScreen、导航入口、时间轴/周表/时段/年度回顾/
+  情绪分布渲染、复制摘要/清空按钮、最近事件情绪标注 UI；下一步完成。
+- 基线只在升级后首次启动（PlaybackManager 构造）合成一次；真实事件从本轮之后开始逐次
+  记录。旧版本历史中 playedAtMs=0 的记录不会进入档案基线。
+- 档案事件不跨设备同步、不上传（按需求是本机数据）；数据库损坏/打开失败时本轮只保证
+  不崩溃，未实现类似主库的抢救/提示。
+- 未在 WSA 真机验证；本轮不发布版本，v0.7.0 发布物保持不变。

@@ -49,6 +49,8 @@ class PlaybackManager(
 ) {
     private val appContext = context.applicationContext
     private val store = LibraryStore(appContext)
+    private val journal = JournalStore(appContext)
+    val journalEvents: StateFlow<List<JournalPlayEvent>> = journal.events
     private val client = KugouClient()
     private val lyricCache = LyricCache(File(appContext.cacheDir, "lyrics"))
     private val diagnostics = DiagnosticLog()
@@ -150,6 +152,7 @@ class PlaybackManager(
         )
         val storedHistory = stored.history.ifEmpty { stored.recent.map { HistoryEntry(it) } }
         _library.value = LibrarySnapshot(stored.favorites, stored.recent, storedHistory)
+        journal.ensureBaseline(storedHistory)
         _themeMode.value = stored.themeMode
         _darkTheme.value = stored.themeMode.resolve(isSystemDarkTheme())
         networkAvailable = networkMonitor.isOnline()
@@ -2060,6 +2063,7 @@ class PlaybackManager(
     }
 
     private fun markPlayed(track: Track) {
+        val playedAtMs = System.currentTimeMillis()
         val history = _library.value.history.toMutableList()
         val previousCount = history.firstOrNull { it.track.id == track.id }?.playCount ?: 0
         history.removeAll { it.track.id == track.id }
@@ -2067,7 +2071,7 @@ class PlaybackManager(
             0,
             HistoryEntry(
                 track = track,
-                playedAtMs = System.currentTimeMillis(),
+                playedAtMs = playedAtMs,
                 playCount = (previousCount + 1).coerceAtLeast(1),
             ),
         )
@@ -2076,7 +2080,12 @@ class PlaybackManager(
         _library.value = _library.value.copy(recent = recent, history = history)
         store.saveLibrary(_library.value.favorites, recent)
         store.saveHistory(history)
+        journal.recordPlay(track, playedAtMs)
     }
+
+    fun setJournalMood(eventId: String, mood: String) = journal.setMood(eventId, mood)
+
+    fun clearJournal() = journal.clear()
 
     /** 从播放历史中移除一首；队列与收藏不受影响。 */
     fun removeFromHistory(trackId: String) {
