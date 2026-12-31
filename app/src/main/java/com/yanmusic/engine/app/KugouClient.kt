@@ -924,6 +924,107 @@ class KugouClient(
         true
     }
 
+    /** 云盘列表：桌面 `/user/cloud` 的 AES/RSA 加密 `/v1/get_list`。 */
+    suspend fun cloudList(
+        device: KugouDevice,
+        session: KugouSession,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): CloudListPage = withContext(Dispatchers.IO) {
+        val dataMap = JSONObject().apply {
+            put("page", page.coerceAtLeast(1))
+            put("pagesize", pageSize.coerceIn(1, 100))
+            put("getkmr", 1)
+        }
+        val root = cloudEncryptedRequest(device, session, "/v1/get_list", dataMap, nowSeconds())
+        ensureCloudSuccess(root, "云盘加载失败，请稍后重试")
+        CloudProtocol.parseList(root)
+    }
+
+    /**
+     * 删除云盘文件：桌面 `/user/cloud/del` 的加密 `/v1/del_files`。
+     * targets 为 (kv_id/fileid, album_audio_id)；缺少 kv_id 的条目不应传入（上游按 kv_id 删除）。
+     */
+    suspend fun cloudDelete(
+        device: KugouDevice,
+        session: KugouSession,
+        targets: List<Pair<String, String>>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (targets.isEmpty()) throw KugouException("缺少云盘文件标识")
+        val array = JSONArray()
+        targets.forEach { (fileId, albumAudioId) ->
+            array.put(
+                JSONObject().apply {
+                    put("kv_id", fileId.toLongOrNull() ?: fileId)
+                    put("album_audio_id", albumAudioId.toLongOrNull() ?: 0L)
+                },
+            )
+        }
+        val root = cloudEncryptedRequest(
+            device = device,
+            session = session,
+            path = "/v1/del_files",
+            dataMap = JSONObject().put("data", array),
+            nowSeconds = nowSeconds(),
+        )
+        ensureCloudSuccess(root, "删除云盘歌曲失败，请稍后重试")
+        true
+    }
+
+    /**
+     * 云盘加密请求：临时 6 位小写 key → AES-CBC-PKCS7(body JSON) → Base64 解码为二进制 body；
+     * RSA(PKCS1 v1.5, 大写 hex) 加密 {aes,uid,token}；query 仅 clienttime/mid/key/clientver/
+     * appid/p（对应桌面 clearDefaultParams + notSignature），不附加 Android 签名参数。
+     */
+    private fun cloudEncryptedRequest(
+        device: KugouDevice,
+        session: KugouSession,
+        path: String,
+        dataMap: JSONObject,
+        nowSeconds: Long,
+    ): JSONObject {
+        val tempKey = KugouProtocol.randomAesKey().take(6)
+        val encryptedBase64 = KugouProtocol.aesCbcEncrypt(dataMap.toString(), tempKey)
+        val encryptedBytes = Base64.getDecoder().decode(encryptedBase64)
+        val p = KugouProtocol.rsaEncrypt2(
+            JSONObject().apply {
+                put("aes", tempKey)
+                put("uid", session.userId)
+                put("token", session.token)
+            }.toString(),
+        )
+        val params = linkedMapOf(
+            "clienttime" to nowSeconds.toString(),
+            "mid" to device.mid,
+            "key" to KugouProtocol.signParamsKey(nowSeconds.toString()),
+            "clientver" to KugouProtocol.CLIENT_VER,
+            "appid" to KugouProtocol.APP_ID,
+            "p" to p,
+        )
+        val builder = Request.Builder()
+            .url(buildUrl("https://mcloudservice.kugou.com" + path, params))
+            .header("Accept", "application/json,text/plain,*/*")
+            .header("Content-Type", "application/octet-stream")
+            .post(encryptedBytes.toRequestBody("application/octet-stream".toMediaType()))
+        protocolHeaders(device, nowSeconds).forEach { (key, value) -> builder.header(key, value) }
+        val bytes = executeBytes(builder.build())
+        val text = runCatching { KugouProtocol.aesCbcDecrypt(bytes, tempKey) }
+            .getOrElse { bytes.toString(Charsets.UTF_8) }
+        return runCatching { JSONObject(text) }.getOrElse {
+            throw KugouException("云盘服务响应异常，请稍后重试")
+        }
+    }
+
+    private fun ensureCloudSuccess(root: JSONObject, fallback: String) {
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        val hasStatus = root.has("status")
+        if ((hasStatus && root.optInt("status", 0) != 1) ||
+            (!hasStatus && root.has("error_code") && root.optInt("error_code", 0) != 0)
+        ) {
+            throw KugouException(loginErrorMessage(root, fallback))
+        }
+    }
+
     private fun ensureExploreSuccess(root: JSONObject, fallback: String) {
         if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
         if (root.has("status") && root.optInt("status", 0) != 1) {

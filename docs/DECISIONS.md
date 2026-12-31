@@ -1396,3 +1396,62 @@ mapPlaylistMeta 映射。
 - 关注状态仅在打开时/会话变化时从详情接口读取；若用户在外部客户端改变关注，当前已打开
   的详情不会自动同步，需要重新打开/刷新。WSA 窗口仍被占用，未做真机交互验证。
 - 不改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-025：我的云盘加密协议层（列表与删除）（2026-12-31，数据层完成，界面/上传/播放待做）
+
+### 背景
+
+桌面 `Cloud.vue` 读取云盘容量与歌曲（`/user/cloud` → 服务端 `user_cloud.js` 的加密
+`/v1/get_list`），删除用 `/user/cloud/del` → `user_cloud_del.js` 的加密 `/v1/del_files`；
+上传是多步协议（授权、分片、完成、关联），播放需单独的云盘 URL 接口（`/user/cloud/url`
+→ `/bsstrackercdngz/v2/query_musicclound_url`）。桌面 `api/cloud.ts` 在删除时优先提交
+kv_id，缺失时才回退 hash（但当前服务端模块只接受 kv_id/fileids，hash-only 会报错）。
+
+### 决定（本轮只做协议层，界面/上传/播放下一轮）
+
+1. `CloudProtocol` 解析解密后的列表：`data.list`（次选 info），映射
+   - `{ list_count/count, max_size/capacity, availble_size/available }`（availble 拼写按
+     桌面/上游现状保留）；
+   - 歌曲字段对齐 `mapCloudSong`：songname/filename/name、singername/author_name/singer、
+     albumname/album_name/album_info.album_name、cover/pic/album_info.sizable_cover/
+     trans_param.union_cover、hash/audio_info.hash/hash_128、timelen 与 duration 的秒/毫秒
+     语义（有 timelen 或 audio_info.duration_128 时按毫秒，否则 duration 按秒）、
+     mixsongid/album_audio_id；文件名去音频扩展名并用 `splitArtistTitle` 归一化标题/歌手。
+   - 保存 `fileId` 为 kv_id/kvId/fileid/file_id；曲目 id 用 `cloud:<hash>`（只有文件标识时
+     `cloud:file:<fileId>`），便于后续播放器识别云盘来源。hash 与 fileId 都缺的条目跳过；
+     有 fileId 无 hash 的条目保留（列表可见，后续播放如实失败）。
+2. `KugouClient.cloudList(device, session, page, pageSize)` 与 `cloudDelete(device, session,
+   targets)`：
+   - 请求以临时 6 位小写 key 对 body JSON 做 AES-CBC-PKCS7，Base64 解码为二进制请求体；
+     `p = rsaEncrypt2({ aes, uid, token }).uppercase()`（概念版公钥 PKCS1 v1.5）；
+   - query 仅 clienttime/mid/key=signParamsKey(clienttime)/clientver/appid/p（对应桌面
+     clearDefaultParams + notSignature），不附加普通 Android 签名参数；带既有协议 headers；
+   - 响应二进制用同一 AES key 解密后再解析 JSON；解密失败回退按 UTF-8 文本尝试解析，
+     仍不是 JSON 时报“云盘服务响应异常”；20018/status 非 1 走统一失败。
+   - 列表 body `{page, pagesize, getkmr:1}`；删除 body `{data:[{kv_id, album_audio_id}]}`
+     （kv_id 与 album_audio_id 尽量转数字，否则保留字符串）。
+3. 删除**只接受带 kv_id/fileid 的条目**（targets 为空直接抛“缺少云盘文件标识”）；不采用
+   桌面 api/cloud.ts 的 hash 回退，因为桌面服务端模块只读 kv_id/file_ids，hash-only 无法
+   删除。后续界面必须对没有 fileId 的条目禁用删除并说明原因，不能伪装删除成功。
+4. 测试 `CloudProtocolTest` 2 例：列表/容量/文件 ID、秒与毫秒时长、缺标识跳过、仅 fileId
+   保留与 id 形态；AES-CBC 加密→Base64→二进制→同 key 解密往返，RSA 输出 256 位大写 hex。
+   完整单测 129 例通过、Debug 构建成功。
+
+### 未选择的方案与原因
+
+- **用普通 Android 签名 JSON 请求云盘**：会偏离桌面 encrypted 流程，上游不接受；
+  使用独立加密请求，不改动现有普通请求签名逻辑。
+- **hash-only 删除回退**：当前服务端只接受 kv_id，回退会必然报错；明确要求 kv_id，
+  并让后续 UI 提前禁用不可删除条目。
+- **本轮同时做 SAF 上传/分片/秒传与云盘播放取链**：上传与播放各自涉及多步协议/播放层
+  集成，超出本轮；先完成可独立验证的列表/删除协议与解析，避免半成品界面。
+
+### 后果与限制
+
+- **云盘界面尚未实现**：没有 CloudScreen、导航入口、容量条、歌曲列表/搜索/排序、删除确认、
+  上传/播放按钮；`CloudManager`/状态也尚未创建。本轮代码只到协议与解析层。
+- **上传未实现**（SAF 选择、分片、秒传、关联、失败状态）；**云盘播放取链未实现**
+  （`query_musicclound_url` + PlaybackManager 对 `cloud:` 来源的识别）。
+- 真实上游的响应字段/状态码、AES/RSA 组合、`kv_id` 是否存在、错误格式均未验证；本轮未
+  调用真实云盘接口。`cloud:file:` 条目未来必须由播放层明确拒绝（无 hash）而不是伪造地址。
+- 未在 WSA 真机验证；不改变版本号，v0.7.0 发布物保持不变。
