@@ -1855,3 +1855,53 @@ ADR-029 已实现翻译开关、字号、字重与封面模糊背景，但歌词
 - 真实上游 KRC 音译段尚未用真实账号/歌曲核对（本轮只使用合成夹具）；**未在 WSA 真机验证**
   （窗口仍被外部占用），音译行排版、颜色/透明度、字号缩放与窄屏表现未目视检查。不改变
   版本号，v0.7.0 发布物保持不变。
+
+## ADR-033：页面歌词背景律动（流体封面背景）（2026-12-31，实施中）
+
+### 背景
+
+桌面端 `lyricPageBackgroundRhythm` 默认关闭，只有 `lyricPageBackgroundBlur` 开启且封面可用
+时生效；开关在模糊背景关闭时禁用。`LyricFluidBackground.vue` 把封面切成四象限，每块以
+60s 旋转一周（彼此延迟 5s 形成 30° 相位差），容器以 150s 反向旋转、整体放大 1.2，再经
+SVG `feTurbulence + feDisplacementMap`、`saturate(1.3) brightness(1.5)` 和背景模糊形成
+“固定速度、不关联播放状态”的流动色块；模糊封面原图在律动开启时透明度变为 0。桌面提示
+该功能会增加性能消耗。Android 此前 `ImmersiveBackdrop` 始终是静态模糊封面 + 主题色光晕。
+
+### 决定
+
+1. `SettingsStore` 新增 `lyric_page_background_rhythm`（默认 false，与桌面一致）与
+   `saveLyricBackgroundRhythm`；StoredSettings/StoredState/StateBackend 默认实现/
+   LibraryStore/StateRepository/loadRoom 贯通；`PlaybackManager` 新增
+   `lyricPageBackgroundRhythm` StateFlow 与 setter，真实更新并持久化。
+2. `ImmersiveBackdrop` 新增 `backgroundRhythm: Boolean = false`。只有
+   `coverBlur && backgroundRhythm && 封面 ImageBitmap 已加载` 时，改用
+   `FluidCoverBackdrop` 替换静态模糊封面；条件不满足时保持原有静态模糊封面或主题色渐变。
+   深色竖向渐变与主题色径向光晕仍叠加在最上层。
+3. 新增 `FluidCoverBackdrop`（Compose Canvas）：
+   - 以 `max(宽,高) * 0.707` 为每块边长，四块分别在中心四周 ±0.35 边长处绘制封面的四个
+     象限；单块 60s 线性旋转一周，起始相位相差 -30°（对应桌面 -5s 延迟）。
+   - 容器以 150s 线性反向旋转并整体放大 1.2；使用 `rememberInfiniteTransition` +
+     `LinearEasing`，与实际播放进度无关。仅在律动生效且封面加载后进入组合，关闭或离开
+     播放页后动画随组合取消，不再持续重绘。
+   - 使用 4x5 颜色矩阵做 saturate(1.3)/brightness(1.5)，Canvas 层 `blur(48.dp)`，先绘制
+     深色底避免模糊透明边缘；每个封面象限用 `FilterQuality.Low` 绘制以降低开销。
+4. 设置弹窗“封面模糊背景”后新增“背景律动”开关，开关在封面模糊关闭时禁用并置灰（对齐
+   桌面 `:disabled`），副标题采用桌面提示，另在关闭模糊时显示需要先开启模糊背景的说明。
+   顶部说明、辅助文案与未实现清单同步：写真透明度、自动轮播、自动收起等仍未实现。
+5. 新增设置默认值与持久化测试 1 例；完整单测 150 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- 律动开关真实影响播放页背景：同时开启封面模糊与背景律动且封面已加载时，显示缓慢流动
+  的封面色块；否则不显示律动。默认关闭，不改变默认静态背景。
+- **未实现/与桌面差异**：没有 SVG `feTurbulence` + `feDisplacementMap` 的噪声置换与液体
+  扭曲，Android 用四象限旋转 + 模糊/颜色矩阵近似；没有桌面 `backdrop-filter: blur(64px)`
+  和层叠黑色遮罩的精确参数（Android 为 48dp blur + 既有竖向渐变/光晕）。因此视觉效果
+  并不逐像素等同桌面，需要真机/目视确认是否可接受。
+- 动画是持续全屏重绘（四块低质量图像 + 模糊层），性能/掉帧/发热未在 WSA 或实体设备
+  验证；未接入系统“减少动画/移除动画”开关，也不会在电池节省模式下自动降级。桌面提示
+  “会增加性能消耗”，移动端不保证低端设备流畅。
+- 仅在封面 ImageBitmap 加载完成后启动；加载失败/无封面时保持主题色背景。播放页/宽屏与
+  紧凑布局共用同一背景实现；桌面写真模式的相应条件在 Android 无写真模式，不适用。
+- **未在 WSA 真机验证**（WSA 窗口仍被外部占用）：律动开关交互、动态背景观感、性能与
+  关闭后是否停止重绘均未目视/实测。不改变版本号，v0.7.0 发布物保持不变。

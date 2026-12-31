@@ -25,6 +25,7 @@ interface StateBackend {
     ) {}
     suspend fun saveLyricColors(playedColor: String, unplayedColor: String) {}
     suspend fun saveLyricRomanization(enabled: Boolean) {}
+    suspend fun saveLyricBackgroundRhythm(enabled: Boolean) {}
     suspend fun saveLyricFilter(enabled: Boolean, pattern: String) {}
     suspend fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int?)
     suspend fun savePosition(positionMs: Long)
@@ -191,6 +192,9 @@ class StateRepository(context: Context) : StateBackend {
     override suspend fun saveLyricRomanization(enabled: Boolean) =
         settings.saveLyricRomanization(enabled)
 
+    override suspend fun saveLyricBackgroundRhythm(enabled: Boolean) =
+        settings.saveLyricBackgroundRhythm(enabled)
+
     override suspend fun saveLyricFilter(enabled: Boolean, pattern: String) =
         settings.saveLyricFilter(enabled, pattern)
 
@@ -249,6 +253,7 @@ class StateRepository(context: Context) : StateBackend {
             lyricFontScale = settingsSnapshot.lyricFontScale,
             lyricFontWeightIndex = settingsSnapshot.lyricFontWeightIndex,
             lyricPageBackgroundBlur = settingsSnapshot.lyricPageBackgroundBlur,
+            lyricPageBackgroundRhythm = settingsSnapshot.lyricPageBackgroundRhythm,
             lyricPlayedColor = settingsSnapshot.lyricPlayedColor,
             lyricUnplayedColor = settingsSnapshot.lyricUnplayedColor,
             lyricFilterEnabled = settingsSnapshot.lyricFilterEnabled,

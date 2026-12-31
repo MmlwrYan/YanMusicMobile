@@ -38,9 +38,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.yanmusic.engine.ui.theme.YanTheme
 
 /**
- * 歌词显示设置：翻译/音译开关、字号、字重、已播/未播字色、歌词过滤与封面模糊背景，语义
- * 对齐桌面 lyric store。仅提供在 Android 播放页中真实生效的项目；背景律动与写真透明度
- * 尚未实现，因此不在这里做假开关。
+ * 歌词显示设置：翻译/音译开关、字号、字重、已播/未播字色、歌词过滤、封面模糊背景与背景
+ * 律动，语义对齐桌面 lyric store。仅提供在 Android 播放页中真实生效的项目；写真透明度、
+ * 轮播与自动收起尚未实现，因此不在这里做假开关。
  */
 @Composable
 internal fun LyricDisplayDialog(manager: PlaybackManager, onDismiss: () -> Unit) {
@@ -50,6 +50,7 @@ internal fun LyricDisplayDialog(manager: PlaybackManager, onDismiss: () -> Unit)
     val fontScale by manager.lyricFontScale.collectAsState()
     val fontWeightIndex by manager.lyricFontWeightIndex.collectAsState()
     val backgroundBlur by manager.lyricPageBackgroundBlur.collectAsState()
+    val backgroundRhythm by manager.lyricPageBackgroundRhythm.collectAsState()
     val playedColorValue by manager.lyricPlayedColor.collectAsState()
     val unplayedColorValue by manager.lyricUnplayedColor.collectAsState()
     val filterEnabled by manager.lyricFilterEnabled.collectAsState()
@@ -99,7 +100,7 @@ internal fun LyricDisplayDialog(manager: PlaybackManager, onDismiss: () -> Unit)
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "页面歌词的翻译、音译、字号、字重、颜色、过滤与封面背景（与桌面端同语义）",
+                            text = "页面歌词的翻译、音译、字号、字重、颜色、过滤与背景（与桌面端同语义）",
                             color = palette.textSecondary,
                             fontSize = 11.5.sp,
                             modifier = Modifier.padding(top = 2.dp),
@@ -355,8 +356,24 @@ internal fun LyricDisplayDialog(manager: PlaybackManager, onDismiss: () -> Unit)
                     checked = backgroundBlur,
                     onCheckedChange = { manager.setLyricPageBackgroundBlur(it) },
                 )
+                SwitchRow(
+                    title = "背景律动",
+                    subtitle = "开启后，歌词页封面模糊背景会变成流动色块效果，会增加性能消耗（需先开启封面模糊背景）",
+                    checked = backgroundRhythm,
+                    onCheckedChange = { manager.setLyricPageBackgroundRhythm(it) },
+                    enabled = backgroundBlur,
+                )
+                if (!backgroundBlur) {
+                    Text(
+                        text = "“背景律动”需要先开启“封面模糊背景”才会生效。",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 Text(
-                    text = "背景律动与写真透明度等桌面项尚未在 Android 实现，" +
+                    text = "写真透明度、自动轮播与歌词自动收起等桌面项尚未在 Android 实现，" +
                         "因此这里不提供对应开关；桌面歌词窗口也不适用于移动端。",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
@@ -696,6 +713,7 @@ private fun SwitchRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     val palette = YanTheme.palette
     Row(
@@ -705,13 +723,13 @@ private fun SwitchRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                color = palette.textPrimary,
+                color = palette.textPrimary.copy(alpha = if (enabled) 1f else 0.55f),
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
                 text = subtitle,
-                color = palette.textSecondary,
+                color = palette.textSecondary.copy(alpha = if (enabled) 1f else 0.55f),
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 modifier = Modifier.padding(top = 2.dp),
@@ -719,7 +737,8 @@ private fun SwitchRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = if (enabled) onCheckedChange else null,
+            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = palette.accent,

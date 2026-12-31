@@ -182,6 +182,21 @@ class SettingsLyricDisplayTest {
     }
 
     @Test
+    fun backgroundRhythmDefaultsFalseAndPersists() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = SettingsStore(context)
+        try {
+            assertEquals(false, store.load().lyricPageBackgroundRhythm)
+            store.saveLyricBackgroundRhythm(true)
+            assertEquals(true, SettingsStore(context).load().lyricPageBackgroundRhythm)
+            store.saveLyricBackgroundRhythm(false)
+            assertEquals(false, SettingsStore(context).load().lyricPageBackgroundRhythm)
+        } finally {
+            runCatching { store.saveLyricBackgroundRhythm(false) }
+        }
+    }
+
+    @Test
     fun lyricColorsAndFilterPersistSanitized() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = SettingsStore(context)

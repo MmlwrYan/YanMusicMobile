@@ -26,12 +26,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.yanmusic.engine.ui.theme.YanShape
 import com.yanmusic.engine.ui.theme.YanTheme
@@ -43,6 +49,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 internal object CoverCache {
     private const val MAX_CACHE_BYTES = 32 * 1024 * 1024
@@ -96,6 +103,92 @@ internal object CoverCache {
             inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+}
+
+private val FluidCoverColorFilter: ColorFilter = run {
+    val saturation = 1.3f
+    val brightness = 1.5f
+    val inv = 1f - saturation
+    val red = 0.213f
+    val green = 0.715f
+    val blue = 0.072f
+    ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                brightness * (red * inv + saturation), brightness * green * inv, brightness * blue * inv, 0f, 0f,
+                brightness * red * inv, brightness * (green * inv + saturation), brightness * blue * inv, 0f, 0f,
+                brightness * red * inv, brightness * green * inv, brightness * (blue * inv + saturation), 0f, 0f,
+                0f, 0f, 0f, 1f, 0f,
+            ),
+        ),
+    )
+}
+
+/**
+ * 封面模糊背景的“背景律动”：对齐桌面 LyricFluidBackground 的固定速度四象限流体效果。
+ * 四块封面各用 60s 旋转一周（起始相位相差 30°），容器以 150s 反向旋转，统一放大 1.2 并做
+ * saturate(1.3)/brightness(1.5) 与 48dp 模糊；与实际播放进度无关。仅在用户同时开启封面
+ * 模糊背景与背景律动、且封面已加载时进入组合，关闭后不会再持续重绘。
+ */
+@Composable
+private fun FluidCoverBackdrop(image: ImageBitmap, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "lyricFluidBackground")
+    val blockProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 60_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "fluidBlockRotation",
+    )
+    val containerProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 150_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "fluidContainerRotation",
+    )
+    Canvas(modifier = modifier.blur(48.dp)) {
+        val width = size.width
+        val height = size.height
+        val maxDimension = maxOf(width, height)
+        val halfWidth = image.width / 2
+        val halfHeight = image.height / 2
+        if (maxDimension <= 0f || halfWidth <= 0 || halfHeight <= 0) return@Canvas
+        val blockSize = maxDimension * 0.707f
+        val blockPixels = blockSize.roundToInt().coerceAtLeast(1)
+        drawRect(Color(0xFF050608))
+        withTransform({
+            translate(width / 2f, height / 2f)
+            rotate(containerProgress * -360f, pivot = Offset.Zero)
+            scale(1.2f, 1.2f, pivot = Offset.Zero)
+        }) {
+            for (index in 0..3) {
+                val column = index % 2
+                val row = index / 2
+                val centerX = if (column == 0) -blockSize * 0.35f else blockSize * 0.35f
+                val centerY = if (row == 0) -blockSize * 0.35f else blockSize * 0.35f
+                val blockAngle = blockProgress * 360f - index * 30f
+                withTransform({
+                    translate(centerX, centerY)
+                    rotate(blockAngle, pivot = Offset.Zero)
+                }) {
+                    drawImage(
+                        image = image,
+                        srcOffset = IntOffset(column * halfWidth, row * halfHeight),
+                        srcSize = IntSize(halfWidth, halfHeight),
+                        dstOffset = IntOffset(-blockPixels / 2, -blockPixels / 2),
+                        dstSize = IntSize(blockPixels, blockPixels),
+                        colorFilter = FluidCoverColorFilter,
+                        filterQuality = FilterQuality.Low,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -201,6 +294,7 @@ fun ImmersiveBackdrop(
     accent: Color,
     modifier: Modifier = Modifier,
     coverBlur: Boolean = true,
+    backgroundRhythm: Boolean = false,
 ) {
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = if (coverBlur) CoverCache.peek(coverUrl) else null,
@@ -219,20 +313,25 @@ fun ImmersiveBackdrop(
         ),
     ) {
         val image = bitmap
+        val rhythmEnabled = coverBlur && backgroundRhythm && image != null
         if (image != null && coverBlur) {
-            Image(
-                bitmap = image,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        scaleX = 1.22f
-                        scaleY = 1.22f
-                        alpha = 0.78f
-                    }
-                    .blur(56.dp),
-            )
+            if (rhythmEnabled) {
+                FluidCoverBackdrop(image = image, modifier = Modifier.matchParentSize())
+            } else {
+                Image(
+                    bitmap = image,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            scaleX = 1.22f
+                            scaleY = 1.22f
+                            alpha = 0.78f
+                        }
+                        .blur(56.dp),
+                )
+            }
         }
         Box(
             modifier = Modifier

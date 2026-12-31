@@ -70,6 +70,7 @@ fun PlayerScreen(
     val lyricFontScale by manager.lyricFontScale.collectAsState()
     val lyricFontWeightIndex by manager.lyricFontWeightIndex.collectAsState()
     val lyricPageBackgroundBlur by manager.lyricPageBackgroundBlur.collectAsState()
+    val lyricPageBackgroundRhythm by manager.lyricPageBackgroundRhythm.collectAsState()
     val lyricPlayedColor by manager.lyricPlayedColor.collectAsState()
     val lyricUnplayedColor by manager.lyricUnplayedColor.collectAsState()
     val lyricFilterEnabled by manager.lyricFilterEnabled.collectAsState()
@@ -100,6 +101,7 @@ fun PlayerScreen(
             accent = accent,
             modifier = Modifier.matchParentSize(),
             coverBlur = lyricPageBackgroundBlur,
+            backgroundRhythm = lyricPageBackgroundRhythm,
         )
         Column(
             modifier = Modifier

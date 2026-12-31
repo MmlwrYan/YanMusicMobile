@@ -99,6 +99,8 @@ class PlaybackManager(
     val lyricFontWeightIndex: StateFlow<Int> = _lyricFontWeightIndex.asStateFlow()
     private val _lyricPageBackgroundBlur = MutableStateFlow(false)
     val lyricPageBackgroundBlur: StateFlow<Boolean> = _lyricPageBackgroundBlur.asStateFlow()
+    private val _lyricPageBackgroundRhythm = MutableStateFlow(false)
+    val lyricPageBackgroundRhythm: StateFlow<Boolean> = _lyricPageBackgroundRhythm.asStateFlow()
     private val _lyricPlayedColor = MutableStateFlow("")
     val lyricPlayedColor: StateFlow<String> = _lyricPlayedColor.asStateFlow()
     private val _lyricUnplayedColor = MutableStateFlow("")
@@ -196,6 +198,7 @@ class PlaybackManager(
         _lyricFontScale.value = stored.lyricFontScale
         _lyricFontWeightIndex.value = stored.lyricFontWeightIndex
         _lyricPageBackgroundBlur.value = stored.lyricPageBackgroundBlur
+        _lyricPageBackgroundRhythm.value = stored.lyricPageBackgroundRhythm
         _lyricPlayedColor.value = stored.lyricPlayedColor
         _lyricUnplayedColor.value = stored.lyricUnplayedColor
         _lyricFilterEnabled.value = stored.lyricFilterEnabled
@@ -688,6 +691,12 @@ class PlaybackManager(
         if (_lyricPageBackgroundBlur.value == enabled) return
         _lyricPageBackgroundBlur.value = enabled
         persistLyricDisplay()
+    }
+
+    fun setLyricPageBackgroundRhythm(enabled: Boolean) {
+        if (_lyricPageBackgroundRhythm.value == enabled) return
+        _lyricPageBackgroundRhythm.value = enabled
+        store.saveLyricBackgroundRhythm(enabled)
     }
 
     private fun persistLyricDisplay() {
