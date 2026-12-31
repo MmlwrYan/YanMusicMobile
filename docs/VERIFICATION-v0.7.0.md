@@ -4,6 +4,7 @@
 > 分支：`android-native`  
 > 测试包：`com.yanmusic.mobile`，`versionCode = 7`，`versionName = 0.7.0`  
 > 环境：WSA `2407.40000.4.0`，Android 13 / API 33，x86_64；物理 1920×1080 / 200dpi；应用窗口 1600×900px（约 1280×720dp）
+> GitHub Release：[v0.7.0](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.7.0)（Release ID `505371047`，prerelease；APK 资产 digest `sha256:e8eea4ab7d46696e865108d16ff05d4415f40a8b68c8f5e953ad9a84699d9230`）
 
 ## 结论
 

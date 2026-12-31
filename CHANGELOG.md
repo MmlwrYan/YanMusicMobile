@@ -6,6 +6,8 @@
 
 弱网与可诊断版。把播放失败从“把异常原文显示出来”推进到“可分类、有限重试、可取消、可恢复、可脱敏导出”；计划 2026-12-30，实际交付 2026-12-31（晚 1 天）。
 
+GitHub Release：[v0.7.0](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.7.0)（Release ID `505371047`，prerelease）
+
 ### 新增
 
 - **统一错误模型**：`PlaybackErrors.kt` 新增 `PlaybackErrorKind`、`PlaybackFailure`、`PlaybackErrorPolicy`。把 Kotlin/Java 异常、酷狗业务码、HTTP 状态和 `MediaPlayer` `what/extra` 映射为分类、用户文案与下一步；原始码、HTTP 状态和异常类名只进脱敏诊断。UI 只显示受控标题/说明/动作，不再把 HTTP 码或异常原文直接丢给用户。
