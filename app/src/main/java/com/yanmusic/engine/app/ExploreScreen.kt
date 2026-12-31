@@ -73,7 +73,10 @@ fun ExploreScreen(
 
     LaunchedEffect(tab) {
         when (tab) {
-            0 -> explore.loadPlaylists()
+            0 -> {
+                explore.loadPlaylists()
+                explore.loadPlaylistTags()
+            }
             1 -> explore.loadRanks()
             2 -> explore.loadAlbums()
             3 -> explore.loadNewSongs()
@@ -117,9 +120,13 @@ fun ExploreScreen(
             when (tab) {
                 0 -> ExplorePlaylistsTab(
                     state = ui.playlists,
+                    tags = ui.playlistTags,
+                    selectedCategory = ui.playlistCategoryId,
                     columns = columns,
                     onRetry = { explore.loadPlaylists(true) },
                     onOpen = { catalog.openPlaylist(it) },
+                    onSelectCategory = { explore.selectPlaylistCategory(it) },
+                    onRetryTags = { explore.loadPlaylistTags(true) },
                 )
                 1 -> ExploreRanksTab(
                     ui = ui,
@@ -178,19 +185,49 @@ private fun ExploreTabRow(tab: Int, onSelect: (Int) -> Unit) {
 @Composable
 private fun ExplorePlaylistsTab(
     state: ExploreListState<PublicPlaylist>,
+    tags: ExploreListState<ExplorePlaylistTag>,
+    selectedCategory: String,
     columns: Int,
     onRetry: () -> Unit,
     onOpen: (PublicPlaylist) -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onRetryTags: () -> Unit,
 ) {
     val palette = YanTheme.palette
+    val categories = (listOf("0" to "推荐") + tags.items.map { it.id to it.name })
+        .distinctBy { it.first }
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(top = 8.dp),
         contentPadding = PaddingValues(bottom = 20.dp),
     ) {
+        item(key = "playlistCategories") {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                categories.forEach { (id, label) ->
+                    YanChip(
+                        text = label,
+                        selected = selectedCategory == id,
+                        onClick = { onSelectCategory(id) },
+                    )
+                }
+            }
+        }
+        tags.error?.let { error ->
+            item(key = "playlistTagsError") {
+                YanInlineMessage(
+                    text = error,
+                    actionLabel = "重试",
+                    onAction = onRetryTags,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
         item(key = "playlistHeader") {
             YanSectionTitle(
                 title = "推荐歌单",
-                subtitle = if (state.items.isNotEmpty()) "共 ${state.items.size} 个公开歌单" else null,
+                subtitle = if (state.items.isNotEmpty()) "当前分类共 ${state.items.size} 个歌单" else null,
             )
         }
         state.error?.let { error ->

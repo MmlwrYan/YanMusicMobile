@@ -155,4 +155,45 @@ class ExploreProtocolTest {
         assertTrue(ExploreProtocol.parsePlaylistTags(JSONObject("{}")).isEmpty())
         assertNull(ExploreProtocol.parseTrack(JSONObject("""{"songname":"无 hash"}""")))
     }
+
+    @Test
+    fun categoryPlaylistsPreferGlobalCollectionIdAndSkipMissingNames() {
+        val root = JSONObject(
+            """
+            {"status":1,"data":{"special_list":[
+              {
+                "specialid": 111,
+                "global_collection_id": "222",
+                "specialname": "分类歌单",
+                "imgurl": "http://img.example/list/{size}.jpg",
+                "nickname": "创建者",
+                "songcount": 25,
+                "playcount": 123456
+              },
+              {
+                "specialid": 333,
+                "specialname": "用 specialid 回退",
+                "pic": "https://img.example/p.jpg"
+              },
+              {
+                "specialid": 444,
+                "specialname": "重复名称"
+              }
+            ]}}
+            """.trimIndent(),
+        )
+        val playlists = ExploreProtocol.parsePlaylists(root)
+        assertEquals(3, playlists.size)
+        assertEquals("222", playlists[0].specialId)
+        assertEquals("分类歌单", playlists[0].name)
+        assertEquals("https://img.example/list/400.jpg", playlists[0].coverUrl)
+        assertEquals("创建者", playlists[0].creator)
+        assertEquals(25, playlists[0].songCount)
+        assertEquals(123_456L, playlists[0].playCount)
+        assertEquals("333", playlists[1].specialId)
+
+        assertTrue(ExploreProtocol.parsePlaylists(JSONObject("{}")).isEmpty())
+        val missingName = JSONObject().put("specialid", 555)
+        assertTrue(ExploreProtocol.parsePlaylists(JSONObject().put("data", JSONObject().put("special_list", org.json.JSONArray().put(missingName)))).isEmpty())
+    }
 }

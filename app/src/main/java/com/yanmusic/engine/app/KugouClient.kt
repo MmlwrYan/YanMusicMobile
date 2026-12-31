@@ -753,6 +753,57 @@ class KugouClient(
         ExploreProtocol.parsePlaylistTags(root)
     }
 
+    /** 分类歌单：桌面 `/top/playlist` 对应的 `/v2/special_recommend`。 */
+    suspend fun exploreCategoryPlaylists(
+        device: KugouDevice,
+        session: KugouSession?,
+        categoryId: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): List<PublicPlaylist> = withContext(Dispatchers.IO) {
+        val nowSeconds = nowSeconds()
+        val body = JSONObject().apply {
+            put("appid", KugouProtocol.APP_ID)
+            put("mid", device.mid)
+            put("clientver", KugouProtocol.CLIENT_VER)
+            put("platform", "android")
+            put("clienttime", nowSeconds.toString())
+            put("userid", session?.userId ?: 0L)
+            put("module_id", 1)
+            put("page", page.coerceAtLeast(1))
+            put("pagesize", pageSize.coerceIn(1, 100))
+            put("key", KugouProtocol.signParamsKey(nowSeconds.toString()))
+            put(
+                "special_recommend",
+                JSONObject().apply {
+                    put("withtag", 1)
+                    put("withsong", 1)
+                    put("sort", 1)
+                    put("ugc", 1)
+                    put("is_selected", 0)
+                    put("withrecommend", 1)
+                    put("area_code", 1)
+                    put("categoryid", categoryId.toIntOrNull() ?: 0)
+                },
+            )
+            put("req_multi", 1)
+            put("retrun_min", 5)
+            put("return_special_falg", 1)
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v2/special_recommend",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf("x-router" to "specialrec.service.kugou.com"),
+        )
+        val root = JSONObject(response.body)
+        ensureExploreSuccess(root, "歌单加载失败，请稍后重试")
+        ExploreProtocol.parsePlaylists(root)
+    }
+
     private fun ensureExploreSuccess(root: JSONObject, fallback: String) {
         if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
         if (root.has("status") && root.optInt("status", 0) != 1) {

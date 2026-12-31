@@ -23,6 +23,7 @@ data class ExploreUiState(
     val artistGroups: List<ExploreArtistGroup> = emptyList(),
     val playlistTags: ExploreListState<ExplorePlaylistTag> = ExploreListState(),
     val playlists: ExploreListState<PublicPlaylist> = ExploreListState(),
+    val playlistCategoryId: String = "0",
 )
 
 /**
@@ -381,17 +382,39 @@ class ExploreManager(
         val current = _state.value.playlists
         if (current.loading || (current.loaded && !force)) return
         val generation = ++playlistsGeneration
+        val categoryId = _state.value.playlistCategoryId
         playlistsJob?.cancel()
         _state.update { it.copy(playlists = current.copy(loading = true, error = null)) }
         playlistsJob = scope.launch {
             try {
-                val playlists = client.playlists()
-                if (generation != playlistsGeneration) return@launch
+                val device = auth.ensureDeviceRegistered()
+                val playlists = client.exploreCategoryPlaylists(
+                    device = device,
+                    session = auth.sessionSnapshot(),
+                    categoryId = categoryId,
+                    page = 1,
+                    pageSize = 30,
+                )
+                if (generation != playlistsGeneration || _state.value.playlistCategoryId != categoryId) {
+                    return@launch
+                }
                 _state.update {
                     it.copy(playlists = ExploreListState(items = playlists, loaded = true, page = 1))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                handleAuthExpired()
+                if (generation == playlistsGeneration) {
+                    _state.update {
+                        it.copy(
+                            playlists = it.playlists.copy(
+                                loading = false,
+                                error = "登录状态异常，请重新登录后重试",
+                            ),
+                        )
+                    }
+                }
             } catch (error: Throwable) {
                 if (generation != playlistsGeneration) return@launch
                 _state.update {
@@ -404,6 +427,17 @@ class ExploreManager(
                 }
             }
         }
+    }
+
+    fun selectPlaylistCategory(categoryId: String) {
+        if (categoryId.isBlank() || _state.value.playlistCategoryId == categoryId) return
+        _state.update {
+            it.copy(
+                playlistCategoryId = categoryId,
+                playlists = ExploreListState(),
+            )
+        }
+        loadPlaylists(force = true)
     }
 
     private fun handleAuthExpired() {

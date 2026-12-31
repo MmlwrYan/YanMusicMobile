@@ -375,6 +375,55 @@ object ExploreProtocol {
         return out
     }
 
+    /**
+     * 分类歌单：桌面 `mapPlaylistMeta` 对 `/v2/special_recommend` 的关键字段映射。
+     * 列表来自 extractList（常见 data.special_list）；id 优先 specialid，兼容 global_collection_id。
+     */
+    fun parsePlaylists(root: JSONObject): List<PublicPlaylist> =
+        extractList(root).mapNotNull { item ->
+            val id = firstNonBlank(
+                item.optString("global_collection_id"),
+                item.optString("list_create_gid"),
+                item.optString("specialid"),
+                item.optString("listid"),
+                item.optString("id"),
+            )
+            val name = firstNonBlank(
+                item.optString("specialname"),
+                item.optString("name"),
+                item.optString("title"),
+            )
+            if (id.isBlank() || id == "0" || name.isBlank()) return@mapNotNull null
+            PublicPlaylist(
+                specialId = id,
+                name = name,
+                coverUrl = KugouClient.cleanCoverUrl(
+                    firstNonBlank(
+                        item.optString("imgurl"),
+                        item.optString("pic"),
+                        item.optString("cover"),
+                        item.optString("img"),
+                        item.optString("flexible_cover"),
+                        item.optString("image_url"),
+                    ).replace("{size}", "400"),
+                ),
+                creator = firstNonBlank(
+                    item.optString("nickname"),
+                    item.optString("username"),
+                    item.optString("author"),
+                    item.optString("list_create_username"),
+                ),
+                intro = firstNonBlank(
+                    item.optString("intro"),
+                    item.optString("description"),
+                    item.optString("desc"),
+                    item.optString("sub_title"),
+                ),
+                songCount = item.optInt("songcount", item.optInt("song_count", item.optInt("count", 0))),
+                playCount = item.optLong("playcount", item.optLong("play_count", item.optLong("play_total", 0L))),
+            )
+        }
+
     private fun firstRelateGoodCover(item: JSONObject): String {
         val goods = item.optJSONArray("relate_goods") ?: return ""
         for (i in 0 until goods.length()) {

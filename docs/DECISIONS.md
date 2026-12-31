@@ -1272,3 +1272,58 @@ Android 之前只有“从封面取色”、Me 页“主题色”行不可点击
 - 仍未实现全局字体/歌词字体、歌词颜色/模糊/律动/字号字重、动效 token、减少动画等外观项；
   这一轮也不改变图标、版本号或发布状态。
 - 未在 WSA 目视/交互验证；只经过 124 项单测与 Debug 构建。v0.7.0 发布物保持不变。
+
+## ADR-023：探索发现歌单分类（`/playlist/tags` + `/top/playlist` 上游）（2026-12-31，实施中）
+
+### 背景
+
+ADR-014 的探索发现歌单页签只显示通过 `m.kugou.com/plist/index` 取到的公开推荐歌单，没有
+桌面 `Explore.vue` 的分类选择器（`sheet_tags` + `/top/playlist`）。桌面服务端
+`top_playlist.js` 实际以 Android 签名 POST `/v2/special_recommend`（`x-router:
+specialrec.service.kugou.com`），body 含 appid/mid/clientver/platform/clienttime/userid/
+key=`signParamsKey(clienttime)`、嵌套 `special_recommend`（withtag/withsong/sort/ugc/
+is_selected/withrecommend/area_code/categoryid）、req_multi 等字段，响应由 extractList +
+mapPlaylistMeta 映射。
+
+### 决定
+
+1. `KugouClient.exploreCategoryPlaylists(device, session, categoryId, page=1, pageSize=30)`：
+   使用 `postAndroidJson` 调用 `/v2/special_recommend`，header `x-router`，body 对齐桌面
+   `top_playlist.js`（appid/clientver 用 Android 概念版常量 3116/11440，clienttime 秒字符串，
+   key 用 `KugouProtocol.signParamsKey`，userid 取会话或 0，categoryid 为数字/0）；无需登录，
+   有会话则携带以获取账号视角；20018/status 非 1 走统一失败。
+2. `ExploreProtocol.parsePlaylists(root)`：从 extractList 候选中提取（常见
+   `data.special_list`），映射 PublicPlaylist——specialId 优先 `global_collection_id`、
+   `list_create_gid`，再回退 specialid/listid/id（桌面取轨时优先 listCreateGid；这是当前
+   Android 歌单歌曲接口的兼容选择）；名称/封面（{size}→400）/创建者/简介/songCount/
+   playCount 按桌面字段优先级；缺 id（含 0）或名称跳过；id 去重由调用方/manager 处理。
+3. `ExploreManager` 增加 `playlistCategoryId`（默认 "0"）；`loadPlaylists` 改为通过设备注册
+   与会话调用 `exploreCategoryPlaylists`；新增 `selectPlaylistCategory(id)`：切换时清空歌单
+   列表并以 force 重新加载，代次/分类不匹配的旧结果丢弃；`loadPlaylistTags` 保持独立任务
+   （ADR-014 已实现 `/opern/v1/home/get_tags`），失败显示重试。探索页进入歌单页签时同时
+   加载初始歌单与分类标签。
+4. `ExplorePlaylistsTab` 在顶部加入横向滚动分类 chips：`推荐`（id "0"）+ 上游标签名称；
+   点击调用 selectPlaylistCategory；标签加载失败显示 YanInlineMessage 重试；歌单网格保持
+   原有可打开真实歌单详情的逻辑，头部文案改为“当前分类共 N 个歌单”。
+5. 测试：`ExploreProtocolTest` 增加 1 例（global_collection_id 优先、specialid 回退、
+   封面/创建者/数量/播放量映射、缺名称跳过、空响应），共 4 例；完整单测 125 例通过、
+   Debug 构建成功。
+
+### 未选择的方案与原因
+
+- **继续使用 m.kugou.com 公开歌单列表并伪造分类筛选**：分类并不能真实筛选上游；改为
+  请求桌面同源的分类接口。
+- **在 UI 中临时筛选已加载歌单**：只能按文本过滤，无法拿到新的分类歌单；不采用。
+- **按桌面分组选择器做多层弹窗**：移动端先以横向 chips 承载真实标签；分组信息保留在
+  模型中，完整分组选择器/搜索未移植。
+- **直接使用 specialid 作为取轨 ID**：桌面取轨优先 listCreateGid；本实现优先
+  global_collection_id 以贴近桌面轨道查询，但真实兼容性需实测确认。
+
+### 后果与限制
+
+- 真实上游下 `/v2/special_recommend` 的响应字段、分类 id、`global_collection_id` 与现有
+  `mobilecdn special/song` 歌单歌曲接口的兼容性尚未验证；若不兼容，打开详情可能得不到
+  歌曲，需要改用桌面 `/playlist/track/all` 等取轨接口。本轮未调用真实接口。
+- 歌单列表只加载第 1 页 30 条（桌面 Explore 同样只请求第 1 页）；分类标签全部平铺为
+  chips，未做桌面分组/搜索选择器；无加载更多。
+- 本轮未在 WSA 交互验证；不改变版本号，v0.7.0 发布物保持不变。
