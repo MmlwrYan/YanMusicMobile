@@ -1,8 +1,8 @@
 # YanMusicMobile
 
-YanMusic 的 Android 原生移动端。当前发布 **v0.7.0 预览版**：在线内容只接酷狗单音源；在 Room/DataStore 持久化、本地 SAF 播放、账号权益取链、歌词与队列之上，把所有播放失败统一分类、限制每曲重试次数与退避、监听掉线并用新地址从原位置恢复，还能在本机导出脱敏诊断。安装包与 SHA-256 见 [GitHub Release v0.7.0](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.7.0)。v0.8/v0.9 将完成桌面端侧边栏除插件外的全部功能、登录后畅听/概念 VIP 分别领取、主题/字体/动效与桌面端对齐和正式发布门槛。
+YanMusic 的 Android 原生移动端。当前发布 **v0.7.0 预览版**：在线内容只接酷狗单音源；在 Room/DataStore 持久化、本地 SAF 播放、账号权益取链、歌词与队列之上，把所有播放失败统一分类、限制每曲重试次数与退避、监听掉线并用新地址从原位置恢复，还能在本机导出脱敏诊断。安装包与 SHA-256 见 [GitHub Release v0.7.0](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.7.0)。v0.8 将加入 **YanMusic 当前全部登录方式（酷狗扫码、手机验证码、账号密码、微信扫码）与额外的手动 token 登录**，并完成桌面端侧边栏除插件外的全部功能、登录后畅听/概念 VIP 分别领取、主题/字体/动效及**包括登录在内的所有 UI** 沿用 YanMusic 设计；v0.9 完成正式发布门槛。
 
-> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补正式版前置)）；最新 WSA 真实验证记录见 [v0.7.0 验证记录](docs/VERIFICATION-v0.7.0.md)，v0.7 的错误分类/有限重试/离线/诊断取舍见 [ADR-005](docs/DECISIONS.md)（旧版验证：[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
+> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补2026-12-31-加入登录全局-ui正式版前置)）；最新 WSA 真实验证记录见 [v0.7.0 验证记录](docs/VERIFICATION-v0.7.0.md)，v0.7 的错误分类/有限重试/离线/诊断取舍见 [ADR-005](docs/DECISIONS.md)（旧版验证：[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
 
 ![平板横屏首页](docs/screenshots/tablet-home.png)
 
