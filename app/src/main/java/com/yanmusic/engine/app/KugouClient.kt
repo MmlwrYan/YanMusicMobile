@@ -1220,6 +1220,285 @@ class KugouClient(
         )
     }
 
+    /** 一起听：众乐房推荐列表（roomType=0），按桌面 `/youth/v2/genting/recommend`。 */
+    suspend fun listenTogetherRooms(
+        device: KugouDevice,
+        session: KugouSession,
+        page: Int = 1,
+        pageSize: Int = 20,
+    ): ListenTogetherRoomPage = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_LIST,
+            body = ListenTogetherProtocol.musicRoomListBody(),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = ListenTogetherProtocol.musicRoomListQuery(page, pageSize),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "一起听房间加载失败，请稍后重试")
+        ListenTogetherProtocol.parseRoomPage(root, roomType = 0)
+    }
+
+    suspend fun listenTogetherRoomDetail(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+    ): ListenTogetherRoom = withContext(Dispatchers.IO) {
+        val root = getAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_DETAIL,
+            query = ListenTogetherProtocol.roomDetailQuery(roomId),
+            device = device,
+            session = session,
+        )
+        ensureListenTogetherSuccess(root, "一起听房间详情加载失败，请稍后重试")
+        ListenTogetherProtocol.parseRoomDetail(root, roomType = 0)
+            ?: throw KugouException("房间不存在或已解散")
+    }
+
+    suspend fun listenTogetherMembers(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        page: Int = 1,
+        pageSize: Int = 100,
+    ): List<ListenTogetherMember> = withContext(Dispatchers.IO) {
+        val root = getAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_MEMBERS,
+            query = ListenTogetherProtocol.membersQuery(roomId, page, pageSize),
+            device = device,
+            session = session,
+        )
+        ensureListenTogetherSuccess(root, "一起听成员加载失败，请稍后重试")
+        ListenTogetherProtocol.parseMembers(root)
+    }
+
+    suspend fun listenTogetherCreateRoom(
+        device: KugouDevice,
+        session: KugouSession,
+        name: String,
+        privacy: Int = 1,
+        capacity: Int = 5,
+        backgroundUrl: String = "",
+    ): String = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.AUTH_ROOM,
+            body = ListenTogetherProtocol.createBody(session, name, privacy, capacity, backgroundUrl),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "创建一起听房间失败，请稍后重试")
+        ListenTogetherProtocol.extractRoomId(root).ifBlank {
+            throw KugouException("服务端未返回新房间 ID")
+        }
+    }
+
+    suspend fun listenTogetherInitializeRoom(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        audios: List<ListenTogetherAudioRef>,
+        progressInfo: JSONObject? = null,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_INITIALIZE,
+            body = ListenTogetherProtocol.initializeBody(audios, progressInfo),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = ListenTogetherProtocol.roomQuery(roomId),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "初始化一起听房间失败，请稍后重试")
+    }
+
+    suspend fun listenTogetherJoinRoom(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.AUTH_JOIN,
+            body = ListenTogetherProtocol.joinBody(session, roomId),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "加入一起听房间失败，请稍后重试")
+    }
+
+    /** 查询房间状态；成功但 `room_state` 不为 1 时按已解散/不存在报错（与桌面一致）。 */
+    suspend fun listenTogetherRoomState(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.AUTH_STATE,
+            body = JSONObject().put("groupid", roomId),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = mapOf("biz" to ListenTogetherProtocol.MUSIC_BIZ),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "一起听房间状态查询失败，请稍后重试")
+        if (!ListenTogetherProtocol.isRoomLive(root)) throw KugouException("房间不存在或已解散")
+    }
+
+    suspend fun listenTogetherHeartbeat(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.AUTH_HEARTBEAT,
+            body = ListenTogetherProtocol.groupOperationBody(session, roomId),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "一起听房间心跳失败，请稍后重试")
+    }
+
+    suspend fun listenTogetherLeaveRoom(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.AUTH_LEAVE,
+            body = ListenTogetherProtocol.groupOperationBody(session, roomId),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "离开一起听房间失败，请稍后重试")
+    }
+
+    suspend fun listenTogetherDismissRoom(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.AUTH_DISMISS,
+            body = ListenTogetherProtocol.groupOperationBody(session, roomId),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "结束一起听房间失败，请稍后重试")
+    }
+
+    /** 账号当前未结束的众乐房会话（空 groupid 查询），返回房间 ID 或空字符串。 */
+    suspend fun listenTogetherStatus(
+        device: KugouDevice,
+        session: KugouSession,
+    ): String = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.AUTH_STATUS,
+            body = ListenTogetherProtocol.groupOperationBody(session, ""),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "一起听会话查询失败，请稍后重试")
+        ListenTogetherProtocol.extractRoomId(root)
+    }
+
+    suspend fun listenTogetherSyncPlayer(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+    ): ListenTogetherSyncResult = withContext(Dispatchers.IO) {
+        val nowMs = System.currentTimeMillis()
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_SYNC_PLAYER,
+            body = JSONObject(),
+            device = device,
+            session = session,
+            nowMs = nowMs,
+            extraParams = ListenTogetherProtocol.syncPlayerQuery(roomId),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "同步一起听播放状态失败，请稍后重试")
+        ListenTogetherSyncResult(
+            playback = ListenTogetherProtocol.parseRemotePlayback(root, nowMs),
+            listVersion = ListenTogetherProtocol.readNestedString(root, "list_version"),
+        )
+    }
+
+    suspend fun listenTogetherPlaybackUrl(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        audio: ListenTogetherAudioRef,
+    ): String = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_PLAYBACK_URL,
+            body = ListenTogetherProtocol.playbackUrlBody(session, roomId, audio),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = ListenTogetherProtocol.playbackUrlQuery(),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "获取一起听播放地址失败，请稍后重试")
+        ListenTogetherProtocol.extractPlaybackUrl(root)
+            .ifBlank { throw KugouException("房间歌曲暂时没有可用的播放地址，请稍后重试") }
+    }
+
+    suspend fun listenTogetherSwitchSong(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        audio: ListenTogetherAudioRef,
+        listVersion: String = "",
+        isAuto: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_SWITCH_SONG,
+            body = ListenTogetherProtocol.switchSongBody(roomId, audio, listVersion, isAuto),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = ListenTogetherProtocol.roomQuery(roomId),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "切换一起听歌曲失败，请稍后重试")
+    }
+
+    suspend fun listenTogetherPlayerOperation(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        action: Int,
+        playMode: Int? = null,
+        progressSeconds: Double? = null,
+        playing: Boolean? = null,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_PLAYER_OPERATION,
+            body = ListenTogetherProtocol.playerOperationBody(action, playMode, progressSeconds, playing),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = ListenTogetherProtocol.roomQuery(roomId),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "同步一起听播放控制失败，请稍后重试")
+    }
+
     /**
      * 上传链路原始请求：与桌面 server 的 http() 对齐（Android 参考 UA、KG 头、
      * 每次随机 7 位 hex 的 KG-THash）。参数签名由 CloudUploadProtocol 构造。
@@ -1307,6 +1586,18 @@ class KugouClient(
         return runCatching { JSONObject(text) }.getOrElse {
             throw KugouException("云盘服务响应异常，请稍后重试")
         }
+    }
+
+    private fun ensureListenTogetherSuccess(root: JSONObject, fallback: String) {
+        val code = root.optInt("error_code", root.optInt("errcode", 0))
+        if (code == 51002 || code == 20018) throw KugouAuthExpiredException()
+        val failed = root.optInt("status", 1) == 0 || code != 0
+        if (!failed) return
+        val upstream = root.optString("error_msg").ifBlank {
+            root.optString("error").ifBlank { root.optString("msg") }
+        }.trim()
+        val mapped = upstream.ifBlank { ListenTogetherProtocol.errorMessage(code) }
+        throw KugouException(mapped.ifBlank { fallback })
     }
 
     private fun ensureCloudSuccess(root: JSONObject, fallback: String) {

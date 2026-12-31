@@ -1,0 +1,397 @@
+package com.yanmusic.engine.app
+
+import org.json.JSONObject
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ListenTogetherProtocolTest {
+    private val session = KugouSession(token = "test-token", userId = 4242L)
+
+    @Test
+    fun queryBuildersMatchDesktopMusicRoomShape() {
+        assertEquals("1009", ListenTogetherProtocol.bizFor(0))
+        val list = ListenTogetherProtocol.musicRoomListQuery(page = 3, pageSize = 15)
+        assertEquals("2", list["page"])
+        assertEquals("15", list["pagesize"])
+        assertEquals("0", list["loop_pick"])
+        assertEquals("", list["tags"])
+        assertEquals("1009", list["room_biz"])
+        assertEquals(0, ListenTogetherProtocol.musicRoomListBody().getJSONArray("data").length())
+
+        val detail = ListenTogetherProtocol.roomDetailQuery("room-1")
+        assertEquals("room-1", detail["roomid"])
+        assertEquals("1009", detail["biz"])
+
+        val members = ListenTogetherProtocol.membersQuery("room-1", page = 2, pageSize = 50)
+        assertEquals("room-1", members["roomid"])
+        assertEquals("2", members["page"])
+        assertEquals("50", members["pagesize"])
+        assertEquals("3", members["apiver"])
+
+        val playback = ListenTogetherProtocol.playbackUrlQuery()
+        assertEquals("147780134", playback["page_id"])
+        assertEquals("356753938", playback["ppage_id"])
+        assertEquals("2", ListenTogetherProtocol.syncPlayerQuery("room-1")["frm"])
+        assertEquals("room-1", ListenTogetherProtocol.roomQuery("room-1")["roomid"])
+    }
+
+    @Test
+    fun createJoinAndPlaybackBodiesMatchDesktopFields() {
+        val create = ListenTogetherProtocol.createBody(session, "  我的房间 ", privacy = 1)
+        assertEquals(4242L, create.getLong("userid"))
+        assertEquals("test-token", create.getString("token"))
+        assertEquals("1009", create.getString("biz"))
+        assertEquals("我的房间", create.getString("introduction"))
+        assertFalse(create.has("sendall"))
+        val pass = create.getJSONObject("pass_through_data")
+        assertEquals(1, pass.getInt("room_privacy"))
+        assertEquals(1, pass.getInt("cp_notice"))
+        assertEquals("", pass.getString("global_collection_id"))
+        val bg = JSONObject(pass.getString("room_bg_content"))
+        assertEquals(ListenTogetherProtocol.DEFAULT_MUSIC_ROOM_BG, bg.getString("bg_img"))
+        assertEquals("2", bg.getString("room_bg_type"))
+        assertFalse(create.has("capacity"))
+
+        val privateRoom = ListenTogetherProtocol.createBody(
+            session,
+            "秘密房",
+            privacy = 2,
+            capacity = 8,
+            backgroundUrl = "https://example.test/bg.jpg",
+        )
+        assertEquals(8, privateRoom.getInt("capacity"))
+        val privatePass = privateRoom.getJSONObject("pass_through_data")
+        assertFalse(privatePass.has("global_collection_id"))
+        assertEquals(
+            "https://example.test/bg.jpg",
+            JSONObject(privatePass.getString("room_bg_content")).getString("bg_img"),
+        )
+    }
+
+    @Test
+    fun joinInitializeSwitchAndPlayerOperationPayloads() {
+        val join = ListenTogetherProtocol.joinBody(session, "room-1")
+        assertEquals("1009", join.getString("biz"))
+        assertEquals("room-1", join.getString("groupid"))
+        assertEquals(1, join.getJSONObject("pass_through_data").getInt("cp_notice"))
+        assertEquals(4242L, join.getLong("userid"))
+
+        val op = ListenTogetherProtocol.groupOperationBody(session, "room-1")
+        assertEquals("room-1", op.getString("groupid"))
+        assertEquals("test-token", op.getString("token"))
+
+        val init = ListenTogetherProtocol.initializeBody(
+            audios = listOf(
+                ListenTogetherAudioRef("HASH-1", "MIX-1"),
+                ListenTogetherAudioRef("", "ignored"),
+                ListenTogetherAudioRef(" HASH-2 ", "MIX-2"),
+            ),
+            progressInfo = JSONObject().put("pause", 1),
+        )
+        assertEquals(1, init.getInt("sendall"))
+        val audios = init.getJSONArray("audios")
+        assertEquals(2, audios.length())
+        assertEquals("HASH-1", audios.getJSONObject(0).getString("hash"))
+        assertEquals("MIX-1", audios.getJSONObject(0).getString("mixsongid"))
+        assertEquals(0, audios.getJSONObject(0).getInt("fid"))
+        assertEquals("HASH-2", audios.getJSONObject(1).getString("hash"))
+        assertEquals(1, init.getJSONObject("progress_info").getInt("pause"))
+
+        val audio = ListenTogetherAudioRef("HASH-1", "MIX-1")
+        val switch = ListenTogetherProtocol.switchSongBody("room-1", audio, "v9", isAuto = true)
+        assertEquals(1, switch.getInt("act_type"))
+        assertEquals("v9", switch.getString("list_version"))
+        assertEquals("1", switch.getString("is_auto"))
+        assertEquals("HASH-1", switch.getJSONObject("audio").getString("hash"))
+        assertEquals("MIX-1", switch.getJSONObject("audio").getString("mixsongid"))
+        assertEquals("0", ListenTogetherProtocol.switchSongBody("room-1", audio).getString("is_auto"))
+
+        val mode = ListenTogetherProtocol.playerOperationBody(1, playMode = 2)
+        assertEquals(2, mode.getInt("play_mode"))
+        val progress = ListenTogetherProtocol.playerOperationBody(2, progressSeconds = 12.9)
+        assertEquals(12L, progress.getLong("progress"))
+        assertEquals(0L, ListenTogetherProtocol.playerOperationBody(2, progressSeconds = -3.0).getLong("progress"))
+        assertEquals("1", ListenTogetherProtocol.playerOperationBody(3, playing = true).getString("pause"))
+        assertEquals("2", ListenTogetherProtocol.playerOperationBody(3, playing = false).getString("pause"))
+    }
+
+    @Test
+    fun roomListParsesNestedFieldsAndFiltersClosedRooms() {
+        val payload = JSONObject(
+            """
+            {
+              "status": 1,
+              "data": {
+                "total": 3,
+                "is_end": 1,
+                "notice_content": "维护说明",
+                "list": [
+                  {
+                    "room_id": "100",
+                    "room_name": "夜跑电台",
+                    "room_type": 0,
+                    "room_info": {
+                      "room_notice": "欢迎来到夜跑电台",
+                      "member_count": "3",
+                      "switch": "{\"chat\":1}",
+                      "global_collection_id": "ch-1",
+                      "channel_name": "频道一"
+                    },
+                    "user_info": {"userid": "u1", "nick_name": "房主甲", "user_pic": "https://avatar.test/1"},
+                    "song_info": {
+                      "song_name": "夜曲",
+                      "authors": [{"author_name": "周杰伦"}],
+                      "hash": "H1",
+                      "mixsongid": "M1"
+                    },
+                    "cover_urls": ["https://avatar.test/2", "https://avatar.test/3"],
+                    "member_list": [{"userid": "u2", "nickname": "听众乙", "avatar": "https://avatar.test/3"}],
+                    "audios": [{"hash": "H1", "mixsongid": "M1"}],
+                    "is_hide": 0
+                  },
+                  {
+                    "room_id": "101",
+                    "room_name": "继续开放",
+                    "room_type": 0,
+                    "room_status": 2,
+                    "user_info": {"userid": "u1", "nick_name": "房主甲"},
+                    "song_info": {"hash": "H2"}
+                  },
+                  {
+                    "room_id": "102",
+                    "room_name": "已关闭",
+                    "room_type": 0,
+                    "room_status": 0
+                  },
+                  {
+                    "room_id": "103",
+                    "room_name": "隐藏房",
+                    "room_type": 0,
+                    "is_hide": 1
+                  },
+                  {"room_name": "缺少 ID", "room_type": 0}
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        val page = ListenTogetherProtocol.parseRoomPage(payload, roomType = 0)
+        assertEquals(3, page.total)
+        assertTrue(page.ended)
+        assertEquals("维护说明", page.notice)
+        assertEquals(listOf("100", "101"), page.rooms.map { it.id })
+
+        val room = page.rooms.first()
+        assertEquals("夜跑电台", room.name)
+        assertEquals("u1", room.ownerId)
+        assertEquals("房主甲", room.ownerName)
+        assertEquals("https://avatar.test/1", room.ownerAvatarUrl)
+        assertEquals(0, room.roomType)
+        assertEquals(3, room.memberCount)
+        assertTrue(room.allowChat)
+        assertEquals("ch-1", room.channelId)
+        assertEquals("频道一", room.channelName)
+        assertEquals("夜曲", room.currentSongName)
+        assertEquals("周杰伦", room.currentArtistName)
+        assertEquals("欢迎来到夜跑电台", room.notice)
+        assertFalse(room.closed)
+        assertTrue(room.tags.isEmpty())
+        assertEquals(listOf("H1"), room.audios.map { it.hash })
+        assertEquals("M1", room.audios.single().mixSongId)
+        assertTrue(room.memberPreviews.any { it.userId == "u2" && it.nickname == "听众乙" })
+        // cover_urls 中与结构化成员相同的头像按桌面的 sameAvatar 规则去重。
+        assertEquals(1, room.memberPreviews.count { it.anonymous })
+        assertTrue(room.memberPreviews.any { it.avatarUrl == "https://avatar.test/2" })
+    }
+
+    @Test
+    fun roomDetailUsesExtraRoomInfoAndCurrentAudio() {
+        val payload = JSONObject(
+            """
+            {
+              "status": 1,
+              "data": {
+                "room_id": "200",
+                "room_name": "详情房",
+                "room_type": 0,
+                "extra_room_info": "{\"room_notice\":\"额外公告\",\"member_count\":7}",
+                "room_info": {"allow_chat": 0},
+                "user_info": {"userid": "owner-2", "nick_name": "房主乙", "user_pic": "https://avatar.test/owner"},
+                "current_audio": {
+                  "hash": "H2",
+                  "songname": "详情歌",
+                  "author_name": "歌手甲",
+                  "mixsongid": "M2"
+                },
+                "audios": [{"hash": "H2", "mixsongid": "M2"}]
+              }
+            }
+            """.trimIndent(),
+        )
+        val room = ListenTogetherProtocol.parseRoomDetail(payload, roomType = 0)
+        assertNotNull(room)
+        assertEquals("200", room.id)
+        assertEquals("详情房", room.name)
+        assertEquals("owner-2", room.ownerId)
+        assertEquals("房主乙", room.ownerName)
+        assertEquals("额外公告", room.notice)
+        assertEquals(7, room.memberCount)
+        assertFalse(room.allowChat)
+        assertEquals("详情歌", room.currentSongName)
+        assertEquals("歌手甲", room.currentArtistName)
+        assertEquals(listOf("H2"), room.audios.map { it.hash })
+        assertEquals("M2", room.audios.single().mixSongId)
+        assertNull(ListenTogetherProtocol.parseRoomDetail(JSONObject("""{"data":{"room_name":"缺少 ID"}}"""), 0))
+    }
+
+    @Test
+    fun membersParseUserInfoAndStudyFields() {
+        val payload = JSONObject(
+            """
+            {
+              "data": {
+                "member_list": [
+                  {
+                    "userid": "u1",
+                    "nickname": "甲",
+                    "study_time": "123",
+                    "member_type": 2,
+                    "user_info": {
+                      "userid": "u1",
+                      "nick_name": "甲同学",
+                      "user_pic": "https://avatar.test/u1"
+                    }
+                  },
+                  {
+                    "user_info": {"user_id": "u2", "name": "乙"},
+                    "study_time": 77
+                  },
+                  {"nickname": "缺少 ID"}
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        val members = ListenTogetherProtocol.parseMembers(payload, memberType = 1)
+        assertEquals(2, members.size)
+        val first = members[0]
+        assertEquals("u1", first.userId)
+        assertEquals("甲同学", first.nickname)
+        assertEquals("https://avatar.test/u1", first.avatarUrl)
+        assertEquals(123L, first.studyTime)
+        assertEquals(1, first.memberType)
+        assertEquals("u2", members[1].userId)
+        assertEquals("乙", members[1].nickname)
+        assertEquals(77L, members[1].studyTime)
+    }
+
+    @Test
+    fun remotePlaybackParsesNestedSnapshotUnitsAndTimestamp() {
+        val now = 1_700_000_000_000L
+        val pausedRoot = JSONObject(
+            """
+            {
+              "status": 1,
+              "data": {
+                "player": {
+                  "data": {
+                    "progress_info": {
+                      "hash": "HASH",
+                      "mixsongid": "MIX",
+                      "progress": 125.5,
+                      "pause": 1,
+                      "timestamp": 1700000000
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val paused = ListenTogetherProtocol.parseRemotePlayback(pausedRoot, now)
+        assertNotNull(paused)
+        assertEquals("HASH", paused.hash)
+        assertEquals("MIX", paused.mixSongId)
+        assertEquals(125.5, paused.positionSeconds)
+        assertTrue(paused.playing)
+        assertEquals(now, paused.updatedAtMs)
+
+        val millisecondRoot = JSONObject(
+            """{"data":{"progress_info":{"hash":"H2","progress":65000,"pause":2,"timestamp":1}}}""",
+        )
+        val millis = ListenTogetherProtocol.parseRemotePlayback(millisecondRoot, now)
+        assertNotNull(millis)
+        assertEquals(65.0, millis.positionSeconds)
+        assertFalse(millis.playing)
+        assertEquals(now, millis.updatedAtMs)
+
+        val statusRoot = JSONObject(
+            """{"data":{"play_info":{"hash":"H3","progress":3,"play_status":"pause","timestamp":1700000000}}}""",
+        )
+        val pausedByStatus = ListenTogetherProtocol.parseRemotePlayback(statusRoot, now)
+        assertNotNull(pausedByStatus)
+        assertEquals(3.0, pausedByStatus.positionSeconds)
+        assertFalse(pausedByStatus.playing)
+
+        assertNull(
+            ListenTogetherProtocol.parseRemotePlayback(
+                JSONObject("""{"data":{"progress_info":{"progress":42,"timestamp":1700000000}}}"""),
+                now,
+            ),
+        )
+    }
+
+    @Test
+    fun roomIdLiveFlagPlaybackUrlAndErrorsAreExtractedSafely() {
+        assertEquals(
+            "777",
+            ListenTogetherProtocol.extractRoomId(
+                JSONObject("""{"data":{"join_time":1700000000,"nested":{"groupid":"777"}}}"""),
+            ),
+        )
+        assertEquals(
+            "",
+            ListenTogetherProtocol.extractRoomId(JSONObject("""{"data":{"join_time":1700000000}}""")),
+        )
+        assertEquals("plain-room", ListenTogetherProtocol.extractRoomId("plain-room"))
+
+        assertTrue(
+            ListenTogetherProtocol.isRoomLive(
+                JSONObject("""{"data":{"info":{"room_state":1}}}"""),
+            ),
+        )
+        assertFalse(ListenTogetherProtocol.isRoomLive(JSONObject("""{"data":{"room_state":0}}""")))
+        assertFalse(ListenTogetherProtocol.isRoomLive(JSONObject("{}")))
+
+        assertEquals(
+            "https://cdn.test/a.mp3",
+            ListenTogetherProtocol.extractPlaybackUrl(
+                JSONObject("""{"data":{"playback":{"play_url":"https://cdn.test/a.mp3"}}}"""),
+            ),
+        )
+        assertEquals(
+            "",
+            ListenTogetherProtocol.extractPlaybackUrl(
+                JSONObject("""{"data":{"url":"ftp://cdn.test/a.mp3"}}"""),
+            ),
+        )
+        assertEquals(
+            "v5",
+            ListenTogetherProtocol.readNestedString(
+                JSONObject("""{"data":{"list_version":"v5"}}"""),
+                "list_version",
+            ),
+        )
+
+        assertEquals("请先登录后再使用一起听", ListenTogetherProtocol.errorMessage(51002))
+        assertEquals("账号当前已有未结束的众乐房会话", ListenTogetherProtocol.errorMessage(20006))
+        assertEquals("房间不存在或已解散", ListenTogetherProtocol.errorMessage(20002, "群组不存在"))
+        assertEquals("房间不存在或已解散", ListenTogetherProtocol.errorMessage(55006))
+        assertEquals("一起听服务暂不可用（9999）", ListenTogetherProtocol.errorMessage(9999))
+        assertEquals("", ListenTogetherProtocol.errorMessage(0))
+    }
+}

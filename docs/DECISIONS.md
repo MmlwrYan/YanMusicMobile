@@ -1905,3 +1905,83 @@ SVG `feTurbulence + feDisplacementMap`、`saturate(1.3) brightness(1.5)` 和背�
   紧凑布局共用同一背景实现；桌面写真模式的相应条件在 Android 无写真模式，不适用。
 - **未在 WSA 真机验证**（WSA 窗口仍被外部占用）：律动开关交互、动态背景观感、性能与
   关闭后是否停止重绘均未目视/实测。不改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-034：一起听（众乐房）协议层（2026-12-31，实施中）
+
+### 背景
+
+一起听是 v0.8 唯一完全没有 Android 实现的侧边栏功能。桌面端 `models/listenTogether.ts`、
+`api/listenTogether.ts`、`stores/listenTogether.ts`（约 2500 行）、`utils/listenTogether.ts` 与
+服务端 `listen_together_{room,music}.js` 覆盖众乐房与自习室两类房间、列表/详情/成员、
+创建/初始化/加入/状态/心跳/离开/解散、队列/点歌/聊天/发现与事件驱动同步。Android 没有
+任何相关代码。本轮先落地**众乐房（roomType=0）协议层**，为下一轮状态机/页面提供真实接口
+与解析，不显示死入口、不做占位页。
+
+### 决定
+
+1. 新增 `ListenTogetherProtocol.kt`：模型 `ListenTogetherAudioRef/Tag/MemberPreview/Member/
+   Room/RoomPage/RemotePlayback/SyncResult`；请求构造与解析全部为纯逻辑（不联网），
+   `KugouSession` token/userid 仅在 body 中，不在日志/错误中输出。
+2. 请求构造对齐桌面服务端模块（Android 签名直连上游，不经过桌面本地服务）：
+   - 列表 POST `/youth/v2/genting/recommend`（query page=page-1、pagesize、loop_pick=0、
+     tags=""、room_biz=1009；body `{data:[]}`）；
+   - 详情 GET `/youth/v1/genting/get_musicroom_info`（roomid、biz=1009）；
+   - 成员 GET `/youth/v1/genting/get_musicroom_member`（roomid、page、pagesize、apiver=3）；
+   - 创建 POST `/rmservice/v1/group/create`（biz=1009、introduction、pass_through_data
+     含 room_privacy/cp_notice/room_bg_content(JSON 字符串，默认桌面背景图)/privacy=1 时
+     global_collection_id；privacy≠1 时 body capacity）；
+   - 初始化 POST `/youth/v1/genting/init_musicroom`（query roomid，body sendall=1、
+     audios(take 50，hash/mixsongid/fid=0)、可选 progress_info）；
+   - 加入/心跳/离开/解散/状态 POST 网关 `/rmservice/v1/group/{join,heartbeat,leave,
+     dismiss,info}`（biz=1009、groupid；状态查询 query biz=1009、body groupid；status 使用
+     `/rmservice/v1/user/get_status`、groupid 为空）；
+   - 同步播放 POST `/youth/v1/genting/music_sync_player`（query roomid/frm=2，body `{}`）；
+   - 播放地址 POST `/youth/v1/genting/music_reqcmd`（query page_id=147780134、ppage_id=
+     356753938，body userid/token/roomid/audio{hash,mixsongid}）；
+   - 切歌 POST `/youth/v1/genting/music_sw`（query roomid，body act_type=1/list_version/
+     is_auto "0"/"1"/audio）；
+   - 播放器操作 POST `/youth/v1/genting/music_player_opr`（query roomid，body action=1
+     play_mode、action=2 progress 向下取整、action=3 pause "1"/"2"）。
+   所有请求复用既有 `postAndroidJson/getAndroidJson`（Android 默认参数+签名+参考请求头），
+   不在发往上游的 query 中额外携带本地路由 operation/timestamp。
+3. 响应解析对照桌面映射：
+   - 列表/详情：递归解包 data/list/info/room_info；合并 extra_room_info/room_info/
+     base_info/source；房主取 user_info/owner_info；当前歌曲取 current_audio/audio/
+     song_info 与 authors；成员预览来自 member_list/members/user_list/online_user_list，
+     并把 cover_urls 的匿名头像作为“在线听众”预览（按用户 ID 与头像去重）；audios 合并
+     current audio 并按 hash 去重；支持 closed（is_hide=1 或 room_status=0）并从列表过滤；
+     roomType 可由调用方强制为 0；允许 memberCount/allowChat/notice 等回退。
+   - 成员：合并 user_info/member_info 与顶层，userid 键兼容 userid/user_id/uid/id；
+     study_time ≤、memberType 可由调用方强制或读取 member_type。
+   - 远端播放：递归寻找含 hash/progress 的 player/data/progress_info/current_audio/audio/
+     song/info 记录；合并 album_info/audio/audio_info/song_info/base；position 保留小数秒，
+     >10000 视为毫秒并除以 1000；支持 pause 码、play_status/state/status 与 is_playing；
+     timestamp 小于 1e10 视为秒并×1000，与本机时间差超过 60s 的视为不可信、使用本机时间。
+   - `extractRoomId` 只接受直接 groupid/group_id/room_id/roomid 或嵌套对象字段，不把
+     join_time 等数字当房间 ID；`isRoomLive` 递归检查 room_state；`extractPlaybackUrl` 只接受
+     http(s) 的 url/play_url/playurl；`readNestedString` 用于 list_version。
+   - 错误码：51002（登录）、20003（配置不完整）、20006（已有会话）、55004（创建上限）、
+     55006/20005、20002 且文案含群组/房间（不存在/已解散），否则“一起听服务暂不可用（code）”；
+     51002/20018 抛 `KugouAuthExpiredException`，让既有登录失效流程处理。
+4. `KugouClient` 新增 `listenTogetherRooms/RoomDetail/Members/CreateRoom/InitializeRoom/
+   JoinRoom/RoomState/Heartbeat/LeaveRoom/DismissRoom/Status/SyncPlayer/PlaybackUrl/
+   SwitchSong/PlayerOperation`（共 15 个）：均要求登录会话并调用 `ensureDeviceRegistered`
+   由调用方保证；房间状态接口业务成功后若 room_state 不为 1 报“房间不存在或已解散”；
+   列表/详情/成员/同步/播放地址均返回解析模型/结果；无 URL 或错误响应不伪造成功。
+5. 新增 `ListenTogetherProtocolTest` 8 例：query 字段、创建/加入/初始化/切歌/播放器操作 body、
+   嵌套房间列表字段与关闭过滤、详情 extra_room_info/current_audio、成员合并、远端播放
+   嵌套/小数秒/毫秒/暂停/时间戳、房间 ID/room_state/播放 URL/list_version/错误码。
+   完整单测 158 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- 目前只有**协议与解析层**，没有 `ListenTogetherManager`、页面、入口或播放器集成；我的乐库
+  不显示一起听入口（避免死入口）。用户还无法在 App 内使用一起听。
+- **未实现**：房间列表/详情/成员的 UI 与状态机；创建后初始化/入房、轮询同步、播放器/队列
+  集成、房主与成员权限；房间歌单（music_fetch_list）、最近队列、点播队列、聊天/消息、
+  频道搜索/发现、房间历史/我的房间、自习室（roomType=1）与学习房配置；成员管理、开关聊天、
+  切歌/进度/播放模式上报、心跳定时、断线重连与后台/网络切换清理；播放地址使用的
+  genting 授权歌曲（普通 128/320/FLAC 之外的房间专用源）尚未接入 `PlaybackManager`。
+- **未用真实账号/上游验证**：本轮没有发起任何一起听接口请求，所有字段/路径来自桌面
+  reference 版本与服务端模块并用合成夹具测试；真实响应层级、错误码、时间戳单位与字段
+  变体可能仍需修正。未在 WSA 真机验证（窗口仍被外部占用）。不改变版本号，v0.7.0 保持。
