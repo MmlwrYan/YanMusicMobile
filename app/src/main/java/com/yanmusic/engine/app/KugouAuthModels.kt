@@ -4,6 +4,11 @@ class KugouAuthExpiredException(
     message: String = "登录已失效，请重新扫码登录",
 ) : Exception(message)
 
+/** 登录接口要求完成酷狗官方安全验证；eventId 用于打开受限验证容器。 */
+class KugouLoginVerificationException(
+    val eventId: String,
+) : Exception("需要完成酷狗安全验证")
+
 data class QrLoginChallenge(
     val key: String,
     val imageDataUrl: String,

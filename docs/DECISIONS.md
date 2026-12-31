@@ -391,3 +391,58 @@ v0.6 的失败路径把 `KugouException` 的原文、`MediaPlayer` 的 `what/ext
   未通过，不能由单元测试替代真机结论。
 - v0.7 只做错误/网络/诊断；桌面端 9 项侧边栏功能、畅听/概念 VIP 领取、主题/字体/动效
   对齐仍属于 v0.8/v0.9 的门槛（见路线图 §4.1），本 ADR 不改变该排期或降级要求。
+
+## ADR-006：v0.8 全部登录方式与手动 token 登录（2026-12-31，实施中）
+
+### 背景
+
+YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫码、手机验证码、账号密码
+和微信扫码；`api/user.ts` 分别对应 `/login/qr/*`、`/captcha/sent`、`/login/cellphone`、
+`/login`、`/login/wx/create`、`/login/wx/check`、`/login/openplat`。桌面服务端另有
+`/login/token`（`/v5/login_by_token`）用于刷新登录，但桌面登录页没有手动输入 token 的
+入口。v0.4 的 Android 端只实现了酷狗扫码。
+
+### 决定
+
+1. **登录走酷狗官方接口，不新增自有中转。** 手机验证码发送/登录、账号密码、手动 token
+   三条链路在 Android 侧复刻桌面 `server/util` 的 Android 签名、AES-CBC-PKCS7 hex 加密、
+   lite AES 固定 key/iv 的 t1/t2/p3 和 RSA `pk`，并保持与桌面 `useAxios(android)` 相同的
+   参数、请求头和 JSON 请求体签名。登录请求体、token、密码、验证码、AES 随机 key 都不写日志。
+2. **手动 token 必须是真实验证。** token 用户手动提供，同时需要 userid（桌面 `/login/token`
+   的上游 `login_by_token` 需要这两个字段；实现前按真实响应核对）。请求真实上游后以响应中
+   的新 token/userid 为准，不能凭本地输入直接判定成功；上游失败按受控错误返回。账号会话只经
+   `AuthStore` 的 Android Keystore 密文保存，退出、切号、失效时清除；不得用 token 绕过会员/付费权益。
+3. **统一 AuthManager 表单状态机。** 新增 `LoginMethod`、`LoginFormUiState` 和
+   `sendSmsCode/loginBySms/loginByPassword/loginByToken`：验证码 60 秒倒计时、发送与登录
+   分开的 loading、任务取消和代次、字段校验、错误/成功/安全验证事件、会话保存后刷新资料。
+   UI 还未重构，旧二维码弹窗暂未替换；接入 UI 时必须按桌面 `Login.vue` 的登录设计，
+   不能把旧弹窗当作 v0.8 的登录页。
+4. **微信登录暂缓直接移植。** 桌面 `login_wx_create.js`/`login_openplat.js` 在服务端使用
+   WeChat Open Platform 的 appid/secret 去换 access_token、ticket/二维码，再换 code 调
+   `/v6/login_by_openplat`。Android 无服务端时，直接实现需要把第三方 secret 放进 APK，或
+   引入最小后端/中转。**不擅自复制第三方 secret，也不降低为假微信入口**；需要用户确认采用
+   “同源打包（接受 secret 进 APK）”“提供后端/中转”还是“明确不做微信登录”。在决定和
+   真实验证前，微信登录在 v0.8 门槛中记为未完成，不显示可用入口。
+5. **测试分两层。** 纯协议层用桌面 CryptoJS/node-forge 的固定向量做单测（全是假手机号/
+   假 token）；真实环境验证需要真实手机号验证码、账号密码、微信扫码和有效 token。没有
+   凭据时不得用模拟响应冒充真实登录成功。二维码/验证码/密码/token 的取消、过期、限流、
+   重复点击和网络失败都要在 UI 接入后补真机/状态测试。
+
+### 未选择的方案与原因
+
+- **把桌面本地 Node 服务整体搬进 Android 或调用电脑上的服务**：增加体积、生命周期和
+  局域网依赖，也无法保证手机独立可用。
+- **只保留酷狗扫码，不实现其他方式**：不满足 v0.8 全部登录方式要求。
+- **把用户 token 当普通字符串先存下再试**：会造成未经上游验证的“假登录”和凭据泄漏风险。
+- **把微信 secret 硬编码进公共仓库**：第三方 OAuth 凭证不应由实现者擅自扩散；需要在
+  用户知情后决定安全方案。
+
+### 后果与限制
+
+- 截至 2026-12-31，已落地手机验证码发送/登录、账号密码登录、手动 token 登录的协议加解密/
+  签名/响应解析，以及 AuthManager 状态机；新增 `KugouLoginProtocolTest` 7 例，完整单测
+  86 例通过。**登录 UI、整体登录页重构、微信扫码链路和真实账号登录验证尚未完成**。
+- 本轮没有向真实手机号发送验证码，也没有提交任何真实 token/密码；真实验证需要后续
+  用户提供可用方式或有效凭据。
+- WSA 窗口本轮被外部最小化，v0.7 的长播/长离线等真机验证继续被阻塞；v0.8 的未发布书面
+  实现不改变 v0.7 仍未通过退出门的状态。

@@ -304,6 +304,112 @@ class KugouClient(
         parseQrLoginStatus(data)
     }
 
+    /** 发送登录手机验证码。手机号只作为请求字段，不写日志；60s 倒计时由 AuthManager/UI 管理。 */
+    suspend fun sendSmsLoginCode(device: KugouDevice, mobile: String): Unit = withContext(Dispatchers.IO) {
+        if (!KugouProtocol.isValidMainlandMobile(mobile)) {
+            throw KugouException("请输入正确的手机号")
+        }
+        val nowMs = System.currentTimeMillis()
+        val response = postAndroidJson(
+            baseUrl = "https://login.user.kugou.com",
+            path = "/v7/send_mobile_code",
+            body = KugouProtocol.sendSmsCodeBody(mobile),
+            device = device,
+            session = null,
+            nowMs = nowMs,
+        )
+        if (response.ssaCode.isNotBlank()) {
+            throw KugouLoginVerificationException(response.ssaCode)
+        }
+        val root = JSONObject(response.body)
+        if (root.optInt("status", 0) != 1) {
+            throw KugouException(loginErrorMessage(root, "发送验证码失败，请稍后重试"))
+        }
+    }
+
+    /** 手机号 + 验证码登录。成功凭据只在内存返回，由 AuthManager 经 AuthStore 加密保存。 */
+    suspend fun loginBySms(
+        device: KugouDevice,
+        mobile: String,
+        code: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): KugouSession = withContext(Dispatchers.IO) {
+        if (!KugouProtocol.isValidMainlandMobile(mobile)) {
+            throw KugouException("请输入正确的手机号")
+        }
+        if (code.isBlank()) throw KugouException("请输入验证码")
+        val payload = KugouProtocol.smsLoginBody(device, mobile, code, nowMs)
+        val response = postAndroidJson(
+            baseUrl = "https://loginserviceretry.kugou.com",
+            path = "/v7/login_by_verifycode",
+            body = payload.body,
+            device = device,
+            session = null,
+            nowMs = nowMs,
+            extraHeaders = mapOf(
+                "support-calm" to "1",
+                "User-Agent" to SMS_LOGIN_USER_AGENT,
+            ),
+        )
+        if (response.ssaCode.isNotBlank()) {
+            throw KugouLoginVerificationException(response.ssaCode)
+        }
+        parseLoginSession(JSONObject(response.body), payload.aesKey)
+    }
+
+    /** 桌面 Login.vue 的“账号登录”：用户名/密码走 /v9/login_by_pwd。 */
+    suspend fun loginByPassword(
+        device: KugouDevice,
+        username: String,
+        password: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): KugouSession = withContext(Dispatchers.IO) {
+        if (username.isBlank() || password.isBlank()) {
+            throw KugouException("请输入用户名和密码")
+        }
+        val payload = KugouProtocol.passwordLoginBody(device, username, password, nowMs)
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v9/login_by_pwd",
+            body = payload.body,
+            device = device,
+            session = null,
+            nowMs = nowMs,
+            extraHeaders = mapOf("x-router" to "login.user.kugou.com"),
+        )
+        if (response.ssaCode.isNotBlank()) {
+            throw KugouLoginVerificationException(response.ssaCode)
+        }
+        parseLoginSession(JSONObject(response.body), payload.aesKey)
+    }
+
+    /**
+     * 手动提供账号 token 登录（桌面服务端 /login/token 对应 /v5/login_by_token）。
+     * token 与 userid 都必须由真实上游验证；不把本地字符串当作已登录，也不写日志。
+     */
+    suspend fun loginByToken(
+        device: KugouDevice,
+        token: String,
+        userId: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ): KugouSession = withContext(Dispatchers.IO) {
+        if (token.isBlank()) throw KugouException("请输入账号 token")
+        if (userId <= 0L) throw KugouException("请输入账号 userid")
+        val payload = KugouProtocol.tokenLoginBody(device, token.trim(), userId, nowMs)
+        val response = postAndroidJson(
+            baseUrl = "https://login.user.kugou.com",
+            path = "/v5/login_by_token",
+            body = payload.body,
+            device = device,
+            session = null,
+            nowMs = nowMs,
+        )
+        if (response.ssaCode.isNotBlank()) {
+            throw KugouLoginVerificationException(response.ssaCode)
+        }
+        parseLoginSession(JSONObject(response.body), payload.aesKey)
+    }
+
     suspend fun registerDevice(device: KugouDevice, session: KugouSession? = null): String =
         withContext(Dispatchers.IO) {
             val now = nowSeconds()
@@ -813,6 +919,34 @@ class KugouClient(
         return builder.build()
     }
 
+    /**
+     * 与桌面服务端 useAxios(encryptType: 'android') 对齐：默认参数 + Android 签名 + JSON 请求体。
+     * 登录接口的请求体可能包含加密凭据，这里不记录请求体、URL 查询参数或任何 token。
+     */
+    private fun postAndroidJson(
+        baseUrl: String,
+        path: String,
+        body: JSONObject,
+        device: KugouDevice,
+        session: KugouSession?,
+        nowMs: Long,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): TextResponse {
+        val nowSeconds = nowMs / 1000L
+        val bodyText = body.toString()
+        val params = KugouProtocol.defaultParams(device, session, nowSeconds).apply {
+            put("signature", KugouProtocol.signatureAndroid(this, bodyText))
+        }
+        val builder = Request.Builder()
+            .url(buildUrl(baseUrl.trimEnd('/') + path, params))
+            .header("Content-Type", "application/json; charset=utf-8")
+            .header("Accept", "application/json,text/plain,*/*")
+            .post(bodyText.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        protocolHeaders(device, nowSeconds).forEach { (key, value) -> builder.header(key, value) }
+        extraHeaders.forEach { (key, value) -> builder.header(key, value) }
+        return executeTextWithHeaders(builder.build())
+    }
+
     private fun protocolHeaders(device: KugouDevice, nowSeconds: Long): Map<String, String> = mapOf(
         "User-Agent" to REFERENCE_USER_AGENT,
         "dfid" to device.dfid.ifBlank { "-" },
@@ -861,6 +995,8 @@ class KugouClient(
             "Mozilla/5.0 (Linux; Android 13; YanMusic) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
         private const val REFERENCE_USER_AGENT =
             "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
+        private const val SMS_LOGIN_USER_AGENT =
+            "Android16-1070-11440-130-0-LOGIN-wifi"
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
@@ -889,6 +1025,57 @@ class KugouClient(
             avatarUrl = cleanCoverUrl(data.optString("pic")),
             vipType = data.optInt("vip_type", 0),
         )
+
+        internal fun loginErrorMessage(root: JSONObject, fallback: String): String {
+            if (root.optInt("error_code", 0) == 20018) return "登录已失效，请重新登录"
+            val raw = listOf("error", "message", "msg", "error_msg")
+                .map { root.optString(it) }
+                .firstOrNull { it.isNotBlank() }
+            return raw?.let { DiagnosticsRedactor.sanitize(it, 140) } ?: fallback
+        }
+
+        /**
+         * 解析登录响应。SMS/密码/token 接口可能把 token 放在 AES 加密的 secu_params 中；
+         * 解密密钥是请求时为该次登录生成的随机 key，不包含在本方法的返回值里。
+         */
+        internal fun parseLoginSession(root: JSONObject, decryptKey: String): KugouSession {
+            if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+            if (root.optInt("status", 0) != 1) {
+                throw KugouException(loginErrorMessage(root, "登录失败，请稍后重试"))
+            }
+            val data = root.optJSONObject("data")
+                ?: throw KugouException("登录返回缺少账号凭据，请重试")
+            val merged = JSONObject(data.toString())
+            val secu = data.optString("secu_params")
+            if (secu.isNotBlank()) {
+                val decrypted = runCatching {
+                    KugouProtocol.aesCbcDecryptHex(secu, decryptKey)
+                }.getOrElse {
+                    throw KugouException("登录返回无法解密，请稍后重试")
+                }
+                val obj = runCatching { JSONObject(decrypted) }.getOrNull()
+                if (obj != null) {
+                    for (key in obj.keys()) merged.put(key, obj.opt(key))
+                } else {
+                    merged.put("token", decrypted)
+                }
+            }
+            val token = merged.optString("token").trim()
+            val userId = merged.optLong("userid", 0L).takeIf { it > 0L }
+                ?: merged.optLong("user_id", 0L)
+            if (token.isBlank() || userId <= 0L) {
+                throw KugouException("登录返回缺少账号凭据，请重试")
+            }
+            return KugouSession(
+                token = token,
+                userId = userId,
+                nickname = merged.optString("nickname").ifBlank { merged.optString("userName") },
+                avatarUrl = cleanCoverUrl(
+                    merged.optString("pic").ifBlank { merged.optString("avatar") },
+                ),
+                vipType = merged.optInt("vip_type", 0),
+            )
+        }
 
         /**
          * 把酷狗取链响应统一映射成权益/登录/验证/不可用失败或一次可用流。

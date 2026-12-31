@@ -36,9 +36,28 @@ data class QrLoginUiState(
     val message: String = "",
 )
 
+enum class LoginMethod {
+    KUGOU_QR,
+    SMS,
+    PASSWORD,
+    WECHAT,
+    TOKEN,
+}
+
+data class LoginFormUiState(
+    val method: LoginMethod? = null,
+    val loading: Boolean = false,
+    val sendingCode: Boolean = false,
+    val smsCountdown: Int = 0,
+    val error: String? = null,
+    val message: String? = null,
+    val verificationEventId: String? = null,
+)
+
 data class AuthUiState(
     val session: KugouSession? = null,
     val qr: QrLoginUiState = QrLoginUiState(),
+    val loginForm: LoginFormUiState = LoginFormUiState(),
     val profileLoading: Boolean = false,
     val profileError: String? = null,
 )
@@ -68,8 +87,12 @@ class AuthManager(context: Context) {
     }
 
     private var qrJob: Job? = null
+    private var loginJob: Job? = null
+    private var smsCodeJob: Job? = null
+    private var smsCountdownJob: Job? = null
     private var profileJob: Job? = null
     private var qrGeneration = 0L
+    private var loginGeneration = 0L
 
     /** 由 Application 注入；触发时当前流和预解析必须作废。 */
     var onSessionChanged: (() -> Unit)? = null
@@ -100,6 +123,14 @@ class AuthManager(context: Context) {
     fun startQrLogin() {
         val generation = ++qrGeneration
         qrJob?.cancel()
+        loginGeneration++
+        loginJob?.cancel()
+        smsCodeJob?.cancel()
+        smsCountdownJob?.cancel()
+        loginJob = null
+        smsCodeJob = null
+        smsCountdownJob = null
+        _state.update { it.copy(loginForm = LoginFormUiState()) }
         qrJob = scope.launch {
             _state.update {
                 it.copy(qr = QrLoginUiState(phase = QrLoginPhase.LOADING, message = "正在获取登录二维码…"))
@@ -203,6 +234,123 @@ class AuthManager(context: Context) {
         _state.update { it.copy(qr = QrLoginUiState()) }
     }
 
+    /** 请求发送 SMS 验证码；成功后启动 60 秒倒计时，失败进入可读错误态。 */
+    fun sendSmsCode(mobile: String) {
+        val normalized = mobile.trim()
+        val form = _state.value.loginForm
+        if (form.sendingCode || form.smsCountdown > 0) return
+        if (!KugouProtocol.isValidMainlandMobile(normalized)) {
+            _state.update {
+                it.copy(loginForm = it.loginForm.copy(method = LoginMethod.SMS, error = "请输入正确的手机号"))
+            }
+            return
+        }
+        smsCodeJob?.cancel()
+        smsCodeJob = scope.launch {
+            _state.update {
+                it.copy(
+                    loginForm = it.loginForm.copy(
+                        method = LoginMethod.SMS,
+                        sendingCode = true,
+                        error = null,
+                        message = null,
+                        verificationEventId = null,
+                    ),
+                )
+            }
+            try {
+                val readyDevice = ensureDeviceRegistered()
+                client.sendSmsLoginCode(readyDevice, normalized)
+                startSmsCountdown()
+                _state.update {
+                    it.copy(loginForm = it.loginForm.copy(sendingCode = false, message = "验证码已发送"))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (verification: KugouLoginVerificationException) {
+                _state.update {
+                    it.copy(
+                        loginForm = it.loginForm.copy(
+                            sendingCode = false,
+                            error = "需要完成酷狗安全验证",
+                            verificationEventId = verification.eventId,
+                        ),
+                    )
+                }
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        loginForm = it.loginForm.copy(
+                            sendingCode = false,
+                            error = error.message ?: "发送验证码失败，请稍后重试",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun loginBySms(mobile: String, code: String) {
+        val normalizedMobile = mobile.trim()
+        val normalizedCode = code.trim()
+        if (!KugouProtocol.isValidMainlandMobile(normalizedMobile)) {
+            _state.update {
+                it.copy(loginForm = it.loginForm.copy(method = LoginMethod.SMS, error = "请输入正确的手机号"))
+            }
+            return
+        }
+        if (normalizedCode.isBlank()) {
+            _state.update {
+                it.copy(loginForm = it.loginForm.copy(method = LoginMethod.SMS, error = "请输入验证码"))
+            }
+            return
+        }
+        launchLogin(LoginMethod.SMS) {
+            client.loginBySms(ensureDeviceRegistered(), normalizedMobile, normalizedCode)
+        }
+    }
+
+    fun loginByPassword(username: String, password: String) {
+        val normalizedUser = username.trim()
+        val normalizedPassword = password.trim()
+        if (normalizedUser.isBlank() || normalizedPassword.isBlank()) {
+            _state.update {
+                it.copy(loginForm = it.loginForm.copy(method = LoginMethod.PASSWORD, error = "请输入用户名和密码"))
+            }
+            return
+        }
+        launchLogin(LoginMethod.PASSWORD) {
+            client.loginByPassword(ensureDeviceRegistered(), normalizedUser, normalizedPassword)
+        }
+    }
+
+    /**
+     * 手动 token 登录：token 与 userid 都会送到真实上游校验；不接受只有本地输入就“登录成功”。
+     */
+    fun loginByToken(token: String, userIdText: String) {
+        val normalizedToken = token.trim()
+        val userId = userIdText.trim().toLongOrNull() ?: 0L
+        if (normalizedToken.isBlank()) {
+            _state.update {
+                it.copy(loginForm = it.loginForm.copy(method = LoginMethod.TOKEN, error = "请输入账号 token"))
+            }
+            return
+        }
+        if (userId <= 0L) {
+            _state.update {
+                it.copy(loginForm = it.loginForm.copy(method = LoginMethod.TOKEN, error = "请输入账号 userid"))
+            }
+            return
+        }
+        launchLogin(LoginMethod.TOKEN) {
+            client.loginByToken(ensureDeviceRegistered(), normalizedToken, userId)
+        }
+    }
+
+    fun clearLoginForm() {
+        _state.update { it.copy(loginForm = LoginFormUiState()) }
+    }
+
     fun refreshProfile() {
         val session = _state.value.session ?: return
         if (profileJob?.isActive == true) return
@@ -248,12 +396,26 @@ class AuthManager(context: Context) {
 
     fun logout() {
         qrGeneration++
+        loginGeneration++
         qrJob?.cancel()
+        loginJob?.cancel()
+        smsCodeJob?.cancel()
+        smsCountdownJob?.cancel()
         profileJob?.cancel()
         qrJob = null
+        loginJob = null
+        smsCodeJob = null
+        smsCountdownJob = null
         profileJob = null
         if (_state.value.session == null) {
-            _state.update { it.copy(qr = QrLoginUiState(), profileError = null, profileLoading = false) }
+            _state.update {
+                it.copy(
+                    qr = QrLoginUiState(),
+                    loginForm = LoginFormUiState(),
+                    profileError = null,
+                    profileLoading = false,
+                )
+            }
             return
         }
         store.clearSession()
@@ -285,8 +447,94 @@ class AuthManager(context: Context) {
         _messages.tryEmit(message)
     }
 
+    private fun launchLogin(method: LoginMethod, block: suspend () -> KugouSession) {
+        val generation = ++loginGeneration
+        loginJob?.cancel()
+        _state.update {
+            it.copy(
+                loginForm = it.loginForm.copy(
+                    method = method,
+                    loading = true,
+                    error = null,
+                    message = null,
+                    verificationEventId = null,
+                ),
+            )
+        }
+        loginJob = scope.launch {
+            try {
+                val session = block()
+                if (generation != loginGeneration) return@launch
+                if (!store.saveSession(session)) {
+                    throw KugouException("无法安全保存登录凭据，请重试")
+                }
+                smsCountdownJob?.cancel()
+                smsCountdownJob = null
+                _state.update {
+                    it.copy(
+                        session = session,
+                        qr = QrLoginUiState(),
+                        loginForm = it.loginForm.copy(
+                            method = method,
+                            loading = false,
+                            smsCountdown = 0,
+                            error = null,
+                            message = "登录成功",
+                            verificationEventId = null,
+                        ),
+                        profileLoading = true,
+                        profileError = null,
+                    )
+                }
+                onSessionChanged?.invoke()
+                _messages.tryEmit("登录成功")
+                profileJob?.cancel()
+                refreshProfile()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (verification: KugouLoginVerificationException) {
+                if (generation != loginGeneration) return@launch
+                _state.update {
+                    it.copy(
+                        loginForm = it.loginForm.copy(
+                            loading = false,
+                            error = "需要完成酷狗安全验证",
+                            verificationEventId = verification.eventId,
+                        ),
+                    )
+                }
+            } catch (error: Throwable) {
+                if (generation != loginGeneration) return@launch
+                _state.update {
+                    it.copy(
+                        loginForm = it.loginForm.copy(
+                            loading = false,
+                            error = error.message ?: "登录失败，请稍后重试",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startSmsCountdown() {
+        smsCountdownJob?.cancel()
+        smsCountdownJob = scope.launch {
+            for (left in SMS_COUNTDOWN_SECONDS downTo 1) {
+                _state.update {
+                    it.copy(loginForm = it.loginForm.copy(smsCountdown = left))
+                }
+                delay(1_000L)
+            }
+            _state.update {
+                it.copy(loginForm = it.loginForm.copy(smsCountdown = 0))
+            }
+        }
+    }
+
     private companion object {
         const val QR_POLL_INTERVAL_MS = 2500L
         const val QR_LOGIN_TIMEOUT_MS = 120_000L
+        const val SMS_COUNTDOWN_SECONDS = 60
     }
 }

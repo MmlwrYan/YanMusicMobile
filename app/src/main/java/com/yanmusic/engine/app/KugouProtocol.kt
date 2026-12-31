@@ -1,5 +1,6 @@
 package com.yanmusic.engine.app
 
+import org.json.JSONObject
 import java.math.BigInteger
 import java.security.KeyFactory
 import java.security.MessageDigest
@@ -35,6 +36,18 @@ internal object KugouProtocol {
         "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB"
     private const val SONG_PAGE_ID = "967177915"
     private const val SONG_PPAGE_ID = "356753938,823673182,967485191"
+    private const val LOGIN_DEVICE_MID = "0f607264fc6318a92b9e13c65db7cd3c"
+    private const val LOGIN_T1_KEY = "5e4ef500e9597fe004bd09a46d8add98"
+    private const val LOGIN_T1_IV = "04bd09a46d8add98"
+    private const val LOGIN_T2_KEY = "fd14b35e3f81af3817a20ae7adae7020"
+    private const val LOGIN_T2_IV = "17a20ae7adae7020"
+    private const val LOGIN_TOKEN_KEY = "c24f74ca2820225badc01946dba4fdf7"
+    private const val LOGIN_TOKEN_IV = "adc01946dba4fdf7"
+    private const val LOGIN_T3 = "MCwwLDAsMCwwLDAsMCwwLDA="
+    private const val PASSWORD_T1 =
+        "562a6f12a6e803453647d16a08f5f0c2ff7eee692cba2ab74cc4c8ab47fc467561a7c6b586ce7dc46a63613b246737c03a1dc8f8d162d8ce1d2c71893d19f1d4b797685a4c6d3d81341cbde65e488c4829a9b4d42ef2df470eb102979fa5adcdd9b4eecfea8b909ff7599abeb49867640f10c3c70fc444effca9d15db44a9a6c907731e2bb0f22cd9b3536380169995693e5f0e2424e3378097d3813186e3fe96bbe7023808a0981b4e2b6135a76faac"
+    private const val PASSWORD_T2 =
+        "31c4daf4cf480169ccea1cb7d4a209295865a9d2b788510301694db229b87807469ea0d41b4d4b9173c2151da7294aeebfc9738df154bbdf11a4e117bb5dff6a3af8ce5ce333e681c1f29a44038f27567d58992eb81283e080778ac77db1400fdf49b7cf7e26be2e5af4da7830cc3be4"
 
     private val random = SecureRandom()
 
@@ -70,6 +83,177 @@ internal object KugouProtocol {
 
     private fun sortedParams(params: Map<String, String>): String =
         params.keys.sorted().joinToString("") { key -> "$key=${params.getValue(key)}" }
+
+    internal fun isValidMainlandMobile(mobile: String): Boolean = Regex("^1\\d{10}$").matches(mobile)
+
+    internal fun maskedMobile(mobile: String): String {
+        require(isValidMainlandMobile(mobile)) { "invalid mobile" }
+        return mobile.take(2) + "*****" + mobile.drop(10).take(1)
+    }
+
+    internal fun randomAesKey(): String = randomString(16, uppercase = false)
+
+    /**
+     * 桌面 CryptoJS 的 AES-CBC-PKCS7 hex 输出（登录链路使用 hex，不是设备注册的 Base64）。
+     * 未提供 iv 时按桌面 cryptoAesEncrypt 约定：key = md5(tempKey)，iv = key 后 16 位。
+     */
+    internal fun aesCbcEncryptHex(plaintext: String, key: String, iv: String? = null): String {
+        val (realKey, realIv) = if (iv != null) {
+            key to iv
+        } else {
+            val material = md5Hex(key)
+            material to material.substring(16)
+        }
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(realKey.toByteArray(Charsets.UTF_8), "AES"),
+            IvParameterSpec(realIv.toByteArray(Charsets.UTF_8)),
+        )
+        return cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun aesCbcDecryptHex(hex: String, key: String, iv: String? = null): String {
+        val (realKey, realIv) = if (iv != null) {
+            key to iv
+        } else {
+            val material = md5Hex(key)
+            material to material.substring(16)
+        }
+        val bytes = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            SecretKeySpec(realKey.toByteArray(Charsets.UTF_8), "AES"),
+            IvParameterSpec(realIv.toByteArray(Charsets.UTF_8)),
+        )
+        return cipher.doFinal(bytes).toString(Charsets.UTF_8)
+    }
+
+    internal fun signParamsKey(data: String): String =
+        md5Hex(APP_ID + ANDROID_SALT + CLIENT_VER + data)
+
+    internal fun loginRandomT1(nowMs: Long, existingT1: String = ""): String =
+        aesCbcEncryptHex("${existingT1.ifBlank { "" }}|$nowMs", LOGIN_T1_KEY, LOGIN_T1_IV)
+
+    internal fun loginRandomT2(device: KugouDevice, nowMs: Long): String =
+        aesCbcEncryptHex(
+            "${device.guid}|$LOGIN_DEVICE_MID|${device.mac}|${device.dev}|$nowMs",
+            LOGIN_T2_KEY,
+            LOGIN_T2_IV,
+        )
+
+    internal fun loginPk(nowMs: Long, aesKey: String, uppercase: Boolean): String {
+        val hex = rsaRawHex("""{"clienttime_ms":$nowMs,"key":"${jsonEscape(aesKey)}"}""")
+        return if (uppercase) hex.uppercase() else hex
+    }
+
+    internal fun sendSmsCodeBody(mobile: String): JSONObject = JSONObject().apply {
+        put("businessid", 5)
+        put("mobile", mobile)
+        put("plat", 3)
+    }
+
+    internal fun smsLoginBody(
+        device: KugouDevice,
+        mobile: String,
+        code: String,
+        nowMs: Long,
+        aesKey: String = randomAesKey(),
+    ): EncryptedLoginPayload {
+        val encrypted = aesCbcEncryptHex(
+            jsonObjectString("mobile" to mobile, "code" to code),
+            aesKey,
+        )
+        val body = JSONObject().apply {
+            put("plat", 1)
+            put("support_multi", 1)
+            put("t1", loginRandomT1(nowMs))
+            put("t2", loginRandomT2(device, nowMs))
+            put("clienttime_ms", nowMs)
+            put("mobile", maskedMobile(mobile))
+            put("key", signParamsKey(nowMs.toString()))
+            put("pk", loginPk(nowMs, aesKey, uppercase = true))
+            put("params", encrypted)
+            put("dfid", device.dfid.ifBlank { "-" })
+            put("dev", device.dev)
+            put("gitversion", "5f0b7c4")
+        }
+        return EncryptedLoginPayload(body, aesKey)
+    }
+
+    internal fun passwordLoginBody(
+        device: KugouDevice,
+        username: String,
+        password: String,
+        nowMs: Long,
+        aesKey: String = randomAesKey(),
+    ): EncryptedLoginPayload {
+        val encrypted = aesCbcEncryptHex(
+            jsonObjectString(
+                "pwd" to password,
+                "code" to "",
+                "clienttime_ms" to nowMs,
+            ),
+            aesKey,
+        )
+        val body = JSONObject().apply {
+            put("plat", 1)
+            put("support_multi", 1)
+            put("clienttime_ms", nowMs)
+            put("t1", PASSWORD_T1)
+            put("t2", PASSWORD_T2)
+            put("t3", LOGIN_T3)
+            put("dev", device.dev)
+            put("username", username)
+            put("params", encrypted)
+            put("pk", loginPk(nowMs, aesKey, uppercase = true))
+        }
+        return EncryptedLoginPayload(body, aesKey)
+    }
+
+    internal fun tokenLoginBody(
+        device: KugouDevice,
+        token: String,
+        userId: Long,
+        nowMs: Long,
+        aesKey: String = randomAesKey(),
+    ): EncryptedLoginPayload {
+        val p3 = aesCbcEncryptHex(
+            jsonObjectString(
+                "clienttime" to (nowMs / 1000L),
+                "token" to token,
+            ),
+            LOGIN_TOKEN_KEY,
+            LOGIN_TOKEN_IV,
+        )
+        val body = JSONObject().apply {
+            put("dfid", device.dfid.ifBlank { "-" })
+            put("p3", p3)
+            put("plat", 1)
+            put("t1", loginRandomT1(nowMs))
+            put("t2", loginRandomT2(device, nowMs))
+            put("t3", LOGIN_T3)
+            put("pk", loginPk(nowMs, aesKey, uppercase = false))
+            put("params", aesCbcEncryptHex("{}", aesKey))
+            put("userid", userId)
+            put("clienttime_ms", nowMs)
+            put("dev", device.dev)
+        }
+        return EncryptedLoginPayload(body, aesKey)
+    }
+
+    private fun jsonObjectString(vararg pairs: Pair<String, Any?>): String =
+        pairs.joinToString(prefix = "{", postfix = "}", separator = ",") { (key, value) ->
+            JSONObject.quote(key) + ":" + jsonValue(value)
+        }
+
+    private fun jsonValue(value: Any?): String = when (value) {
+        null -> "null"
+        is Number, is Boolean -> value.toString()
+        else -> JSONObject.quote(value.toString())
+    }
 
     fun defaultParams(
         device: KugouDevice,
@@ -290,4 +474,9 @@ data class DeviceRegistrationPayload(
     val aesKey: String,
     val encryptedBody: String,
     val rsa: String,
+)
+
+data class EncryptedLoginPayload(
+    val body: org.json.JSONObject,
+    val aesKey: String,
 )
