@@ -410,6 +410,102 @@ class KugouClient(
         parseLoginSession(JSONObject(response.body), payload.aesKey)
     }
 
+    /**
+     * 获取服务器时间（毫秒）用于每日权益日期边界。这个接口需要登录会话；不能以设备本地
+     * 日期替代，调用方在失败时应阻止领取/升级而不是猜测日期。
+     */
+    suspend fun serverNowMs(device: KugouDevice, session: KugouSession): Long = withContext(Dispatchers.IO) {
+        val nowMs = System.currentTimeMillis()
+        val body = JSONObject().apply {
+            put("token", session.token)
+            put("userid", session.userId)
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v1/server_now",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = nowMs,
+            extraHeaders = mapOf("x-router" to "usercenter.kugou.com"),
+            extraParams = mapOf("plat" to "3"),
+        )
+        val root = JSONObject(response.body)
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        VipProtocol.parseServerNowMs(root)
+            ?: throw KugouException("无法获取服务器时间，请稍后重试")
+    }
+
+    suspend fun vipMonthRecord(device: KugouDevice, session: KugouSession): Set<String> =
+        withContext(Dispatchers.IO) {
+            val root = getAndroidJson(
+                baseUrl = "https://gateway.kugou.com",
+                path = "/youth/v1/activity/get_month_vip_record",
+                query = mapOf("latest_limit" to "100"),
+                device = device,
+                session = session,
+            )
+            if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+            // 桌面 Profile.vue 对月记录只读取 data.list，不强制检查 status；只在明确非成功时失败。
+            if (root.has("status") && root.optInt("status", 0) != 1) {
+                throw KugouException(loginErrorMessage(root, "每日权益记录加载失败，请稍后重试"))
+            }
+            VipProtocol.parseMonthRecord(root)
+        }
+
+    suspend fun vipDetail(device: KugouDevice, session: KugouSession): List<VipSubscription> =
+        withContext(Dispatchers.IO) {
+            val root = getAndroidJson(
+                baseUrl = "https://kugouvip.kugou.com",
+                path = "/v1/get_union_vip",
+                query = mapOf("busi_type" to "concept"),
+                device = device,
+                session = session,
+            )
+            ensureVipApiSuccess(root, "会员权益详情加载失败，请稍后重试")
+            VipProtocol.parseVipDetail(root)
+        }
+
+    /** 领取每日畅听会员；receive_day 必须来自服务器时间换算的北京时间日期。 */
+    suspend fun claimDailyVip(
+        device: KugouDevice,
+        session: KugouSession,
+        receiveDay: String,
+    ): VipActionResult = withContext(Dispatchers.IO) {
+        val root = postAndroidEmptyForm(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/youth/v1/recharge/receive_vip_listen_song",
+            query = mapOf(
+                "source_id" to "90139",
+                "receive_day" to receiveDay,
+            ),
+            device = device,
+            session = session,
+            contentType = "application/x-www-form-urlencoded",
+        )
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        VipProtocol.parseActionResult(root, upgrade = false)
+    }
+
+    /** 升级每日概念会员；上游返回 status=1 或 error_code=297002 都视为已升级/生效。 */
+    suspend fun upgradeToConceptVip(
+        device: KugouDevice,
+        session: KugouSession,
+    ): VipActionResult = withContext(Dispatchers.IO) {
+        val root = postAndroidEmptyForm(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/youth/v1/listen_song/upgrade_vip_reward",
+            query = mapOf(
+                "kugouid" to session.userId.toString(),
+                "ad_type" to "1",
+            ),
+            device = device,
+            session = session,
+        )
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        VipProtocol.parseActionResult(root, upgrade = true)
+    }
+
     suspend fun registerDevice(device: KugouDevice, session: KugouSession? = null): String =
         withContext(Dispatchers.IO) {
             val now = nowSeconds()
@@ -931,10 +1027,12 @@ class KugouClient(
         session: KugouSession?,
         nowMs: Long,
         extraHeaders: Map<String, String> = emptyMap(),
+        extraParams: Map<String, String> = emptyMap(),
     ): TextResponse {
         val nowSeconds = nowMs / 1000L
         val bodyText = body.toString()
         val params = KugouProtocol.defaultParams(device, session, nowSeconds).apply {
+            extraParams.forEach { (key, value) -> put(key, value) }
             put("signature", KugouProtocol.signatureAndroid(this, bodyText))
         }
         val builder = Request.Builder()
@@ -945,6 +1043,56 @@ class KugouClient(
         protocolHeaders(device, nowSeconds).forEach { (key, value) -> builder.header(key, value) }
         extraHeaders.forEach { (key, value) -> builder.header(key, value) }
         return executeTextWithHeaders(builder.build())
+    }
+
+    /** Android 签名的 GET：桌面 useAxios(encryptType:'android', method:'GET') 与 params 合并规则。 */
+    private fun getAndroidJson(
+        baseUrl: String,
+        path: String,
+        query: Map<String, String>,
+        device: KugouDevice,
+        session: KugouSession?,
+        nowMs: Long = System.currentTimeMillis(),
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): JSONObject {
+        val nowSeconds = nowMs / 1000L
+        val params = KugouProtocol.defaultParams(device, session, nowSeconds).apply {
+            query.forEach { (key, value) -> put(key, value) }
+            put("signature", KugouProtocol.signatureAndroid(this, ""))
+        }
+        val builder = Request.Builder()
+            .url(buildUrl(baseUrl.trimEnd('/') + path, params))
+            .header("Accept", "application/json,text/plain,*/*")
+            .get()
+        protocolHeaders(device, nowSeconds).forEach { (key, value) -> builder.header(key, value) }
+        extraHeaders.forEach { (key, value) -> builder.header(key, value) }
+        return JSONObject(executeText(builder.build()))
+    }
+
+    /** Android 签名的空请求体 POST：用于领取/升级 VIP 等以 query 传参的接口。 */
+    private fun postAndroidEmptyForm(
+        baseUrl: String,
+        path: String,
+        query: Map<String, String>,
+        device: KugouDevice,
+        session: KugouSession?,
+        nowMs: Long = System.currentTimeMillis(),
+        contentType: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): JSONObject {
+        val nowSeconds = nowMs / 1000L
+        val params = KugouProtocol.defaultParams(device, session, nowSeconds).apply {
+            query.forEach { (key, value) -> put(key, value) }
+            put("signature", KugouProtocol.signatureAndroid(this, ""))
+        }
+        val builder = Request.Builder()
+            .url(buildUrl(baseUrl.trimEnd('/') + path, params))
+            .header("Accept", "application/json,text/plain,*/*")
+            .post("".toRequestBody(contentType?.toMediaType()))
+        if (contentType != null) builder.header("Content-Type", contentType)
+        protocolHeaders(device, nowSeconds).forEach { (key, value) -> builder.header(key, value) }
+        extraHeaders.forEach { (key, value) -> builder.header(key, value) }
+        return JSONObject(executeText(builder.build()))
     }
 
     private fun protocolHeaders(device: KugouDevice, nowSeconds: Long): Map<String, String> = mapOf(
@@ -966,6 +1114,13 @@ class KugouClient(
         35104 -> "这首歌需要会员或购买权益，当前账号暂时无法播放"
         31863 -> "当前账号暂时无法播放所请求的音质，可能需要会员或购买权益"
         else -> fallback
+    }
+
+    private fun ensureVipApiSuccess(root: JSONObject, fallback: String) {
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        if (root.optInt("status", 0) != 1) {
+            throw KugouException(loginErrorMessage(root, fallback))
+        }
     }
 
     private fun qualityDisplayName(quality: String): String = when (quality) {

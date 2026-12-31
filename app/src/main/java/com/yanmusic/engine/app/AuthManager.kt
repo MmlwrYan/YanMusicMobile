@@ -58,6 +58,7 @@ data class AuthUiState(
     val session: KugouSession? = null,
     val qr: QrLoginUiState = QrLoginUiState(),
     val loginForm: LoginFormUiState = LoginFormUiState(),
+    val vip: VipUiState = VipUiState(),
     val profileLoading: Boolean = false,
     val profileError: String? = null,
 )
@@ -91,6 +92,7 @@ class AuthManager(context: Context) {
     private var smsCodeJob: Job? = null
     private var smsCountdownJob: Job? = null
     private var profileJob: Job? = null
+    private var vipJob: Job? = null
     private var qrGeneration = 0L
     private var loginGeneration = 0L
     private var pendingLoginRetry: (suspend () -> KugouSession)? = null
@@ -398,6 +400,8 @@ class AuthManager(context: Context) {
 
     fun refreshProfile() {
         val session = _state.value.session ?: return
+        // 用户资料刷新同时刷新每日权益；两者互不阻塞，VIP 失败不会隐藏已有头像/昵称。
+        refreshVip()
         if (profileJob?.isActive == true) return
         profileJob = scope.launch {
             _state.update { it.copy(profileLoading = true, profileError = null) }
@@ -439,6 +443,224 @@ class AuthManager(context: Context) {
         }
     }
 
+    fun refreshVip() {
+        val session = _state.value.session
+        if (session == null) {
+            _state.update { it.copy(vip = VipUiState()) }
+            return
+        }
+        vipJob?.cancel()
+        _state.update {
+            it.copy(
+                vip = it.vip.copy(
+                    loading = true,
+                    claimLoading = false,
+                    upgradeLoading = false,
+                    error = null,
+                    message = null,
+                ),
+            )
+        }
+        vipJob = scope.launch {
+            try {
+                val device = ensureDeviceRegistered()
+                val snapshot = loadVipSnapshot(device, session)
+                _state.update { state ->
+                    state.copy(
+                        vip = state.vip.copy(
+                            tvip = snapshot.tvip,
+                            svip = snapshot.svip,
+                            today = snapshot.today,
+                            todayClaimed = snapshot.todayClaimed,
+                            loading = false,
+                            claimLoading = false,
+                            upgradeLoading = false,
+                            error = null,
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                invalidateSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        vip = it.vip.copy(
+                            loading = false,
+                            claimLoading = false,
+                            upgradeLoading = false,
+                            error = error.message ?: "每日权益加载失败，请稍后重试",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** 领取每日畅听会员。日期在点击时重新向服务器获取，避免跨天后使用旧日期。 */
+    fun claimDailyVip() {
+        val session = _state.value.session ?: return
+        val vip = _state.value.vip
+        if (vip.claimLoading || vip.upgradeLoading) return
+        if (vip.todayClaimed) {
+            _state.update { it.copy(vip = it.vip.copy(message = "今日畅听会员已领取", error = null)) }
+            return
+        }
+        vipJob?.cancel()
+        _state.update {
+            it.copy(
+                vip = it.vip.copy(
+                    loading = false,
+                    claimLoading = true,
+                    upgradeLoading = false,
+                    error = null,
+                    message = null,
+                ),
+            )
+        }
+        vipJob = scope.launch {
+            try {
+                val device = ensureDeviceRegistered()
+                val today = VipProtocol.formatShanghaiDate(client.serverNowMs(device, session))
+                val outcome = client.claimDailyVip(device, session, today)
+                val snapshot = runCatching { loadVipSnapshot(device, session) }.getOrNull()
+                _state.update { state ->
+                    val current = state.vip
+                    state.copy(
+                        vip = current.copy(
+                            today = snapshot?.today ?: today,
+                            tvip = snapshot?.tvip ?: current.tvip,
+                            svip = snapshot?.svip ?: current.svip,
+                            todayClaimed = snapshot?.todayClaimed ?: (outcome.success || current.todayClaimed),
+                            loading = false,
+                            claimLoading = false,
+                            upgradeLoading = false,
+                            error = if (outcome.success) {
+                                if (snapshot == null) "已领取，但权益状态刷新失败，请稍后刷新" else null
+                            } else {
+                                outcome.message ?: "领取未成功，请稍后重试"
+                            },
+                            message = if (outcome.success) "已领取今日畅听会员" else null,
+                        ),
+                    )
+                }
+                if (outcome.success) _messages.tryEmit("已领取今日畅听会员")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                invalidateSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        vip = it.vip.copy(
+                            loading = false,
+                            claimLoading = false,
+                            upgradeLoading = false,
+                            error = error.message ?: "领取失败，请稍后重试",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 在今日畅听会员已领取/生效后升级概念会员。上游 status=1 或 error_code=297002 都算成功；
+     * 没有先领取畅听、或已有概念权益时不会发请求。
+     */
+    fun upgradeToConceptVip() {
+        val session = _state.value.session ?: return
+        val vip = _state.value.vip
+        if (vip.upgradeLoading || vip.claimLoading) return
+        if (vip.svip?.active == true) {
+            _state.update { it.copy(vip = it.vip.copy(message = "概念会员已生效", error = null)) }
+            return
+        }
+        if (!vip.todayClaimed) {
+            _state.update { it.copy(vip = it.vip.copy(error = "请先领取今日畅听会员")) }
+            return
+        }
+        vipJob?.cancel()
+        _state.update {
+            it.copy(
+                vip = it.vip.copy(
+                    loading = false,
+                    claimLoading = false,
+                    upgradeLoading = true,
+                    error = null,
+                    message = null,
+                ),
+            )
+        }
+        vipJob = scope.launch {
+            try {
+                val device = ensureDeviceRegistered()
+                val outcome = client.upgradeToConceptVip(device, session)
+                val snapshot = runCatching { loadVipSnapshot(device, session) }.getOrNull()
+                _state.update { state ->
+                    val current = state.vip
+                    val svip = snapshot?.svip ?: if (outcome.success) {
+                        VipSubscription(productType = "svip", active = true)
+                    } else {
+                        current.svip
+                    }
+                    state.copy(
+                        vip = current.copy(
+                            svip = svip,
+                            today = snapshot?.today ?: current.today,
+                            todayClaimed = snapshot?.todayClaimed ?: current.todayClaimed,
+                            loading = false,
+                            claimLoading = false,
+                            upgradeLoading = false,
+                            error = if (outcome.success) {
+                                if (snapshot == null) "已升级，但权益状态刷新失败，请稍后刷新" else null
+                            } else {
+                                outcome.message ?: "升级未成功，请稍后重试"
+                            },
+                            message = if (outcome.success) {
+                                if (outcome.alreadyActive) "概念会员今日已升级/已生效" else "已升级概念会员"
+                            } else {
+                                null
+                            },
+                        ),
+                    )
+                }
+                if (outcome.success) _messages.tryEmit("已升级概念会员")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                invalidateSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        vip = it.vip.copy(
+                            loading = false,
+                            claimLoading = false,
+                            upgradeLoading = false,
+                            error = error.message ?: "升级失败，请稍后重试",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun loadVipSnapshot(
+        device: KugouDevice,
+        session: KugouSession,
+    ): VipSnapshot {
+        val today = VipProtocol.formatShanghaiDate(client.serverNowMs(device, session))
+        val claimedDays = client.vipMonthRecord(device, session)
+        val subscriptions = client.vipDetail(device, session)
+        return VipSnapshot(
+            today = today,
+            todayClaimed = today in claimedDays,
+            tvip = subscriptions.firstOrNull { it.productType == "tvip" && it.active },
+            svip = subscriptions.firstOrNull { it.productType == "svip" && it.active },
+        )
+    }
+
     fun logout() {
         qrGeneration++
         loginGeneration++
@@ -447,11 +669,13 @@ class AuthManager(context: Context) {
         smsCodeJob?.cancel()
         smsCountdownJob?.cancel()
         profileJob?.cancel()
+        vipJob?.cancel()
         qrJob = null
         loginJob = null
         smsCodeJob = null
         smsCountdownJob = null
         profileJob = null
+        vipJob = null
         pendingLoginRetry = null
         verificationRetryEventId = null
         if (_state.value.session == null) {
@@ -459,6 +683,7 @@ class AuthManager(context: Context) {
                 it.copy(
                     qr = QrLoginUiState(),
                     loginForm = LoginFormUiState(),
+                    vip = VipUiState(),
                     profileError = null,
                     profileLoading = false,
                 )
@@ -486,6 +711,8 @@ class AuthManager(context: Context) {
     }
 
     private fun invalidateSession(message: String) {
+        vipJob?.cancel()
+        vipJob = null
         if (_state.value.session != null) {
             store.clearSession()
             _state.value = AuthUiState(profileError = message)
