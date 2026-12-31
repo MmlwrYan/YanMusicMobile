@@ -17,6 +17,12 @@ interface StateBackend {
         globalAccent: Boolean,
     ) {}
     suspend fun saveFonts(globalFont: String, lyricFont: String) {}
+    suspend fun saveLyricDisplay(
+        showTranslation: Boolean,
+        fontScale: Float,
+        fontWeightIndex: Int,
+        backgroundBlur: Boolean,
+    ) {}
     suspend fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int?)
     suspend fun savePosition(positionMs: Long)
     suspend fun saveTheme(darkTheme: Boolean)
@@ -169,6 +175,13 @@ class StateRepository(context: Context) : StateBackend {
     override suspend fun saveFonts(globalFont: String, lyricFont: String) =
         settings.saveFonts(globalFont, lyricFont)
 
+    override suspend fun saveLyricDisplay(
+        showTranslation: Boolean,
+        fontScale: Float,
+        fontWeightIndex: Int,
+        backgroundBlur: Boolean,
+    ) = settings.saveLyricDisplay(showTranslation, fontScale, fontWeightIndex, backgroundBlur)
+
     override suspend fun saveQuality(quality: AudioQuality) = settings.saveQuality(quality)
 
     private suspend fun loadRoom(settingsSnapshot: StoredSettings): StoredState {
@@ -219,6 +232,10 @@ class StateRepository(context: Context) : StateBackend {
             globalAccent = settingsSnapshot.globalAccent,
             globalFont = settingsSnapshot.globalFont,
             lyricFont = settingsSnapshot.lyricFont,
+            showLyricTranslation = settingsSnapshot.showLyricTranslation,
+            lyricFontScale = settingsSnapshot.lyricFontScale,
+            lyricFontWeightIndex = settingsSnapshot.lyricFontWeightIndex,
+            lyricPageBackgroundBlur = settingsSnapshot.lyricPageBackgroundBlur,
             forcedNextIndex = forcedNextIndex,
         )
     }

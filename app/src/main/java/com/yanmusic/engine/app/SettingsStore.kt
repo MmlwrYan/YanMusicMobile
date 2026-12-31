@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -47,6 +48,10 @@ data class StoredSettings(
     val globalAccent: Boolean = true,
     val globalFont: String = "system-ui",
     val lyricFont: String = AppFont.FOLLOW,
+    val showLyricTranslation: Boolean = false,
+    val lyricFontScale: Float = LyricDisplaySettings.DEFAULT_SCALE,
+    val lyricFontWeightIndex: Int = LyricDisplaySettings.DEFAULT_WEIGHT_INDEX,
+    val lyricPageBackgroundBlur: Boolean = false,
 )
 
 /** 主题、音质等小型偏好用 DataStore；曲目表和播放状态在 Room。 */
@@ -79,6 +84,14 @@ class SettingsStore(context: Context) {
             globalAccent = prefs[KEY_GLOBAL_ACCENT] ?: true,
             globalFont = AppFont.normalizeGlobal(prefs[KEY_GLOBAL_FONT]),
             lyricFont = AppFont.normalizeLyric(prefs[KEY_LYRIC_FONT]),
+            showLyricTranslation = prefs[KEY_SHOW_LYRIC_TRANSLATION] ?: false,
+            lyricFontScale = LyricDisplaySettings.normalizeScale(
+                prefs[KEY_LYRIC_FONT_SCALE] ?: LyricDisplaySettings.DEFAULT_SCALE,
+            ),
+            lyricFontWeightIndex = LyricDisplaySettings.normalizeWeightIndex(
+                prefs[KEY_LYRIC_FONT_WEIGHT] ?: LyricDisplaySettings.DEFAULT_WEIGHT_INDEX,
+            ),
+            lyricPageBackgroundBlur = prefs[KEY_LYRIC_BLUR_BG] ?: false,
         )
     }
 
@@ -137,6 +150,21 @@ class SettingsStore(context: Context) {
         }
     }
 
+    suspend fun saveLyricDisplay(
+        showTranslation: Boolean,
+        fontScale: Float,
+        fontWeightIndex: Int,
+        backgroundBlur: Boolean,
+    ) {
+        store.edit {
+            it[KEY_SHOW_LYRIC_TRANSLATION] = showTranslation
+            it[KEY_LYRIC_FONT_SCALE] = LyricDisplaySettings.normalizeScale(fontScale)
+            it[KEY_LYRIC_FONT_WEIGHT] = LyricDisplaySettings.normalizeWeightIndex(fontWeightIndex)
+            it[KEY_LYRIC_BLUR_BG] = backgroundBlur
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
     suspend fun migrateLegacy(quality: AudioQuality, darkTheme: Boolean) {
         store.edit {
             it[KEY_QUALITY] = quality.name
@@ -158,6 +186,10 @@ class SettingsStore(context: Context) {
         private val KEY_GLOBAL_ACCENT = booleanPreferencesKey("global_accent")
         private val KEY_GLOBAL_FONT = stringPreferencesKey("global_font")
         private val KEY_LYRIC_FONT = stringPreferencesKey("lyric_font")
+        private val KEY_SHOW_LYRIC_TRANSLATION = booleanPreferencesKey("show_lyric_translation")
+        private val KEY_LYRIC_FONT_SCALE = floatPreferencesKey("lyric_font_scale")
+        private val KEY_LYRIC_FONT_WEIGHT = intPreferencesKey("lyric_font_weight")
+        private val KEY_LYRIC_BLUR_BG = booleanPreferencesKey("lyric_page_background_blur")
         private val KEY_SCHEMA_VERSION = intPreferencesKey("schema_version")
         private val settingsCorrupted = AtomicBoolean(false)
 

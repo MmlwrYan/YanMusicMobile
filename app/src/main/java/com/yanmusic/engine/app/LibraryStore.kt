@@ -29,6 +29,10 @@ data class StoredState(
     val globalAccent: Boolean = true,
     val globalFont: String = "system-ui",
     val lyricFont: String = AppFont.FOLLOW,
+    val showLyricTranslation: Boolean = false,
+    val lyricFontScale: Float = LyricDisplaySettings.DEFAULT_SCALE,
+    val lyricFontWeightIndex: Int = LyricDisplaySettings.DEFAULT_WEIGHT_INDEX,
+    val lyricPageBackgroundBlur: Boolean = false,
     val forcedNextIndex: Int? = null,
     val warnings: List<String> = emptyList(),
 )
@@ -96,6 +100,15 @@ class LibraryStore(
 
     fun saveFonts(globalFont: String, lyricFont: String) {
         enqueue { repository.saveFonts(globalFont, lyricFont) }
+    }
+
+    fun saveLyricDisplay(
+        showTranslation: Boolean,
+        fontScale: Float,
+        fontWeightIndex: Int,
+        backgroundBlur: Boolean,
+    ) {
+        enqueue { repository.saveLyricDisplay(showTranslation, fontScale, fontWeightIndex, backgroundBlur) }
     }
 
     fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int? = null) {

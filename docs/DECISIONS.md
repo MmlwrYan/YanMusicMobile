@@ -1639,3 +1639,48 @@ with_res_tag）。Android 需识别来自云盘的 Track 并在取链时走该�
 - 仍未实现歌词字号/字重/颜色/背景模糊/律动/过滤，动效 token/减少动画，完整外观 token
   对照；本轮无字体文件打包、无字号缩放。
 - 未在 WSA 真机验证；不改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-029：歌词显示设置（翻译开关、字号/字重、封面模糊背景）（2026-12-31，实施中）
+
+### 背景
+
+桌面 `PageLyricSettingsSection.vue`/`lyric.ts` 提供页面歌词显示设置：翻译默认关闭
+（`wantTranslation=false`、`wantRomanization=false`），字号默认 100%（`fontScale=1`，
+范围 0.7–1.4），字重默认 W900（`fontWeightIndex=8`，0–8 对应 W100–W900），封面模糊背景
+默认关闭（`lyricPageBackgroundBlur=false`，关闭时使用主题色背景）。Android 此前始终显示
+翻译行、歌词样式固定、播放页总是加载并模糊封面作为背景，没有这些设置。
+
+### 决定
+
+1. 新增 `LyricDisplaySettings`：`normalizeScale` 非有限值→1.0、clamp 0.7–1.4 并按 0.1
+   步进四舍五入；`normalizeWeightIndex` clamp 0–8；`weightValue`/`weightLabel`（W100–W900）、
+   `scaleLabel`（如 100%）、`stepScale`/`stepWeight`、`fontWeight`（Compose FontWeight）。
+2. `SettingsStore` 新增 `show_lyric_translation`（默认 false）、`lyric_font_scale`（1.0）、
+   `lyric_font_weight`（8）、`lyric_page_background_blur`（false），读取时归一化；
+   `saveLyricDisplay(showTranslation, fontScale, fontWeightIndex, backgroundBlur)` 一次保存。
+   `StoredSettings`/`StoredState`/`StateBackend.saveLyricDisplay`（默认空实现）/
+   `LibraryStore.saveLyricDisplay`/`StateRepository.saveLyricDisplay`/`loadRoom` 贯通，
+   旧数据得到默认值。这与桌面默认值一致：翻译默认关闭，封面模糊默认关闭。
+3. `PlaybackManager` 新增四个 StateFlow 与
+   `setShowLyricTranslation`/`setLyricFontScale`/`setLyricFontWeightIndex`/
+   `setLyricPageBackgroundBlur`（归一化后更新并持久化）。
+4. `ImmersiveBackdrop` 新增 `coverBlur: Boolean = true`：关闭时不在 produceState 中预取/加载
+   封面、不绘制模糊封面图，仅保留主题色渐变/光晕；播放页传入设置值。**关闭时不再加载
+   封面图**，以减少不必要的请求与模糊绘制。
+5. `PlayerScreen`：歌词正文与翻译的字号/行高按 `fontScale` 缩放，正文统一使用所选字重
+   （活动行仍以完全不透明和位置强调，非活动行用 alpha）；翻译行仅在开关打开且存在翻译时
+   显示；`hasTranslations` 也受开关控制，因此关闭时不再为翻译行预留可视行数。宽屏与紧凑
+   布局共用同一套参数。
+6. 新增 `LyricDisplayDialog`（“我的→播放与外观→歌词显示”）：实时预览、翻译开关、字号
+   −/+（边界置灰，70%–140%）、字重 −/+（W100–W900）、封面模糊开关；说明文字明确列出
+   未实现的桌面项，不提供假开关。Me 行副标题显示当前四项状态。
+
+### 结果与限制
+
+- 这四个设置均真实影响页面歌词渲染/背景并持久化；翻译默认由“总是显示”变为“默认关闭”，
+  与桌面一致，属于有意的行为变更。
+- **未实现**：歌词已播/未播颜色与自定义颜色、背景律动、歌词过滤、音译/音译显示、写真
+  背景透明度、歌词自动收起/轮播/文字偏移、动效 token/减少动画、桌面歌词窗口（平台不适用）。
+- 封面模糊使用 Compose `blur`，关闭时完全不加载封面；WSA/低端设备的模糊性能未验证。
+- **未在 WSA 真机验证**（WSA 窗口仍被外部占用）；歌词在宽屏/紧凑布局下的字号/字重/关闭
+  翻译后的排版未做目视检查；本轮只做单测与构建验证。不改变版本号，v0.7.0 发布物保持不变。

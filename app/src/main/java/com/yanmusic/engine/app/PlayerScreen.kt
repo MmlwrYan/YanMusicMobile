@@ -64,6 +64,10 @@ fun PlayerScreen(
     val globalFont by manager.globalFont.collectAsState()
     val lyricFont by manager.lyricFont.collectAsState()
     val lyricFontFamily = AppFont.resolveLyricFont(globalFont, lyricFont)
+    val showLyricTranslation by manager.showLyricTranslation.collectAsState()
+    val lyricFontScale by manager.lyricFontScale.collectAsState()
+    val lyricFontWeightIndex by manager.lyricFontWeightIndex.collectAsState()
+    val lyricPageBackgroundBlur by manager.lyricPageBackgroundBlur.collectAsState()
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     val favorite = library.favorites.any { it.id == current.id }
     BackHandler(enabled = queueOpen) { queueOpen = false }
@@ -79,6 +83,7 @@ fun PlayerScreen(
             coverUrl = current.coverUrl,
             accent = accent,
             modifier = Modifier.matchParentSize(),
+            coverBlur = lyricPageBackgroundBlur,
         )
         Column(
             modifier = Modifier
@@ -99,6 +104,9 @@ fun PlayerScreen(
                     current = current,
                     accent = accent,
                     lyricFontFamily = lyricFontFamily,
+                    showLyricTranslation = showLyricTranslation,
+                    lyricFontScale = lyricFontScale,
+                    lyricFontWeightIndex = lyricFontWeightIndex,
                     onRetryLyrics = { manager.retryLyrics() },
                     onRetryPlayback = { manager.retryCurrent() },
                     modifier = Modifier.weight(1f),
@@ -109,6 +117,9 @@ fun PlayerScreen(
                     current = current,
                     accent = accent,
                     lyricFontFamily = lyricFontFamily,
+                    showLyricTranslation = showLyricTranslation,
+                    lyricFontScale = lyricFontScale,
+                    lyricFontWeightIndex = lyricFontWeightIndex,
                     compactCoverMax = compactCoverMax,
                     onRetryLyrics = { manager.retryLyrics() },
                     onRetryPlayback = { manager.retryCurrent() },
@@ -222,6 +233,9 @@ private fun WidePlayerBody(
     current: Track,
     accent: Color,
     lyricFontFamily: FontFamily,
+    showLyricTranslation: Boolean,
+    lyricFontScale: Float,
+    lyricFontWeightIndex: Int,
     onRetryLyrics: () -> Unit,
     onRetryPlayback: () -> Unit,
     modifier: Modifier = Modifier,
@@ -293,6 +307,9 @@ private fun WidePlayerBody(
             current = current,
             maxLines = 9,
             fontFamily = lyricFontFamily,
+            showTranslation = showLyricTranslation,
+            fontScale = lyricFontScale,
+            fontWeightIndex = lyricFontWeightIndex,
             onRetryLyrics = onRetryLyrics,
             modifier = Modifier.weight(0.60f).fillMaxHeight(),
         )
@@ -305,6 +322,9 @@ private fun CompactPlayerBody(
     current: Track,
     accent: Color,
     lyricFontFamily: FontFamily,
+    showLyricTranslation: Boolean,
+    lyricFontScale: Float,
+    lyricFontWeightIndex: Int,
     compactCoverMax: androidx.compose.ui.unit.Dp,
     onRetryLyrics: () -> Unit,
     onRetryPlayback: () -> Unit,
@@ -369,6 +389,9 @@ private fun CompactPlayerBody(
             current = current,
             maxLines = 5,
             fontFamily = lyricFontFamily,
+            showTranslation = showLyricTranslation,
+            fontScale = lyricFontScale,
+            fontWeightIndex = lyricFontWeightIndex,
             onRetryLyrics = onRetryLyrics,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -493,12 +516,22 @@ private fun LyricPanel(
     current: Track,
     maxLines: Int,
     fontFamily: FontFamily,
+    showTranslation: Boolean,
+    fontScale: Float,
+    fontWeightIndex: Int,
     onRetryLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (state.lyrics.isNotEmpty()) {
-            LyricWindow(state = state, maxLines = maxLines, fontFamily = fontFamily)
+            LyricWindow(
+                state = state,
+                maxLines = maxLines,
+                fontFamily = fontFamily,
+                showTranslation = showTranslation,
+                fontScale = fontScale,
+                fontWeightIndex = fontWeightIndex,
+            )
         } else {
             when (state.lyricState) {
                 LyricLoadState.IDLE, LyricLoadState.LOADING -> LyricStatus(
@@ -543,10 +576,19 @@ private fun LyricPanel(
  * 高亮索引只读 [PlayerSnapshot.lyricIndex]（由 tick/seek 基于播放位置计算），这里不请求网络。
  */
 @Composable
-private fun LyricWindow(state: PlayerSnapshot, maxLines: Int, fontFamily: FontFamily) {
+private fun LyricWindow(
+    state: PlayerSnapshot,
+    maxLines: Int,
+    fontFamily: FontFamily,
+    showTranslation: Boolean,
+    fontScale: Float,
+    fontWeightIndex: Int,
+) {
     val lines = state.lyrics
     val roomy = maxLines > 5
-    val hasTranslations = lines.any { it.translation.isNotBlank() }
+    val scale = LyricDisplaySettings.normalizeScale(fontScale)
+    val lyricWeight = LyricDisplaySettings.fontWeight(fontWeightIndex)
+    val hasTranslations = showTranslation && lines.any { it.translation.isNotBlank() }
     val visibleCount = if (hasTranslations) {
         if (roomy) 5 else 3
     } else {
@@ -583,26 +625,34 @@ private fun LyricWindow(state: PlayerSnapshot, maxLines: Int, fontFamily: FontFa
                         color = PlayerWhite.copy(alpha = alpha),
                         fontFamily = fontFamily,
                         fontSize = if (isActive) {
-                            if (roomy) 23.sp else 18.sp
+                            (if (roomy) 23f else 18f).times(scale).sp
                         } else {
-                            if (roomy) 16.sp else 13.5.sp
+                            (if (roomy) 16f else 13.5f).times(scale).sp
                         },
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        fontWeight = lyricWeight,
                         textAlign = TextAlign.Center,
-                        lineHeight = if (isActive) (if (roomy) 31.sp else 23.sp) else (if (roomy) 23.sp else 19.sp),
+                        lineHeight = (if (isActive) {
+                            if (roomy) 31f else 23f
+                        } else {
+                            if (roomy) 23f else 19f
+                        }).times(scale).sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (line.translation.isNotBlank()) {
+                if (showTranslation && line.translation.isNotBlank()) {
                     Text(
                         text = line.translation,
                         color = PlayerWhite.copy(alpha = if (isActive) 0.84f else alpha * 0.82f),
                         fontFamily = fontFamily,
-                        fontSize = if (isActive) (if (roomy) 14.sp else 12.5.sp) else (if (roomy) 12.sp else 11.sp),
+                        fontSize = (if (isActive) {
+                            if (roomy) 14f else 12.5f
+                        } else {
+                            if (roomy) 12f else 11f
+                        }).times(scale).sp,
                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                         textAlign = TextAlign.Center,
-                        lineHeight = if (roomy) 20.sp else 17.sp,
+                        lineHeight = (if (roomy) 20f else 17f).times(scale).sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 3.dp),

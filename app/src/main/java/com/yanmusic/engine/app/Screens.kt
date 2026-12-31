@@ -1075,6 +1075,11 @@ fun MeScreen(
     val globalFont by manager.globalFont.collectAsState()
     val lyricFont by manager.lyricFont.collectAsState()
     var showFontDialog by rememberSaveable { mutableStateOf(false) }
+    val showLyricTranslation by manager.showLyricTranslation.collectAsState()
+    val lyricFontScale by manager.lyricFontScale.collectAsState()
+    val lyricFontWeightIndex by manager.lyricFontWeightIndex.collectAsState()
+    val lyricPageBackgroundBlur by manager.lyricPageBackgroundBlur.collectAsState()
+    var showLyricDisplayDialog by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(session?.userId) {
         if (session != null) onRefreshProfile()
     }
@@ -1215,6 +1220,16 @@ fun MeScreen(
                 )
                 MeDivider()
                 MeActionRow(
+                    icon = Icons.Rounded.Lyrics,
+                    title = "歌词显示",
+                    subtitle = "翻译：${if (showLyricTranslation) "显示" else "隐藏"} · 字号 " +
+                        "${LyricDisplaySettings.scaleLabel(lyricFontScale)} · 字重 " +
+                        "${LyricDisplaySettings.weightLabel(lyricFontWeightIndex)} · 封面模糊：" +
+                        if (lyricPageBackgroundBlur) "开" else "关",
+                    onClick = { showLyricDisplayDialog = true },
+                )
+                MeDivider()
+                MeActionRow(
                     icon = Icons.Rounded.Info,
                     title = "诊断与导出",
                     subtitle = "查看脱敏事件、错误分类与重试次数，手动导出",
@@ -1346,6 +1361,9 @@ fun MeScreen(
     }
     if (showFontDialog) {
         FontSettingsDialog(manager = manager, onDismiss = { showFontDialog = false })
+    }
+    if (showLyricDisplayDialog) {
+        LyricDisplayDialog(manager = manager, onDismiss = { showLyricDisplayDialog = false })
     }
 }
 

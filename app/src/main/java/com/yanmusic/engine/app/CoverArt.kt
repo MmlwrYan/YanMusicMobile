@@ -200,12 +200,14 @@ fun ImmersiveBackdrop(
     coverUrl: String,
     accent: Color,
     modifier: Modifier = Modifier,
+    coverBlur: Boolean = true,
 ) {
-    val bitmap by produceState(
-        initialValue = CoverCache.peek(coverUrl),
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = if (coverBlur) CoverCache.peek(coverUrl) else null,
         key1 = coverUrl,
+        key2 = coverBlur,
     ) {
-        value = CoverCache.load(coverUrl)
+        value = if (coverBlur) CoverCache.load(coverUrl) else null
     }
     // 静态氛围光：避免在低端设备/ARM 翻译层上持续全屏重绘导致耗电与掉帧。
     val pulse = 1f
@@ -217,7 +219,7 @@ fun ImmersiveBackdrop(
         ),
     ) {
         val image = bitmap
-        if (image != null) {
+        if (image != null && coverBlur) {
             Image(
                 bitmap = image,
                 contentDescription = null,

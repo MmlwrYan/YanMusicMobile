@@ -89,6 +89,14 @@ class PlaybackManager(
     val globalFont: StateFlow<String> = _globalFont.asStateFlow()
     private val _lyricFont = MutableStateFlow(AppFont.FOLLOW)
     val lyricFont: StateFlow<String> = _lyricFont.asStateFlow()
+    private val _showLyricTranslation = MutableStateFlow(false)
+    val showLyricTranslation: StateFlow<Boolean> = _showLyricTranslation.asStateFlow()
+    private val _lyricFontScale = MutableStateFlow(LyricDisplaySettings.DEFAULT_SCALE)
+    val lyricFontScale: StateFlow<Float> = _lyricFontScale.asStateFlow()
+    private val _lyricFontWeightIndex = MutableStateFlow(LyricDisplaySettings.DEFAULT_WEIGHT_INDEX)
+    val lyricFontWeightIndex: StateFlow<Int> = _lyricFontWeightIndex.asStateFlow()
+    private val _lyricPageBackgroundBlur = MutableStateFlow(false)
+    val lyricPageBackgroundBlur: StateFlow<Boolean> = _lyricPageBackgroundBlur.asStateFlow()
 
     private var playJob: kotlinx.coroutines.Job? = null
     private var generation = 0L
@@ -173,6 +181,10 @@ class PlaybackManager(
         _globalAccent.value = stored.globalAccent
         _globalFont.value = stored.globalFont
         _lyricFont.value = stored.lyricFont
+        _showLyricTranslation.value = stored.showLyricTranslation
+        _lyricFontScale.value = stored.lyricFontScale
+        _lyricFontWeightIndex.value = stored.lyricFontWeightIndex
+        _lyricPageBackgroundBlur.value = stored.lyricPageBackgroundBlur
         networkAvailable = networkMonitor.isOnline()
         _state.value = _state.value.copy(networkAvailable = networkAvailable)
         diagnostics.record(
@@ -629,6 +641,41 @@ class PlaybackManager(
 
     private fun persistFonts() {
         store.saveFonts(_globalFont.value, _lyricFont.value)
+    }
+
+    fun setShowLyricTranslation(enabled: Boolean) {
+        if (_showLyricTranslation.value == enabled) return
+        _showLyricTranslation.value = enabled
+        persistLyricDisplay()
+    }
+
+    fun setLyricFontScale(scale: Float) {
+        val normalized = LyricDisplaySettings.normalizeScale(scale)
+        if (_lyricFontScale.value == normalized) return
+        _lyricFontScale.value = normalized
+        persistLyricDisplay()
+    }
+
+    fun setLyricFontWeightIndex(index: Int) {
+        val normalized = LyricDisplaySettings.normalizeWeightIndex(index)
+        if (_lyricFontWeightIndex.value == normalized) return
+        _lyricFontWeightIndex.value = normalized
+        persistLyricDisplay()
+    }
+
+    fun setLyricPageBackgroundBlur(enabled: Boolean) {
+        if (_lyricPageBackgroundBlur.value == enabled) return
+        _lyricPageBackgroundBlur.value = enabled
+        persistLyricDisplay()
+    }
+
+    private fun persistLyricDisplay() {
+        store.saveLyricDisplay(
+            showTranslation = _showLyricTranslation.value,
+            fontScale = _lyricFontScale.value,
+            fontWeightIndex = _lyricFontWeightIndex.value,
+            backgroundBlur = _lyricPageBackgroundBlur.value,
+        )
     }
 
     private fun isSystemDarkTheme(): Boolean =
