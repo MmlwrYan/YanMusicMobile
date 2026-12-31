@@ -120,7 +120,8 @@ class LyricCache(
                 JSONObject()
                     .put("t", line.timeMs)
                     .put("x", line.text.take(MAX_TEXT_CHARS))
-                    .put("tr", line.translation.take(MAX_TEXT_CHARS)),
+                    .put("tr", line.translation.take(MAX_TEXT_CHARS))
+                    .put("ro", line.romanized.take(MAX_TEXT_CHARS)),
             )
         }
         root.put("lines", array)
@@ -149,12 +150,18 @@ class LyricCache(
                     val item = array.optJSONObject(index) ?: return null
                     val text = item.optString("x")
                     val translation = item.optString("tr")
-                    if (text.length > MAX_TEXT_CHARS || translation.length > MAX_TEXT_CHARS) return null
+                    val romanized = item.optString("ro")
+                    if (text.length > MAX_TEXT_CHARS || translation.length > MAX_TEXT_CHARS ||
+                        romanized.length > MAX_TEXT_CHARS
+                    ) {
+                        return null
+                    }
                     add(
                         LyricLine(
                             timeMs = item.optLong("t", -1L).coerceAtLeast(0L),
                             text = text,
                             translation = translation,
+                            romanized = romanized,
                         ),
                     )
                 }
@@ -204,7 +211,7 @@ class LyricCache(
     }
 
     companion object {
-        private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
         private const val MAX_FILE_BYTES = 1_000_000L
         private const val MAX_LINES = 2_000
         private const val MAX_TEXT_CHARS = 2_000

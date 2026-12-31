@@ -38,14 +38,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.yanmusic.engine.ui.theme.YanTheme
 
 /**
- * 歌词显示设置：翻译开关、字号、字重、已播/未播字色、歌词过滤与封面模糊背景，语义对齐
- * 桌面 lyric store。仅提供在 Android 播放页中真实生效的项目；背景律动、音译与写真透明度
+ * 歌词显示设置：翻译/音译开关、字号、字重、已播/未播字色、歌词过滤与封面模糊背景，语义
+ * 对齐桌面 lyric store。仅提供在 Android 播放页中真实生效的项目；背景律动与写真透明度
  * 尚未实现，因此不在这里做假开关。
  */
 @Composable
 internal fun LyricDisplayDialog(manager: PlaybackManager, onDismiss: () -> Unit) {
     val palette = YanTheme.palette
     val showTranslation by manager.showLyricTranslation.collectAsState()
+    val showRomanization by manager.showLyricRomanization.collectAsState()
     val fontScale by manager.lyricFontScale.collectAsState()
     val fontWeightIndex by manager.lyricFontWeightIndex.collectAsState()
     val backgroundBlur by manager.lyricPageBackgroundBlur.collectAsState()
@@ -98,7 +99,7 @@ internal fun LyricDisplayDialog(manager: PlaybackManager, onDismiss: () -> Unit)
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "页面歌词的翻译、字号、字重、颜色、过滤与封面背景（与桌面端同语义）",
+                            text = "页面歌词的翻译、音译、字号、字重、颜色、过滤与封面背景（与桌面端同语义）",
                             color = palette.textSecondary,
                             fontSize = 11.5.sp,
                             modifier = Modifier.padding(top = 2.dp),
@@ -147,10 +148,20 @@ internal fun LyricDisplayDialog(manager: PlaybackManager, onDismiss: () -> Unit)
                         lineHeight = (20f * previewScale).sp,
                         modifier = Modifier.padding(top = 2.dp),
                     )
+                    if (showRomanization) {
+                        Text(
+                            text = "Romanization sample",
+                            color = playedColor.copy(alpha = 0.70f),
+                            fontSize = (12.5f * previewScale).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = (18f * previewScale).sp,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
                     if (showTranslation) {
                         Text(
                             text = "翻译行示例",
-                            color = playedColor.copy(alpha = 0.70f),
+                            color = playedColor.copy(alpha = if (showRomanization) 0.55f else 0.70f),
                             fontSize = (12.5f * previewScale).sp,
                             fontWeight = FontWeight.SemiBold,
                             lineHeight = (18f * previewScale).sp,
@@ -164,6 +175,12 @@ internal fun LyricDisplayDialog(manager: PlaybackManager, onDismiss: () -> Unit)
                     subtitle = "有翻译时在歌词页面中显示翻译行（默认关闭，与桌面端一致）",
                     checked = showTranslation,
                     onCheckedChange = { manager.setShowLyricTranslation(it) },
+                )
+                SwitchRow(
+                    title = "显示音译",
+                    subtitle = "有音译时在歌词页面中显示音译行（默认关闭，与桌面端一致）",
+                    checked = showRomanization,
+                    onCheckedChange = { manager.setShowLyricRomanization(it) },
                 )
                 DividerLine()
                 StepperRow(
@@ -339,7 +356,7 @@ internal fun LyricDisplayDialog(manager: PlaybackManager, onDismiss: () -> Unit)
                     onCheckedChange = { manager.setLyricPageBackgroundBlur(it) },
                 )
                 Text(
-                    text = "背景律动、音译与写真透明度等桌面项尚未在 Android 实现，" +
+                    text = "背景律动与写真透明度等桌面项尚未在 Android 实现，" +
                         "因此这里不提供对应开关；桌面歌词窗口也不适用于移动端。",
                     color = palette.textSecondary,
                     fontSize = 11.sp,

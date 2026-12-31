@@ -167,6 +167,21 @@ class SettingsLyricDisplayTest {
     }
 
     @Test
+    fun showLyricRomanizationDefaultsFalseAndPersists() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = SettingsStore(context)
+        try {
+            assertEquals(false, store.load().showLyricRomanization)
+            store.saveLyricRomanization(true)
+            assertEquals(true, SettingsStore(context).load().showLyricRomanization)
+            store.saveLyricRomanization(false)
+            assertEquals(false, SettingsStore(context).load().showLyricRomanization)
+        } finally {
+            runCatching { store.saveLyricRomanization(false) }
+        }
+    }
+
+    @Test
     fun lyricColorsAndFilterPersistSanitized() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = SettingsStore(context)

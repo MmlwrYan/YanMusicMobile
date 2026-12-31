@@ -30,6 +30,7 @@ data class StoredState(
     val globalFont: String = "system-ui",
     val lyricFont: String = AppFont.FOLLOW,
     val showLyricTranslation: Boolean = false,
+    val showLyricRomanization: Boolean = false,
     val lyricFontScale: Float = LyricDisplaySettings.DEFAULT_SCALE,
     val lyricFontWeightIndex: Int = LyricDisplaySettings.DEFAULT_WEIGHT_INDEX,
     val lyricPageBackgroundBlur: Boolean = false,
@@ -117,6 +118,10 @@ class LibraryStore(
 
     fun saveLyricColors(playedColor: String, unplayedColor: String) {
         enqueue { repository.saveLyricColors(playedColor, unplayedColor) }
+    }
+
+    fun saveLyricRomanization(enabled: Boolean) {
+        enqueue { repository.saveLyricRomanization(enabled) }
     }
 
     fun saveLyricFilter(enabled: Boolean, pattern: String) {

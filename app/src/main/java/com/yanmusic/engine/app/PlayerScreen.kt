@@ -66,6 +66,7 @@ fun PlayerScreen(
     val lyricFont by manager.lyricFont.collectAsState()
     val lyricFontFamily = AppFont.resolveLyricFont(globalFont, lyricFont)
     val showLyricTranslation by manager.showLyricTranslation.collectAsState()
+    val showLyricRomanization by manager.showLyricRomanization.collectAsState()
     val lyricFontScale by manager.lyricFontScale.collectAsState()
     val lyricFontWeightIndex by manager.lyricFontWeightIndex.collectAsState()
     val lyricPageBackgroundBlur by manager.lyricPageBackgroundBlur.collectAsState()
@@ -120,6 +121,7 @@ fun PlayerScreen(
                     accent = accent,
                     lyricFontFamily = lyricFontFamily,
                     showLyricTranslation = showLyricTranslation,
+                    showLyricRomanization = showLyricRomanization,
                     lyricFontScale = lyricFontScale,
                     lyricFontWeightIndex = lyricFontWeightIndex,
                     playedColor = playedColor,
@@ -137,6 +139,7 @@ fun PlayerScreen(
                     accent = accent,
                     lyricFontFamily = lyricFontFamily,
                     showLyricTranslation = showLyricTranslation,
+                    showLyricRomanization = showLyricRomanization,
                     lyricFontScale = lyricFontScale,
                     lyricFontWeightIndex = lyricFontWeightIndex,
                     playedColor = playedColor,
@@ -257,6 +260,7 @@ private fun WidePlayerBody(
     accent: Color,
     lyricFontFamily: FontFamily,
     showLyricTranslation: Boolean,
+    showLyricRomanization: Boolean,
     lyricFontScale: Float,
     lyricFontWeightIndex: Int,
     playedColor: Color,
@@ -335,6 +339,7 @@ private fun WidePlayerBody(
             maxLines = 9,
             fontFamily = lyricFontFamily,
             showTranslation = showLyricTranslation,
+            showRomanization = showLyricRomanization,
             fontScale = lyricFontScale,
             fontWeightIndex = lyricFontWeightIndex,
             playedColor = playedColor,
@@ -354,6 +359,7 @@ private fun CompactPlayerBody(
     accent: Color,
     lyricFontFamily: FontFamily,
     showLyricTranslation: Boolean,
+    showLyricRomanization: Boolean,
     lyricFontScale: Float,
     lyricFontWeightIndex: Int,
     playedColor: Color,
@@ -425,6 +431,7 @@ private fun CompactPlayerBody(
             maxLines = 5,
             fontFamily = lyricFontFamily,
             showTranslation = showLyricTranslation,
+            showRomanization = showLyricRomanization,
             fontScale = lyricFontScale,
             fontWeightIndex = lyricFontWeightIndex,
             playedColor = playedColor,
@@ -556,6 +563,7 @@ private fun LyricPanel(
     maxLines: Int,
     fontFamily: FontFamily,
     showTranslation: Boolean,
+    showRomanization: Boolean,
     fontScale: Float,
     fontWeightIndex: Int,
     playedColor: Color,
@@ -572,6 +580,7 @@ private fun LyricPanel(
                 maxLines = maxLines,
                 fontFamily = fontFamily,
                 showTranslation = showTranslation,
+                showRomanization = showRomanization,
                 fontScale = fontScale,
                 fontWeightIndex = fontWeightIndex,
                 playedColor = playedColor,
@@ -628,6 +637,7 @@ private fun LyricWindow(
     maxLines: Int,
     fontFamily: FontFamily,
     showTranslation: Boolean,
+    showRomanization: Boolean,
     fontScale: Float,
     fontWeightIndex: Int,
     playedColor: Color,
@@ -643,7 +653,8 @@ private fun LyricWindow(
         LyricFilter.visibleIndices(lines, filterEnabled, filterPattern)
     }
     val displayLines = visibleIndices.map { lines[it] }
-    val hasTranslations = showTranslation && displayLines.any { it.translation.isNotBlank() }
+    val hasSecondary = (showTranslation && displayLines.any { it.translation.isNotBlank() }) ||
+        (showRomanization && displayLines.any { it.romanized.isNotBlank() })
     val actualActive = state.lyricIndex.takeIf { it in lines.indices }
     val resolvedActiveLine = if (actualActive != null) {
         LyricFilter.resolveActiveLineIndex(visibleIndices, actualActive)
@@ -651,7 +662,7 @@ private fun LyricWindow(
         -1
     }
     val active = if (resolvedActiveLine >= 0) visibleIndices.indexOf(resolvedActiveLine) else -1
-    val visibleCount = if (hasTranslations) {
+    val visibleCount = if (hasSecondary) {
         if (roomy) 5 else 3
     } else {
         maxLines
@@ -687,6 +698,14 @@ private fun LyricWindow(
                 distance == 3 -> 0.26f
                 else -> 0.13f
             }
+            val showRoman = showRomanization && line.romanized.isNotBlank()
+            val showTrans = showTranslation && line.translation.isNotBlank()
+            val secondaryBase = if (isActive) playedColor else unplayedColor
+            val secondaryWeight = if (isActive) {
+                FontWeight(maxOf(500, lyricWeight.weight - 200))
+            } else {
+                FontWeight.Normal
+            }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -712,10 +731,10 @@ private fun LyricWindow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (showTranslation && line.translation.isNotBlank()) {
+                if (showRoman) {
                     Text(
-                        text = line.translation,
-                        color = (if (isActive) playedColor else unplayedColor).copy(
+                        text = line.romanized,
+                        color = secondaryBase.copy(
                             alpha = if (isActive) 0.70f else (alpha * 0.70f).coerceIn(0f, 1f),
                         ),
                         fontFamily = fontFamily,
@@ -724,7 +743,32 @@ private fun LyricWindow(
                         } else {
                             if (roomy) 12f else 11f
                         }).times(scale).sp,
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = secondaryWeight,
+                        textAlign = TextAlign.Center,
+                        lineHeight = (if (roomy) 20f else 17f).times(scale).sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+                if (showTrans) {
+                    val translationOpacity = if (showRoman) 0.55f else 0.70f
+                    Text(
+                        text = line.translation,
+                        color = secondaryBase.copy(
+                            alpha = if (isActive) {
+                                translationOpacity
+                            } else {
+                                (alpha * translationOpacity).coerceIn(0f, 1f)
+                            },
+                        ),
+                        fontFamily = fontFamily,
+                        fontSize = (if (isActive) {
+                            if (roomy) 14f else 12.5f
+                        } else {
+                            if (roomy) 12f else 11f
+                        }).times(scale).sp,
+                        fontWeight = secondaryWeight,
                         textAlign = TextAlign.Center,
                         lineHeight = (if (roomy) 20f else 17f).times(scale).sp,
                         maxLines = 2,

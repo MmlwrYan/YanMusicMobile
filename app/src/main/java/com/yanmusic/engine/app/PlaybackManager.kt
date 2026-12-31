@@ -91,6 +91,8 @@ class PlaybackManager(
     val lyricFont: StateFlow<String> = _lyricFont.asStateFlow()
     private val _showLyricTranslation = MutableStateFlow(false)
     val showLyricTranslation: StateFlow<Boolean> = _showLyricTranslation.asStateFlow()
+    private val _showLyricRomanization = MutableStateFlow(false)
+    val showLyricRomanization: StateFlow<Boolean> = _showLyricRomanization.asStateFlow()
     private val _lyricFontScale = MutableStateFlow(LyricDisplaySettings.DEFAULT_SCALE)
     val lyricFontScale: StateFlow<Float> = _lyricFontScale.asStateFlow()
     private val _lyricFontWeightIndex = MutableStateFlow(LyricDisplaySettings.DEFAULT_WEIGHT_INDEX)
@@ -190,6 +192,7 @@ class PlaybackManager(
         _globalFont.value = stored.globalFont
         _lyricFont.value = stored.lyricFont
         _showLyricTranslation.value = stored.showLyricTranslation
+        _showLyricRomanization.value = stored.showLyricRomanization
         _lyricFontScale.value = stored.lyricFontScale
         _lyricFontWeightIndex.value = stored.lyricFontWeightIndex
         _lyricPageBackgroundBlur.value = stored.lyricPageBackgroundBlur
@@ -666,6 +669,12 @@ class PlaybackManager(
         if (_lyricFontScale.value == normalized) return
         _lyricFontScale.value = normalized
         persistLyricDisplay()
+    }
+
+    fun setShowLyricRomanization(enabled: Boolean) {
+        if (_showLyricRomanization.value == enabled) return
+        _showLyricRomanization.value = enabled
+        store.saveLyricRomanization(enabled)
     }
 
     fun setLyricFontWeightIndex(index: Int) {

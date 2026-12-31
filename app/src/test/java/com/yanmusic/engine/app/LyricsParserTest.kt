@@ -41,6 +41,63 @@ class LyricsParserTest {
     }
 
     @Test
+    fun krcParsesTranslationAndRomanizationSectionsByType() {
+        val languageData = """{"content":[{"lyricContent":[["romaji one"],["romaji two"]],"type":0,"language":0},{"lyricContent":[["第一行翻译"],["第二行翻译"]],"type":1,"language":0}],"version":1}"""
+        val language = Base64.getEncoder().encodeToString(languageData.toByteArray(Charsets.UTF_8))
+        val lines = LyricParser.parseKrc(
+            """
+            [language:$language]
+            [0,1000]<0,500,0>第<500,500,0>一<1000,0,0>句
+            [1500,1000]<0,1000,0>第<1000,0,0>二<1500,0,0>句
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf(
+                LyricLine(0L, "第一句", "第一行翻译", "romaji one"),
+                LyricLine(1_500L, "第二句", "第二行翻译", "romaji two"),
+            ),
+            lines,
+        )
+    }
+
+    @Test
+    fun misalignedRomanizationIsHiddenIndependentlyOfTranslation() {
+        val mismatched = """{"content":[{"lyricContent":[["只有一行音译"]],"type":0},{"lyricContent":[["第一行翻译"],["第二行翻译"]],"type":1}],"version":1}"""
+        val language = Base64.getEncoder().encodeToString(mismatched.toByteArray(Charsets.UTF_8))
+        val mismatchedLines = LyricParser.parseKrc(
+            """
+            [language:$language]
+            [0,1000]<0,1000,0>第一句
+            [1000,1000]<0,1000,0>第二句
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf(
+                LyricLine(0L, "第一句", "第一行翻译", ""),
+                LyricLine(1_000L, "第二句", "第二行翻译", ""),
+            ),
+            mismatchedLines,
+        )
+
+        val romanOnly = """{"content":[{"lyricContent":[["romaji one"],["romaji two"]],"type":0}],"version":1}"""
+        val romanLanguage = Base64.getEncoder().encodeToString(romanOnly.toByteArray(Charsets.UTF_8))
+        val romanLines = LyricParser.parseKrc(
+            """
+            [language:$romanLanguage]
+            [0,1000]<0,1000,0>第一句
+            [1000,1000]<0,1000,0>第二句
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf(
+                LyricLine(0L, "第一句", "", "romaji one"),
+                LyricLine(1_000L, "第二句", "", "romaji two"),
+            ),
+            romanLines,
+        )
+    }
+
+    @Test
     fun missingOrMisalignedTranslationIsHiddenRatherThanAttachedToWrongLine() {
         val noTranslation = LyricParser.parseKrc("[0,1000]<0,500,0>有词")
         assertEquals(listOf(LyricLine(0L, "有词", "")), noTranslation)
@@ -287,7 +344,7 @@ class LyricsParserTest {
             val track = Track(id = "k", title = "t", artist = "a", hash = "HASH", durationMs = 1_234L)
             val key = assertNotNull(cache.keyFor(track))
             val lines = listOf(
-                LyricLine(0L, "第一句", "translation one"),
+                LyricLine(0L, "第一句", "translation one", "romaji one"),
                 LyricLine(1_000L, "第二句", ""),
             )
             assertTrue(cache.put(key, LyricLoadState.LOADED, lines))

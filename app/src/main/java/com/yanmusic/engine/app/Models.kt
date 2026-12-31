@@ -46,6 +46,7 @@ data class LyricLine(
     val timeMs: Long,
     val text: String,
     val translation: String = "",
+    val romanized: String = "",
 )
 
 /** 播放页歌词区的运行时状态；不写入 Room，重启后按需重新加载。 */

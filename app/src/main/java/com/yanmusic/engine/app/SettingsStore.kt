@@ -49,6 +49,7 @@ data class StoredSettings(
     val globalFont: String = "system-ui",
     val lyricFont: String = AppFont.FOLLOW,
     val showLyricTranslation: Boolean = false,
+    val showLyricRomanization: Boolean = false,
     val lyricFontScale: Float = LyricDisplaySettings.DEFAULT_SCALE,
     val lyricFontWeightIndex: Int = LyricDisplaySettings.DEFAULT_WEIGHT_INDEX,
     val lyricPageBackgroundBlur: Boolean = false,
@@ -89,6 +90,7 @@ class SettingsStore(context: Context) {
             globalFont = AppFont.normalizeGlobal(prefs[KEY_GLOBAL_FONT]),
             lyricFont = AppFont.normalizeLyric(prefs[KEY_LYRIC_FONT]),
             showLyricTranslation = prefs[KEY_SHOW_LYRIC_TRANSLATION] ?: false,
+            showLyricRomanization = prefs[KEY_SHOW_LYRIC_ROMANIZATION] ?: false,
             lyricFontScale = LyricDisplaySettings.normalizeScale(
                 prefs[KEY_LYRIC_FONT_SCALE] ?: LyricDisplaySettings.DEFAULT_SCALE,
             ),
@@ -181,6 +183,13 @@ class SettingsStore(context: Context) {
         }
     }
 
+    suspend fun saveLyricRomanization(enabled: Boolean) {
+        store.edit {
+            it[KEY_SHOW_LYRIC_ROMANIZATION] = enabled
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
     suspend fun saveLyricFilter(enabled: Boolean, pattern: String) {
         store.edit {
             it[KEY_LYRIC_FILTER_ENABLED] = enabled
@@ -211,6 +220,7 @@ class SettingsStore(context: Context) {
         private val KEY_GLOBAL_FONT = stringPreferencesKey("global_font")
         private val KEY_LYRIC_FONT = stringPreferencesKey("lyric_font")
         private val KEY_SHOW_LYRIC_TRANSLATION = booleanPreferencesKey("show_lyric_translation")
+        private val KEY_SHOW_LYRIC_ROMANIZATION = booleanPreferencesKey("show_lyric_romanization")
         private val KEY_LYRIC_FONT_SCALE = floatPreferencesKey("lyric_font_scale")
         private val KEY_LYRIC_FONT_WEIGHT = intPreferencesKey("lyric_font_weight")
         private val KEY_LYRIC_BLUR_BG = booleanPreferencesKey("lyric_page_background_blur")

@@ -30,8 +30,9 @@ data class LyricCandidate(
 /**
  * 酷狗歌词文本的纯函数解析器。
  *
- * KRC 的 `[language:...]` 是附加在行级歌词上的翻译；只有翻译行数与时间行数完全一致时才逐行合并，
- * 行数不一致时宁可隐藏翻译，也不把错位的翻译贴到别的歌词上。
+ * KRC 的 `[language:...]` 是附加在行级歌词上的翻译（type 1）与音译（type 0）；各自只有在
+ * 行数与时间行数完全一致时才逐行合并，不一致时宁可隐藏该语言段，也不把错位内容贴到别的
+ * 歌词上（与桌面 decodeLanguageLine 的 type 约定一致）。
  */
 object LyricParser {
     private const val KRC_HEADER_BYTES = 4
@@ -130,13 +131,16 @@ object LyricParser {
             timed += start to lyric.take(MAX_LINE_CHARS)
         }
         if (timed.isEmpty()) return emptyList()
-        val translations = languageBase64?.let { parseTranslationRows(it, timed.size) } ?: emptyList()
+        val languageRows = languageBase64?.let { parseLanguageRows(it, timed.size) }
+        val translations = languageRows?.first ?: emptyList()
+        val romanizations = languageRows?.second ?: emptyList()
         return timed.mapIndexedNotNull { index, (start, text) ->
             val translation = translations.getOrNull(index).orEmpty().trim().take(MAX_LINE_CHARS)
-            if (text.isEmpty() && translation.isEmpty()) {
+            val romanized = romanizations.getOrNull(index).orEmpty().trim().take(MAX_LINE_CHARS)
+            if (text.isEmpty() && translation.isEmpty() && romanized.isEmpty()) {
                 null
             } else {
-                LyricLine(start, text, translation)
+                LyricLine(start, text, translation, romanized)
             }
         }.sortedBy { it.timeMs }
     }
@@ -197,7 +201,7 @@ object LyricParser {
         return lines.isNotEmpty() && lines.all { line ->
             val normalized = punctuation.replace(whiteSpace.replace(line.text.trim().lowercase(Locale.ROOT), ""), "")
             normalized in pureLineNormalized ||
-                (normalized.startsWith("纯音乐") && line.translation.isBlank())
+                (normalized.startsWith("纯音乐") && line.translation.isBlank() && line.romanized.isBlank())
         }
     }
 
@@ -242,13 +246,17 @@ object LyricParser {
             .replace("&amp;", "&")
     }
 
-    private fun parseTranslationRows(base64: String, expectedRows: Int): List<String> {
+    /** 返回 (翻译行, 音译行)。只接受 type 1 = 翻译、type 0 = 音译，且行数必须与主歌词一致。 */
+    private fun parseLanguageRows(base64: String, expectedRows: Int): Pair<List<String>, List<String>> {
         return try {
             val root = JSONObject(String(Base64.getDecoder().decode(base64.trim()), Charsets.UTF_8))
-            val content = root.optJSONArray("content") ?: return emptyList()
-            var fallback: List<String>? = null
+            val content = root.optJSONArray("content") ?: return emptyList<String>() to emptyList()
+            var translation: List<String>? = null
+            var romanization: List<String>? = null
             for (i in 0 until content.length()) {
                 val entry = content.optJSONObject(i) ?: continue
+                val type = entry.optInt("type", -1)
+                if (type != 0 && type != 1) continue
                 val rows = entry.optJSONArray("lyricContent") ?: continue
                 if (rows.length() != expectedRows) continue
                 val parsed = buildList {
@@ -264,12 +272,13 @@ object LyricParser {
                         add(text.trim().take(MAX_LINE_CHARS))
                     }
                 }
-                if (entry.optInt("type", -1) == 1) return parsed
-                if (fallback == null) fallback = parsed
+                if (type == 1 && translation == null) translation = parsed
+                if (type == 0 && romanization == null) romanization = parsed
+                if (translation != null && romanization != null) break
             }
-            fallback ?: emptyList()
+            (translation.orEmpty() to romanization.orEmpty())
         } catch (_: Throwable) {
-            emptyList()
+            emptyList<String>() to emptyList()
         }
     }
 

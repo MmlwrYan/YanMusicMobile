@@ -1806,3 +1806,52 @@ ADR-029 已实现翻译开关、字号、字重与封面模糊背景，但歌词
   未逐项验证。非法表达式按桌面语义不过滤任何行。逐字符输入即持久化 pattern（未做防抖）。
 - **未在 WSA 真机验证**（WSA 窗口仍被外部占用）：颜色选择器/过滤输入交互、窄屏布局、
   全部被过滤时的显示与已播字色目视效果均未检查。不改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-032：页面歌词显示音译（KRC type 0）（2026-12-31，实施中）
+
+### 背景
+
+桌面 `lyric.ts` 已从 KRC `[language:...]` 解码翻译（type 1）与音译（type 0），默认
+`wantTranslation=false`、`wantRomanization=false`；开启音译且存在音译行时，页面歌词在
+翻译行上方显示音译行（同时开启两者时音译透明度 0.70、翻译 0.55，次要行活动字重为
+`max(500, 主字重-200)`，非活动 400）。Android 此前只有 `translation` 字段，音译段会被忽略，
+且旧解析函数在没有 type 1 时会把任意语言段当作翻译回退。本轮补齐音译显示。
+
+### 决定
+
+1. `LyricLine` 新增 `romanized: String = ""`（位于 translation 之后，旧位置构造不变）。
+2. `LyricParser.parseKrc` 把 `[language:...]` 解码为 (翻译行, 音译行)：只接受 type 1 为翻译、
+   type 0 为音译，分别要求行数与主歌词时间行数完全一致；某一语言段行数不一致只隐藏该段，
+   不影响另一段；不再把未知类型/type 0 当作翻译回退。`LyricLine(start, text, translation,
+   romanized)` 逐行合并；主歌词、翻译、音译全为空的行才跳过。`isInstrumentalLines` 的纯音乐
+   判定也要求 translation 与 romanized 均为空。
+3. `LyricCache` 序列化新增 `ro` 字段并校验长度；`FORMAT_VERSION` 由 1 升为 2，旧缓存（可能
+   缺音译）作废并按需重新请求；解析器→缓存→读取的往返测试加入音译字段。
+4. `SettingsStore` 新增 `show_lyric_romanization`（默认 false，与桌面一致）与
+   `saveLyricRomanization(enabled)`；StoredSettings/StoredState/StateBackend 默认实现/
+   LibraryStore/StateRepository/loadRoom 贯通；`PlaybackManager` 新增
+   `showLyricRomanization` StateFlow 与 `setShowLyricRomanization`，真实持久化。
+5. 播放页 `PlayerScreen` 收集开关并传到宽屏/紧凑布局 → LyricPanel → LyricWindow。可见行
+   窗口在翻译或音译任一开启且可见行存在对应内容时缩为 5/3 行；每行按桌面顺序渲染：
+   主歌词 → 音译（若开启且有）→ 翻译（若开启且有）。次要行使用主歌词已播/未播基色并叠加
+   距离 alpha，音译透明度 0.70、仅翻译时 0.70、同时显示时翻译 0.55；活动次要行字重为
+   `FontWeight(max(500, 所选字重-200))`，非活动为 400。字号/字重/颜色/过滤规则沿用
+   ADR-029/031。
+6. 设置弹窗：“显示翻译”后新增“显示音译”开关（默认关闭）；预览按音译→翻译顺序展示并反映
+   两者透明度；顶部说明与底部未实现清单同步（去掉音译，仅保留背景律动、写真透明度等）。
+7. 新增测试：KRC 同时解析 type 0/1 2 例（含音译单独存在、音译错位只隐藏音译不影响翻译），
+   设置默认值与持久化 1 例；缓存往返测试加入音译。完整单测 149 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- 音译与翻译独立解析、独立隐藏；音译默认关闭，需要用户开启；没有音译数据的歌曲/普通 LRC
+  不显示音译，不伪造音译文本。
+- **未实现**：逐字音译高亮（KRC/YRC 逐字动画；Android 仍按整行显示）、桌面歌词音译、
+  背景律动、写真透明度/轮播/自动收起、动效 token/减少动画。
+- 旧缓存版本升级会让已有歌词缓存失效一次（重新请求上游）；语言段解析改为严格 type 0/1，
+  未知 type 的历史数据不再充当翻译，这是有意的纠偏，但若上游存在非标准段会少显示该段。
+  当前 KRC 解析只取最后一个 `[language:...]` 行；一行内包含翻译与音译两个 section 的常见
+  形态已验证，多个 language 行未做额外合并。
+- 真实上游 KRC 音译段尚未用真实账号/歌曲核对（本轮只使用合成夹具）；**未在 WSA 真机验证**
+  （窗口仍被外部占用），音译行排版、颜色/透明度、字号缩放与窄屏表现未目视检查。不改变
+  版本号，v0.7.0 发布物保持不变。
