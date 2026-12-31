@@ -39,6 +39,7 @@ import java.util.Locale
 class MusicActivity : ComponentActivity() {
     private lateinit var manager: PlaybackManager
     private lateinit var auth: AuthManager
+    private lateinit var explore: ExploreManager
     private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, MODE_PRIVATE) }
     private val notificationsEnabled = mutableStateOf(true)
     private val notificationPermissionMissing = mutableStateOf(false)
@@ -91,6 +92,7 @@ class MusicActivity : ComponentActivity() {
         enableEdgeToEdge()
         manager = (application as YanApplication).manager
         auth = (application as YanApplication).auth
+        explore = (application as YanApplication).explore
         manager.refreshSystemTheme()
         if (BuildConfig.DEBUG && savedInstanceState == null) {
             DebugFaults.configureFromIntent(intent)
@@ -149,6 +151,7 @@ class MusicActivity : ComponentActivity() {
             MusicApp(
                 manager = manager,
                 auth = auth,
+                explore = explore,
                 darkTheme = darkTheme,
                 themeMode = themeMode,
                 onImportLocal = { pickAudio.launch(arrayOf("audio/*")) },

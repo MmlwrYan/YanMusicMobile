@@ -67,6 +67,7 @@ internal val DefaultAccent = Color(0xFF0071E3)
 
 internal enum class MusicTab(val label: String, val icon: ImageVector) {
     Home("为您推荐", Icons.Rounded.AutoAwesome),
+    Explore("探索发现", Icons.Rounded.Explore),
     Search("搜索", Icons.Rounded.Search),
     Library("我的乐库", Icons.Rounded.LibraryMusic),
     Me("我的", Icons.Rounded.Person),
@@ -76,6 +77,7 @@ internal enum class MusicTab(val label: String, val icon: ImageVector) {
 fun MusicApp(
     manager: PlaybackManager,
     auth: AuthManager,
+    explore: ExploreManager,
     darkTheme: Boolean,
     themeMode: ThemeMode,
     catalog: CatalogViewModel = viewModel(),
@@ -174,6 +176,7 @@ fun MusicApp(
                                 state = state,
                                 library = library,
                                 manager = manager,
+                                explore = explore,
                                 catalog = catalog,
                                 tab = tab,
                                 onSelectTab = { selected ->
@@ -273,6 +276,7 @@ private fun RegularShell(
     state: PlayerSnapshot,
     library: LibrarySnapshot,
     manager: PlaybackManager,
+    explore: ExploreManager,
     catalog: CatalogViewModel,
     tab: MusicTab,
     onSelectTab: (MusicTab) -> Unit,
@@ -355,6 +359,15 @@ private fun RegularShell(
                                     horizontalPadding = horizontal,
                                     onOpenPlayer = onOpenPlayer,
                                     onOpenSearch = { onSelectTab(MusicTab.Search) },
+                                )
+                                MusicTab.Explore -> ExploreScreen(
+                                    explore = explore,
+                                    catalog = catalog,
+                                    state = state,
+                                    manager = manager,
+                                    horizontalPadding = horizontal,
+                                    columns = columns,
+                                    onOpenPlayer = onOpenPlayer,
                                 )
                                 MusicTab.Search -> SearchScreen(
                                     catalog = catalog,
@@ -511,6 +524,7 @@ private fun YanSidebar(selected: MusicTab, onSelect: (MusicTab) -> Unit) {
         }
         SidebarSectionLabel("发现音乐")
         SidebarNavItem(MusicTab.Home, selected, onSelect)
+        SidebarNavItem(MusicTab.Explore, selected, onSelect)
         SidebarNavItem(MusicTab.Search, selected, onSelect)
         SidebarSectionLabel("我的乐库")
         SidebarNavItem(MusicTab.Library, selected, onSelect)

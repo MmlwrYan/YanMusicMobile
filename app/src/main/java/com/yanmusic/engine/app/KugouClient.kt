@@ -606,6 +606,160 @@ class KugouClient(
         AlbumSongsProtocol.parse(root, pageSize)
     }
 
+    /** 新歌速递：桌面 `/top/song` 对应的上游 `/musicadservice/container/v1/newsong_publish`。 */
+    suspend fun exploreNewSongs(
+        device: KugouDevice,
+        session: KugouSession?,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("rank_id", 21608)
+            put("userid", session?.userId ?: 0L)
+            put("page", page.coerceAtLeast(1))
+            put("pagesize", pageSize.coerceIn(1, 100))
+            put("tags", JSONArray())
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/musicadservice/container/v1/newsong_publish",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        )
+        val root = JSONObject(response.body)
+        ensureExploreSuccess(root, "新歌速递加载失败，请稍后重试")
+        ExploreProtocol.parseTracks(root)
+    }
+
+    /** 排行榜列表：桌面 `/rank/list` 对应的 `/ocean/v6/rank/list`。 */
+    suspend fun exploreRanks(
+        device: KugouDevice,
+        session: KugouSession?,
+    ): List<ExploreRank> = withContext(Dispatchers.IO) {
+        val root = getAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/ocean/v6/rank/list",
+            query = mapOf("plat" to "2", "withsong" to "1", "parentid" to "0"),
+            device = device,
+            session = session,
+        )
+        ensureExploreSuccess(root, "排行榜加载失败，请稍后重试")
+        ExploreProtocol.parseRanks(root)
+    }
+
+    /** 榜单歌曲：桌面 `/rank/audio` 对应的 `/openapi/kmr/v2/rank/audio`。 */
+    suspend fun exploreRankSongs(
+        device: KugouDevice,
+        session: KugouSession?,
+        rankId: String,
+        page: Int = 1,
+        pageSize: Int = 100,
+    ): ExploreTracksPage = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("show_portrait_mv", 1)
+            put("show_type_total", 1)
+            put("filter_original_remarks", 1)
+            put("area_code", 1)
+            put("pagesize", pageSize.coerceIn(1, 100))
+            put("rank_cid", 0)
+            put("type", 1)
+            put("page", page.coerceAtLeast(1))
+            put("rank_id", rankId.toLongOrNull() ?: rankId)
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/openapi/kmr/v2/rank/audio",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf("kg-tid" to "369"),
+        )
+        val root = JSONObject(response.body)
+        ensureExploreSuccess(root, "榜单歌曲加载失败，请稍后重试")
+        val tracks = ExploreProtocol.parseTracks(root)
+        ExploreTracksPage(tracks = tracks, hasMore = tracks.size >= pageSize)
+    }
+
+    /** 新碟上架：桌面 `/top/album` 对应的 `/musicadservice/v1/mobile_newalbum_sp`。 */
+    suspend fun exploreNewAlbums(
+        device: KugouDevice,
+        session: KugouSession?,
+        type: String = "all",
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): List<ExploreAlbum> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("apiver", 20)
+            put("token", session?.token.orEmpty())
+            put("page", page.coerceAtLeast(1))
+            put("pagesize", pageSize.coerceIn(1, 100))
+            put("withpriv", 1)
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/musicadservice/v1/mobile_newalbum_sp",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        )
+        val root = JSONObject(response.body)
+        ensureExploreSuccess(root, "新碟上架加载失败，请稍后重试")
+        ExploreProtocol.parseAlbums(root, type)
+    }
+
+    /** 歌手列表：桌面 `/artist/lists` 对应的 `/ocean/v6/singer/list`。 */
+    suspend fun exploreArtists(
+        device: KugouDevice,
+        session: KugouSession?,
+        sexType: Int = 0,
+        type: Int = 0,
+        musician: Int = 0,
+        hotSize: Int = 100,
+    ): ExploreArtistsPage = withContext(Dispatchers.IO) {
+        val root = getAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/ocean/v6/singer/list",
+            query = mapOf(
+                "hotsize" to hotSize.toString(),
+                "musician" to musician.toString(),
+                "sextype" to sexType.toString(),
+                "showtype" to "2",
+                "type" to type.toString(),
+            ),
+            device = device,
+            session = session,
+        )
+        ensureExploreSuccess(root, "歌手列表加载失败，请稍后重试")
+        ExploreProtocol.parseArtists(root)
+    }
+
+    /** 歌单分类标签：桌面 `/playlist/tags` 对应的 `/opern/v1/home/get_tags`。 */
+    suspend fun explorePlaylistTags(
+        device: KugouDevice,
+        session: KugouSession?,
+    ): List<ExplorePlaylistTag> = withContext(Dispatchers.IO) {
+        val root = getAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/opern/v1/home/get_tags",
+            query = emptyMap(),
+            device = device,
+            session = session,
+        )
+        ensureExploreSuccess(root, "歌单分类加载失败，请稍后重试")
+        ExploreProtocol.parsePlaylistTags(root)
+    }
+
+    private fun ensureExploreSuccess(root: JSONObject, fallback: String) {
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        if (root.has("status") && root.optInt("status", 0) != 1) {
+            throw KugouException(loginErrorMessage(root, fallback))
+        }
+    }
+
     suspend fun registerDevice(device: KugouDevice, session: KugouSession? = null): String =
         withContext(Dispatchers.IO) {
             val now = nowSeconds()

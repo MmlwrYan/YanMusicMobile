@@ -404,7 +404,7 @@ private fun YanPlaylistCard(
 }
 
 @Composable
-private fun PlaylistDetailScreen(
+internal fun PlaylistDetailScreen(
     playlist: PublicPlaylist,
     catalog: CatalogViewModel,
     state: PlayerSnapshot,

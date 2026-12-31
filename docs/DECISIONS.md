@@ -781,3 +781,60 @@ YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫
 - 未在 WSA 目视/交互验证，也未用真实已购账号发起 `/v1/album_audio/lite`；真实字段形态、
   专辑可播放性/权益限制（付费、下架、地区）需真实账号验证。
 - 当前不发布版本；v0.7.0 发布物保持不变。
+
+## ADR-014：探索发现五个页签的真实上游接入（2026-12-31，实施中）
+
+### 背景
+
+桌面 `Explore.vue` 有歌单、排行榜、新碟上架、新歌速递、歌手五个页签，并且在桌面侧边栏中
+属于“发现音乐”分区。移动端此前只有“为您推荐/搜索/我的乐库/我的”，没有探索发现页面，
+也没有对应上游接入。
+
+### 决定
+
+1. `ExploreProtocol` 集中实现解析，对照桌面 `extractList` 与 `mapTopSong`/`mapRankMeta`/
+   `mapRankSong`/`mapAlbumMeta`/`mapArtistMeta`/`sheet_tags` 的字段：曲目兼容嵌套
+   `base/audio_info/album_info/trans_param/relate_goods` 与扁平行，hash 优先
+   `audio_info.hash`/`record.hash`（含 hash_128），`time_length` 非 0 按秒、否则 duration
+   按毫秒；榜单列表取 rankid/rankname/imgurl/updatefrequency；专辑按 chn/eur/jpn/kor（数值
+   1–4 别名）提取并映射；歌手按 data.info 分组（title/singer）映射；歌单分类从
+   data.info 的 tag 分组读取 son；缺关键 ID（含 0）/名字/hash 的条目跳过。
+2. `KugouClient` 新增 Android 签名调用：新歌 `/musicadservice/container/v1/newsong_publish`
+   （rank_id 21608、userid、page、pagesize、tags=[]），排行榜 `/ocean/v6/rank/list`，
+   榜单歌曲 `/openapi/kmr/v2/rank/audio`（`kg-tid: 369`），新碟
+   `/musicadservice/v1/mobile_newalbum_sp`（apiver 20、token、page、pagesize、withpriv 1），
+   歌手 `/ocean/v6/singer/list`（hotsize/musician/sextype/showtype/type），歌单分类
+   `/opern/v1/home/get_tags`。统一处理 20018 与 status 非 1。
+3. 新增应用级 `ExploreManager`（YanApplication 持有）：五个页签数据独立 job/代次与状态
+   （新歌、榜单列表、当前榜单歌曲及分页、新碟分类、歌手分组、歌单标签、推荐歌单），失败
+   保留已有条目并给重试。公开数据可匿名请求；登录时带会话，20018 时交给 AuthManager 失效。
+   新歌/榜单/专辑/歌手/歌单分类在需要时通过 `auth.ensureDeviceRegistered()` 复用已注册设备。
+4. 底部/宽屏导航新增“探索发现”（Explore 图标），`ExploreScreen` 提供五个页签：
+   - 歌单：公开推荐歌单网格，点击打开真实歌单详情（复用首页 PlaylistDetailScreen）。
+   - 排行榜：榜单名称横向选择、刷新、播放全部、歌曲列表（当前高亮、单曲操作菜单）、
+     加载更多（每页 100，去重追加）。
+   - 新碟上架：全部/华语/欧美/日本/韩国分类切换与封面网格（只读，不发假点击）。
+   - 新歌速递：真实新歌列表、播放全部、单曲菜单。
+   - 歌手：热门/字母分组与头像卡片（只读，不发假点击）。
+   各页签都有加载/错误重试/空态；封面/歌曲继续走既有播放与队列。
+5. 测试：`ExploreProtocolTest` 3 例覆盖嵌套/扁平行、hash/时长/封面、榜单/专辑分组/歌手
+   分组/标签、缺失字段跳过；完整单测 108 例通过。
+
+### 未选择的方案与原因
+
+- **用假列表/静态示例填充探索页**：违背真实来源要求；全部数据来自当前上游，空时显示空态。
+- **在 ExploreManager 里直接复制解码 token/设备**：复用 AuthManager 的设备注册与会话快照，
+  20018 走统一失效；避免第二套凭据状态。
+- **新碟与歌手卡做成可点击但无详情**：会形成死按钮；目前只读展示并在界面外记录缺口，
+  待专辑/歌手详情页完成后再接点击。
+- **歌单分类选择器**：桌面 `/top/playlist` 的 category 过滤需要另一条 special_recommend
+  请求；本轮先显示公开推荐歌单，分类标签解析已准备但未接选择器。
+
+### 后果与限制
+
+- 歌单页签暂未实现分类筛选（只展示公开推荐歌单）；新碟/歌手无详情与播放/关注动作；歌手
+  性别/类型/音乐人筛选与榜单定位当前播放等桌面功能未做；新歌/榜单/专辑字段只经过合成
+  夹具单测，尚未用真实上游验证响应形态；所有页面未在 WSA 目视/交互验证。
+- 歌曲解析器与已购专辑解析器分别维护（上游字段优先级不同），后续若发现真实字段差异需
+  在验证记录中修正，不静默吞掉。
+- 本轮不发布版本；v0.7.0 发布物保持不变。
