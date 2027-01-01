@@ -4,7 +4,7 @@
 > （首页问候、探索发现页签），并产出逐页对照记录 `docs/UI-COMPARISON-v0.8.md`。
 > **对照尚未整体通过**，未覆盖与未实现项见第 4 节。
 >
-> GitHub Release：[v0.8.0-alpha.3](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.3)（Release ID 见 CHANGELOG；prerelease；APK 资产 digest `sha256:e6b8ec749a7796403a080b29dc8208ebe66634c6b1a68bc48db5cccac0250be4`）
+> GitHub Release：[v0.8.0-alpha.3](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.3)（Release ID `506269962`，prerelease；APK 资产 digest `sha256:e6b8ec749a7796403a080b29dc8208ebe66634c6b1a68bc48db5cccac0250be4`）
 
 ## 1. 本轮变更
 

@@ -6,7 +6,7 @@
 
 v0.8 第三个预览版：开始 **UI 逐页对照桌面端** 的第一轮，修复两处明确偏差并形成对照记录。**对照尚未整体通过**，剩余差异见对照记录。
 
-GitHub Release：[v0.8.0-alpha.3](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.3)（prerelease；APK 资产 digest `sha256:e6b8ec749a7796403a080b29dc8208ebe66634c6b1a68bc48db5cccac0250be4`）
+GitHub Release：[v0.8.0-alpha.3](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.3)（Release ID `506269962`，prerelease；APK 资产 digest `sha256:e6b8ec749a7796403a080b29dc8208ebe66634c6b1a68bc48db5cccac0250be4`）
 
 ### 新增
 
