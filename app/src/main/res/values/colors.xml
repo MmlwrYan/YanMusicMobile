@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- YanMusic 官方图标为白底圆角方块；自适应背景与其一致。 -->
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <!--
+      YanMusic 官方图标自带白色圆角方块（圆角半径 182/1024≈17.8%）与透明四角。
+      自适应背景必须保持透明：若填白色，平台遮罩会把四角补白、圆角退化成启动器形状；
+      背景透明后，前景层里的桌面圆角方块直接透出底色，圆角与桌面端一致。
+    -->
+    <color name="ic_launcher_background">#00000000</color>
 </resources>
