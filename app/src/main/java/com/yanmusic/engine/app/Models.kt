@@ -1,13 +1,68 @@
 package com.yanmusic.engine.app
 
-/** 用户在设置里选择的最高音质。实际拿到的档位可能更低，以 [StreamLease] 为准。 */
-enum class AudioQuality(val label: String) {
-    STANDARD("标准"),
-    HIGH("HQ"),
-    LOSSLESS("无损");
+/**
+ * 音质档位，与桌面端 `QualityPopover` 的 128/320/flac/high/super 一一对应。
+ *
+ * [label] 用于界面与诊断；[apiQuality] 是传给酷狗取链接口的 quality 参数；
+ * [badge] 是按钮与列表上的短标签（SD/HQ/SQ/HR/DSD）。
+ */
+enum class AudioQuality(
+    val label: String,
+    val apiQuality: String,
+    val badge: String,
+    val tagColorArgb: Long,
+) {
+    STANDARD("标准", "128", "SD", 0xFF64748B),
+    HIGH("高品质", "320", "HQ", 0xFF8B5CF6),
+    LOSSLESS("无损", "flac", "SQ", 0xFF2563EB),
+    HIRES("Hi-Res", "high", "HR", 0xFFF59E0B),
+    SUPER("臻品音质", "super", "DSD", 0xFFE11D48);
 
     fun next(): AudioQuality = entries[(ordinal + 1) % entries.size]
 }
+
+/** 酷狗魔法音效；取值与桌面端 EffectPopover / stores/player/resolver.ts 一致。 */
+enum class AudioEffect(val apiValue: String, val label: String) {
+    NONE("none", "原声"),
+    PIANO("piano", "钢琴"),
+    VOCAL("vocal", "人声"),
+    ACCOMPANIMENT("accompaniment", "伴奏"),
+    SUBWOOFER("subwoofer", "骨笛"),
+    ANCIENT("ancient", "尤克里里"),
+    SURNAY("surnay", "唢呐"),
+    DJ("dj", "DJ"),
+    VIPER_TAPE("viper_tape", "蝰蛇母带"),
+    VIPER_ATMOS("viper_atmos", "蝰蛇全景声"),
+    VIPER_CLEAR("viper_clear", "蝰蛇超清");
+
+    /** 人声/伴奏由 acappella 接口返回双轨 mkv，桌面端用 mpv 按轨抽取。 */
+    val isVocalExtract: Boolean get() = this == VOCAL || this == ACCOMPANIMENT
+
+    /**
+     * 传给 `/v5/url` 的 quality 参数。
+     * 桌面服务端把 piano/acappella/subwoofer/ancient/dj/surnay 映射为 `magic_*`，
+     * 蝰蛇系列原样传递；这里直接给出最终值。
+     */
+    val requestQuality: String
+        get() = when (this) {
+            NONE -> ""
+            VOCAL, ACCOMPANIMENT -> "acappella"
+            PIANO, SUBWOOFER, ANCIENT, SURNAY, DJ -> "magic_$apiValue"
+            VIPER_TAPE, VIPER_ATMOS, VIPER_CLEAR -> apiValue
+        }
+
+    companion object {
+        fun fromKey(raw: String?): AudioEffect =
+            entries.firstOrNull { it.name == raw || it.apiValue == raw } ?: NONE
+    }
+}
+
+/** `/v2/get_res_privilege/lite` 返回的 relate_goods 单项（只保留取链需要的字段）。 */
+data class RelateGood(
+    val hash: String? = null,
+    val quality: String? = null,
+    val level: Int? = null,
+)
 
 /**
  * 曲目身份与展示信息。
@@ -88,6 +143,10 @@ data class StreamLease(
     val bitRate: Int,
     val contentType: String,
     val isTrialHint: Boolean = false,
+    /** 实际生效的音效；请求音效失败回退到普通取链时为 [AudioEffect.NONE]。 */
+    val audioEffect: AudioEffect = AudioEffect.NONE,
+    /** 根据权益接口得出的可选音质；为空时由曲目元数据推断。 */
+    val availableQualities: List<AudioQuality> = emptyList(),
 )
 
 data class PlayerSnapshot(
@@ -99,8 +158,23 @@ data class PlayerSnapshot(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val mode: PlayMode = PlayMode.LIST_LOOP,
+    /** 全局音质偏好（下一首生效的默认档位）。 */
     val quality: AudioQuality = AudioQuality.HIGH,
     val streamLabel: String = "",
+    /** 播放倍速（0.1x–5.0x），与桌面端 playbackRate 同语义。 */
+    val playbackRate: Float = PlaybackRateSettings.DEFAULT,
+    /** 用户选择的音效；实际是否生效看 [resolvedEffect]。 */
+    val audioEffect: AudioEffect = AudioEffect.NONE,
+    /** 当前流实际生效的音效（取链回退时为 NONE）。 */
+    val resolvedEffect: AudioEffect = AudioEffect.NONE,
+    /** 10 段均衡器增益（dB，-12..12）。 */
+    val equalizerGains: List<Float> = EqualizerSettings.FLAT,
+    /** 当前流实际解析到的音质；取链前为 null。 */
+    val resolvedQuality: AudioQuality? = null,
+    /** 本次仅对当前曲生效的音质覆盖；解析成功后清空。 */
+    val qualityOverride: AudioQuality? = null,
+    /** 当前曲可用音质（来自权益接口或元数据推断）；空表示未知/不可选。 */
+    val availableQualities: List<AudioQuality> = emptyList(),
     val lyrics: List<LyricLine> = emptyList(),
     val lyricIndex: Int = -1,
     val lyricState: LyricLoadState = LyricLoadState.IDLE,

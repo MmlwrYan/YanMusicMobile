@@ -21,6 +21,9 @@ data class StoredState(
     val positionMs: Long = 0L,
     val mode: PlayMode = PlayMode.LIST_LOOP,
     val quality: AudioQuality = AudioQuality.HIGH,
+    val playbackRate: Float = PlaybackRateSettings.DEFAULT,
+    val audioEffect: AudioEffect = AudioEffect.NONE,
+    val equalizerGains: List<Float> = EqualizerSettings.FLAT,
     val darkTheme: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentMode: AccentMode = AccentMode.COVER,
@@ -161,6 +164,20 @@ class LibraryStore(
 
     fun saveQuality(quality: AudioQuality) {
         enqueue { repository.saveQuality(quality) }
+    }
+
+    fun savePlaybackRate(rate: Float) {
+        val normalized = PlaybackRateSettings.normalize(rate)
+        enqueue { repository.savePlaybackRate(normalized) }
+    }
+
+    fun saveAudioEffect(effect: AudioEffect) {
+        enqueue { repository.saveAudioEffect(effect) }
+    }
+
+    fun saveEqualizerGains(gains: List<Float>) {
+        val normalized = EqualizerSettings.normalizeGains(gains)
+        enqueue { repository.saveEqualizerGains(normalized) }
     }
 
     private fun enqueue(write: suspend () -> Unit) {

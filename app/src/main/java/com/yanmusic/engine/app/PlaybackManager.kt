@@ -134,8 +134,21 @@ class PlaybackManager(
     private var prefetchNextAttemptAtMs = 0L
     private var prefetchedTrackId: String? = null
     private var prefetchedQuality: AudioQuality? = null
+    private var prefetchedEffect: AudioEffect? = null
     private var prefetchedLease: StreamLease? = null
     private var prefetchedAtMs = 0L
+    private var autoPlayOnNextLoad = true
+    private var preparedAutoPlay = true
+    private var eqUnsupportedNotified = false
+    private val eqApplyHandler = Handler(Looper.getMainLooper())
+    private val eqApplyRunnable = Runnable {
+        if (!engine.isReady) return@Runnable
+        val applied = engine.setEqualizer(_state.value.equalizerGains)
+        if (!applied && !engine.equalizerSupported && !eqUnsupportedNotified) {
+            eqUnsupportedNotified = true
+            emit("当前设备不支持系统均衡器，调节已保存但不会改变声音")
+        }
+    }
     private var queueVersion = 0L
     private var fmActive = false
     private var fmFetching = false
@@ -183,6 +196,9 @@ class PlaybackManager(
             durationMs = current?.durationMs ?: 0L,
             mode = stored.mode,
             quality = stored.quality,
+            playbackRate = stored.playbackRate,
+            audioEffect = stored.audioEffect,
+            equalizerGains = stored.equalizerGains,
         )
         val storedHistory = stored.history.ifEmpty { stored.recent.map { HistoryEntry(it) } }
         _library.value = LibrarySnapshot(stored.favorites, stored.recent, storedHistory)
@@ -418,6 +434,10 @@ class PlaybackManager(
                 lyricState = LyricLoadState.IDLE,
                 streamLabel = "",
                 audioParamsLabel = "",
+                resolvedQuality = null,
+                resolvedEffect = AudioEffect.NONE,
+                qualityOverride = null,
+                availableQualities = emptyList(),
                 lastError = null,
                 errorKind = null,
                 errorHint = null,
@@ -635,14 +655,97 @@ class PlaybackManager(
         emit("播放模式：${mode.label}")
     }
 
-    fun cycleQuality() {
-        val quality = _state.value.quality.next()
-        _state.update { it.copy(quality = quality) }
+    /**
+     * 只对当前曲生效的音质覆盖：立即重新解析当前曲（保留播放位置与暂停状态），
+     * 同时写入全局音质偏好，避免下一首回到旧档位。
+     */
+    fun setAudioQuality(quality: AudioQuality) {
+        val snapshot = _state.value
+        val track = snapshot.current ?: return
+        if (track.isLocal || track.id.startsWith("cloud:")) return
+        val effective = snapshot.resolvedQuality ?: snapshot.qualityOverride ?: snapshot.quality
+        if (snapshot.qualityOverride == null && effective == quality) return
+        if (snapshot.qualityOverride == quality) return
+        val preferenceChanged = snapshot.quality != quality
+        _state.update {
+            it.copy(
+                qualityOverride = quality,
+                quality = if (preferenceChanged) quality else it.quality,
+            )
+        }
+        if (preferenceChanged) store.saveQuality(quality)
         queueVersion++
         invalidatePrefetch()
-        store.saveQuality(quality)
-        persist()
-        emit("音质偏好：${quality.label}（下一首生效）")
+        if (!networkAvailable) {
+            emit("当前没有网络，恢复后再切换音质")
+            return
+        }
+        reloadCurrentForAudioChange()
+    }
+
+    /** 选择音效（酷狗魔法音效）；实际是否生效以解析结果 [PlayerSnapshot.resolvedEffect] 为准。 */
+    fun setAudioEffect(effect: AudioEffect) {
+        val snapshot = _state.value
+        if (snapshot.audioEffect == effect) return
+        _state.update { it.copy(audioEffect = effect) }
+        store.saveAudioEffect(effect)
+        val track = snapshot.current ?: return
+        if (track.isLocal || track.id.startsWith("cloud:")) {
+            if (effect != AudioEffect.NONE) emit("当前歌曲不支持音效")
+            return
+        }
+        queueVersion++
+        invalidatePrefetch()
+        if (!networkAvailable) {
+            emit("当前没有网络，恢复后再切换音效")
+            return
+        }
+        reloadCurrentForAudioChange()
+    }
+
+    fun setPlaybackRate(rate: Float) {
+        val normalized = PlaybackRateSettings.normalize(rate)
+        if (normalized == _state.value.playbackRate) return
+        if (!engine.setSpeed(normalized)) {
+            emit("当前设备不支持 ${PlaybackRateSettings.display(normalized)} 倍速")
+            return
+        }
+        _state.update { it.copy(playbackRate = normalized) }
+        store.savePlaybackRate(normalized)
+    }
+
+    fun resetPlaybackRate() = setPlaybackRate(PlaybackRateSettings.DEFAULT)
+
+    /** 拖动均衡器滑杆时立即更新界面状态，系统音效参数按 60ms 合并下发。 */
+    fun setEqualizer(gains: List<Float>) {
+        val normalized = EqualizerSettings.normalizeGains(gains)
+        if (normalized == _state.value.equalizerGains) return
+        _state.update { it.copy(equalizerGains = normalized) }
+        store.saveEqualizerGains(normalized)
+        eqApplyHandler.removeCallbacks(eqApplyRunnable)
+        eqApplyHandler.postDelayed(eqApplyRunnable, EQ_APPLY_DEBOUNCE_MS)
+    }
+
+    fun resetEqualizer() = setEqualizer(EqualizerSettings.FLAT)
+
+    /**
+     * 切换音质/音效后重新解析当前曲：保持播放位置；原本暂停时加载完成后仍保持暂停。
+     * 与桌面端 `refreshCurrentTrack` 的 wasPlaying 语义一致。
+     */
+    private fun reloadCurrentForAudioChange() {
+        val snapshot = _state.value
+        if (snapshot.current == null) return
+        cancelRetryJobs()
+        waitingForNetwork = false
+        streamNeedsRefresh = true
+        autoPlayOnNextLoad = snapshot.isPlaying || snapshot.isBuffering
+        loadCurrent(
+            startAtMs = snapshot.positionMs.coerceAtLeast(0L),
+            skipOnFailure = false,
+            resetRetryBudget = true,
+            resetFailureBudget = true,
+            forceFreshLease = true,
+        )
     }
 
     fun playNext(track: Track) {
@@ -889,6 +992,11 @@ class PlaybackManager(
                     isBuffering = false,
                     streamLabel = "",
                     audioParamsLabel = "",
+                    audioEffect = AudioEffect.NONE,
+                    resolvedEffect = AudioEffect.NONE,
+                    resolvedQuality = null,
+                    qualityOverride = null,
+                    availableQualities = emptyList(),
                     lastError = null,
                     errorKind = null,
                     errorHint = null,
@@ -897,6 +1005,7 @@ class PlaybackManager(
                 )
             }
             persist()
+            store.saveAudioEffect(AudioEffect.NONE)
             stopPlayback()
             return
         }
@@ -971,6 +1080,11 @@ class PlaybackManager(
                 isBuffering = false,
                 streamLabel = "",
                 audioParamsLabel = "",
+                audioEffect = AudioEffect.NONE,
+                resolvedEffect = AudioEffect.NONE,
+                resolvedQuality = null,
+                qualityOverride = null,
+                availableQualities = emptyList(),
                 lastError = null,
                 errorKind = null,
                 errorHint = null,
@@ -979,6 +1093,7 @@ class PlaybackManager(
             )
         }
         persist()
+        store.saveAudioEffect(AudioEffect.NONE)
         stopPlayback()
     }
 
@@ -1172,6 +1287,10 @@ class PlaybackManager(
                 lyricState = LyricLoadState.IDLE,
                 streamLabel = "",
                 audioParamsLabel = "",
+                resolvedQuality = null,
+                resolvedEffect = AudioEffect.NONE,
+                qualityOverride = null,
+                availableQualities = emptyList(),
                 lastError = null,
                 errorKind = null,
                 errorHint = null,
@@ -1192,6 +1311,10 @@ class PlaybackManager(
     ) {
         val snapshot = _state.value
         val track = snapshot.current ?: return
+        val wantedQuality = snapshot.qualityOverride ?: snapshot.quality
+        val wantedEffect = snapshot.audioEffect
+        val autoPlayForLoad = autoPlayOnNextLoad
+        autoPlayOnNextLoad = true
         // 歌词与取链/播放器准备相互独立：网络慢或失败只影响歌词区域。
         ensureLyricsForCurrent()
         cancelRetryJobs()
@@ -1218,7 +1341,7 @@ class PlaybackManager(
             invalidatePrefetch()
             null
         } else {
-            takeValidPrefetch(track, snapshot.quality)
+            takeValidPrefetch(track, wantedQuality, wantedEffect)
         }
         if (prefetched == null) invalidatePrefetch()
         if (resetRetryBudget) retryCountForCurrent = 0
@@ -1244,6 +1367,9 @@ class PlaybackManager(
                 durationMs = if (track.durationMs > 0L) track.durationMs else it.durationMs,
                 streamLabel = "",
                 audioParamsLabel = "",
+                resolvedQuality = null,
+                resolvedEffect = AudioEffect.NONE,
+                availableQualities = emptyList(),
                 lastError = null,
                 errorKind = null,
                 errorHint = null,
@@ -1252,7 +1378,11 @@ class PlaybackManager(
                 networkAvailable = networkAvailable,
             )
         }
-        Log.i(TAG, "load start title=${track.title} quality=${snapshot.quality.name} local=${track.isLocal}")
+        Log.i(
+            TAG,
+            "load start title=${track.title} quality=${wantedQuality.name} " +
+                "effect=${wantedEffect.apiValue} local=${track.isLocal}",
+        )
         PlaybackService.start(appContext)
         playJob = scope.launch {
             try {
@@ -1260,7 +1390,7 @@ class PlaybackManager(
                     if (track.isLocal) {
                         resolveLocalLease(track)
                     } else {
-                        prefetched ?: resolveTrack(track, snapshot.quality)
+                        prefetched ?: resolveTrack(track, wantedQuality, wantedEffect)
                     }
                 }
                 if (myGeneration != generation) return@launch
@@ -1278,9 +1408,29 @@ class PlaybackManager(
                     return@launch
                 }
                 currentStream = lease
-                _state.update { it.copy(streamLabel = leaseLabel(lease, track), isBuffering = true) }
+                val available = when {
+                    track.isLocal || track.id.startsWith("cloud:") -> emptyList()
+                    lease.availableQualities.isNotEmpty() -> lease.availableQualities
+                    else -> AudioResolution.fallbackQualities(track)
+                }
+                _state.update {
+                    it.copy(
+                        streamLabel = leaseLabel(lease, track),
+                        isBuffering = true,
+                        resolvedQuality = lease.quality,
+                        resolvedEffect = lease.audioEffect,
+                        qualityOverride = null,
+                        availableQualities = available,
+                    )
+                }
+                if (wantedEffect != AudioEffect.NONE && lease.audioEffect != wantedEffect &&
+                    !track.isLocal && !track.id.startsWith("cloud:")
+                ) {
+                    emit("当前歌曲暂无「${wantedEffect.label}」音效，已回退原声")
+                }
                 Log.i(TAG, "engine load accepted")
-                if (!engine.load(lease.url, pendingStartMs)) {
+                preparedAutoPlay = autoPlayForLoad
+                if (!engine.load(lease.url, pendingStartMs, autoPlayForLoad)) {
                     handleFailure(
                         PlaybackFailure(
                             kind = if (track.isLocal) PlaybackErrorKind.DECODE else PlaybackErrorKind.URL_EXPIRED,
@@ -1530,12 +1680,18 @@ class PlaybackManager(
             emit("平台播放引擎初始化失败")
             return false
         }
+        engine.setSpeed(_state.value.playbackRate)
+        engine.setEqualizer(_state.value.equalizerGains)
         Log.i(TAG, "engine ready platform=MediaPlayer")
         return true
     }
 
-    private suspend fun resolveTrack(track: Track, quality: AudioQuality): StreamLease {
-        val auth = auth ?: return client.resolve(track, quality)
+    private suspend fun resolveTrack(
+        track: Track,
+        quality: AudioQuality,
+        effect: AudioEffect = AudioEffect.NONE,
+    ): StreamLease {
+        val auth = auth ?: return client.resolve(track, quality, effect = effect)
         val session = auth.sessionSnapshot()
         val device = if (session == null) {
             // 匿名播放：设备注册失败时仍走旧的公开取链，登录后的取链不能这样绕回。
@@ -1559,7 +1715,7 @@ class PlaybackManager(
             DebugFaults.applyResolveDelay()
             DebugFaults.nextResolveFailure()?.let { throw it }
         }
-        return client.resolve(track, quality, device?.takeIf { it.readyForSongUrl }, session)
+        return client.resolve(track, quality, device?.takeIf { it.readyForSongUrl }, session, effect)
     }
 
     private fun pauseEngineInternal(releaseFocus: Boolean) {
@@ -1598,6 +1754,8 @@ class PlaybackManager(
                 isBuffering = false,
                 streamLabel = "",
                 audioParamsLabel = "",
+                resolvedQuality = null,
+                resolvedEffect = AudioEffect.NONE,
                 lastError = null,
                 errorKind = null,
                 errorHint = null,
@@ -1817,6 +1975,8 @@ class PlaybackManager(
                 isBuffering = false,
                 positionMs = resumeAt,
                 streamLabel = "",
+                resolvedQuality = null,
+                resolvedEffect = AudioEffect.NONE,
                 waitingForNetwork = false,
                 lastError = failure.userMessage,
                 errorKind = failure.kind,
@@ -1922,6 +2082,8 @@ class PlaybackManager(
                 isBuffering = false,
                 positionMs = resumeAt,
                 streamLabel = "",
+                resolvedQuality = null,
+                resolvedEffect = AudioEffect.NONE,
                 waitingForNetwork = true,
                 lastError = if (failure.kind == PlaybackErrorKind.OFFLINE) {
                     "网络已断开，正在等待恢复"
@@ -2040,6 +2202,8 @@ class PlaybackManager(
                 isPaused = false,
                 isBuffering = false,
                 streamLabel = "",
+                resolvedQuality = null,
+                resolvedEffect = AudioEffect.NONE,
                 waitingForNetwork = false,
             )
         }
@@ -2232,10 +2396,12 @@ class PlaybackManager(
         } else {
             max(_state.value.durationMs, _state.value.current?.durationMs ?: 0L)
         }
+        val autoPlay = preparedAutoPlay
+        preparedAutoPlay = true
         _state.update {
             it.copy(
-                isPlaying = true,
-                isPaused = false,
+                isPlaying = autoPlay,
+                isPaused = !autoPlay,
                 isBuffering = false,
                 positionMs = startAt,
                 durationMs = duration,
@@ -2248,11 +2414,13 @@ class PlaybackManager(
                 waitingForNetwork = false,
             )
         }
-        Log.i(TAG, "playing title=${_state.value.current?.title} durationMs=$duration")
+        Log.i(TAG, "playing title=${_state.value.current?.title} durationMs=$duration autoPlay=$autoPlay")
         diagnostics.record(
             "playback",
             "prepared",
-            "afterRetries=$recoveredRetries label=${_state.value.streamLabel} quality=${_state.value.quality.name}",
+            "afterRetries=$recoveredRetries label=${_state.value.streamLabel} " +
+                "quality=${_state.value.quality.name} effect=${_state.value.audioEffect.apiValue} " +
+                "rate=${_state.value.playbackRate} autoPlay=$autoPlay",
             _state.value.current,
         )
         _state.value.current?.let(::markPlayed)
@@ -2438,15 +2606,21 @@ class PlaybackManager(
         shuffleHistory.addAll(remapped)
     }
 
-    private fun takeValidPrefetch(track: Track, quality: AudioQuality): StreamLease? {
+    private fun takeValidPrefetch(
+        track: Track,
+        quality: AudioQuality,
+        effect: AudioEffect,
+    ): StreamLease? {
         val lease = prefetchedLease ?: return null
         val fresh = prefetchedTrackId == track.id &&
             prefetchedQuality == quality &&
+            prefetchedEffect == effect &&
             SystemClock.elapsedRealtime() - prefetchedAtMs <= PREFETCH_TTL_MS
         if (!fresh) return null
         prefetchedLease = null
         prefetchedTrackId = null
         prefetchedQuality = null
+        prefetchedEffect = null
         prefetchedAtMs = 0L
         prefetchJob = null
         prefetchingTrackId = null
@@ -2462,6 +2636,7 @@ class PlaybackManager(
         prefetchNextAttemptAtMs = 0L
         prefetchedTrackId = null
         prefetchedQuality = null
+        prefetchedEffect = null
         prefetchedLease = null
         prefetchedAtMs = 0L
     }
@@ -2490,22 +2665,25 @@ class PlaybackManager(
         ) {
             return
         }
-        val quality = snapshot.quality
+        val quality = snapshot.qualityOverride ?: snapshot.quality
+        val effect = snapshot.audioEffect
         val version = queueVersion
         val currentId = snapshot.current?.id
         val myGeneration = generation
         prefetchingTrackId = track.id
         prefetchJob = scope.launch {
             try {
-                val lease = withContext(Dispatchers.IO) { resolveTrack(track, quality) }
+                val lease = withContext(Dispatchers.IO) { resolveTrack(track, quality, effect) }
                 if (
                     myGeneration == generation &&
                     version == queueVersion &&
                     _state.value.current?.id == currentId &&
-                    _state.value.quality == quality
+                    _state.value.quality == quality &&
+                    _state.value.audioEffect == effect
                 ) {
                     prefetchedTrackId = track.id
                     prefetchedQuality = quality
+                    prefetchedEffect = effect
                     prefetchedLease = lease
                     prefetchedAtMs = SystemClock.elapsedRealtime()
                     prefetchFailureCount = 0
@@ -2551,6 +2729,7 @@ class PlaybackManager(
         private const val PREFETCH_AFTER_MS = 8_000L
         private const val STABLE_POSITION_MS = 3_000L
         private const val PREFETCH_TTL_MS = 10 * 60 * 1000L
+        private const val EQ_APPLY_DEBOUNCE_MS = 60L
         private const val DUCK_VOLUME = 0.25f
         private const val AUDIO_FOCUS_UNAVAILABLE = "其他应用正在使用音频，暂时无法播放"
         private const val LOCAL_UNAVAILABLE_MESSAGE =
@@ -2562,16 +2741,17 @@ class PlaybackManager(
             return Regex("https?://\\S+").replace(raw, "<url>").take(500)
         }
 
-        private fun leaseLabel(lease: StreamLease, track: Track): String {
-            if (track.isLocal) return "本地文件"
-            val base = when (lease.quality) {
-                AudioQuality.STANDARD -> "标准"
-                AudioQuality.HIGH -> "HQ"
-                AudioQuality.LOSSLESS -> "无损"
-            }
-            val label = if (lease.bitRate > 0) "$base · ${lease.bitRate / 1000} kbps" else base
-            return if (lease.isTrialHint) "$label · 试听片段" else label
+    private fun leaseLabel(lease: StreamLease, track: Track): String {
+        if (track.isLocal) return "本地文件"
+        val base = lease.quality.label
+        val label = if (lease.bitRate > 0) "$base · ${lease.bitRate / 1000} kbps" else base
+        val withEffect = if (lease.audioEffect != AudioEffect.NONE) {
+            "$label · 音效:${lease.audioEffect.label}"
+        } else {
+            label
         }
+        return if (lease.isTrialHint) "$withEffect · 试听片段" else withEffect
+    }
 
         private fun audioParamsLabel(params: AudioParams): String {
             val kind = if (params.isLossless) "无损" else "有损"

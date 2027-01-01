@@ -1,6 +1,7 @@
 package com.yanmusic.engine.app
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -52,6 +53,9 @@ private data class DownloadedLyrics(
 class KugouClient(
     private val client: OkHttpClient = defaultClient(),
 ) {
+    /** `/v2/get_res_privilege/lite` 的 relate_goods 缓存；只在成功拿到非空结果时写入。 */
+    private val relateGoodsCache = java.util.concurrent.ConcurrentHashMap<String, List<RelateGood>>()
+
     suspend fun search(keyword: String, page: Int = 1): List<Track> = withContext(Dispatchers.IO) {
         val encoded = URLEncoder.encode(keyword, Charsets.UTF_8.name())
         // mobilecdn.kugou.com 的证书不包含该主机名；只对这一条只读搜索/榜单域名放行明文。
@@ -132,12 +136,15 @@ class KugouClient(
 
     /**
      * 依次尝试用户想要的音质、较低的可用音质；实际档位以 CDN 返回为准。
+     * [effect] 非 [AudioEffect.NONE] 时先按权益接口的 relate_goods 找音效 hash 再取链，
+     * 失败时回退到普通取链并把实际音效标记为 [AudioEffect.NONE]。
      */
     suspend fun resolve(
         track: Track,
         wanted: AudioQuality,
         device: KugouDevice? = null,
         session: KugouSession? = null,
+        effect: AudioEffect = AudioEffect.NONE,
     ): StreamLease = withContext(Dispatchers.IO) {
         ListenTogetherProtocol.roomSourceFromTrackId(track.id)?.let { source ->
             if (device?.readyForSongUrl != true) {
@@ -203,7 +210,7 @@ class KugouClient(
             throw KugouException("这不是一首可播放的在线歌曲", PlaybackErrorKind.UPSTREAM_PROTOCOL)
         }
         if (device?.readyForSongUrl == true) {
-            return@withContext resolveWithRights(track, wanted, device, session)
+            return@withContext resolveWithRights(track, wanted, device, session, effect)
         }
         if (session != null) {
             throw KugouException(
@@ -211,8 +218,9 @@ class KugouClient(
                 PlaybackErrorKind.UPSTREAM_UNAVAILABLE,
             )
         }
+        // 匿名公开取链不支持音效参数，只按曲目元数据尝试音质。
         val candidates = when (wanted) {
-            AudioQuality.LOSSLESS -> listOfNotNull(
+            AudioQuality.SUPER, AudioQuality.HIRES, AudioQuality.LOSSLESS -> listOfNotNull(
                 track.losslessHash.takeIf { it.isNotBlank() }?.let { it to "flac" },
                 track.highHash.takeIf { it.isNotBlank() }?.let { it to "hq" },
                 track.hash to "128",
@@ -225,7 +233,11 @@ class KugouClient(
         }
         for ((hash, branch) in candidates.distinctBy { it.first.lowercase() }) {
             val lease = tryTracker(hash.lowercase(), branch)
-            if (lease != null) return@withContext lease
+            if (lease != null) {
+                return@withContext lease.copy(
+                    availableQualities = AudioResolution.fallbackQualities(track),
+                )
+            }
         }
         throw KugouException(
             "这首歌暂时没有可用的播放地址，可能需要登录、会员，或已下架",
@@ -238,8 +250,15 @@ class KugouClient(
         wanted: AudioQuality,
         device: KugouDevice,
         session: KugouSession?,
+        effect: AudioEffect,
     ): StreamLease {
-        val candidates = qualityCandidates(track, wanted)
+        val goods = ensureRelateGoods(track, device, session)
+        val available = AudioResolution.availableQualities(goods)
+            .ifEmpty { AudioResolution.fallbackQualities(track) }
+        if (effect != AudioEffect.NONE) {
+            resolveEffect(track, device, session, goods, effect, available)?.let { return it }
+        }
+        val candidates = qualityCandidates(track, wanted, goods)
         var lastFailure: KugouSongUrlException? = null
         for (candidate in candidates) {
             try {
@@ -267,6 +286,8 @@ class KugouClient(
                     bitRate = result.bitRate,
                     contentType = contentTypeFor(result.extName),
                     isTrialHint = result.isTrial,
+                    audioEffect = AudioEffect.NONE,
+                    availableQualities = available,
                 )
             } catch (expired: KugouAuthExpiredException) {
                 throw expired
@@ -278,7 +299,7 @@ class KugouClient(
         // 完整播放拿不到时才尝试上游的试听部分；只有上游明确标记为非完整音频才接受，
         // 不把完整文件伪装成“试听”，也不使用试听入口绕过权益。
         val trial = tryTrial(device, session, track)
-        if (trial != null) return trial
+        if (trial != null) return trial.copy(availableQualities = available)
         if (lastFailure != null) throw lastFailure
         throw KugouException(
             "这首歌暂时没有可用的播放地址，可能需要登录、会员，或已下架",
@@ -286,18 +307,190 @@ class KugouClient(
         )
     }
 
-    internal fun qualityCandidates(track: Track, wanted: AudioQuality): List<QualityCandidate> = when (wanted) {
-        AudioQuality.LOSSLESS -> listOfNotNull(
-            track.losslessHash.takeIf { it.isNotBlank() }?.let { QualityCandidate("flac", it.lowercase()) },
-            track.highHash.takeIf { it.isNotBlank() }?.let { QualityCandidate("320", it.lowercase()) },
-            track.hash.takeIf { it.isNotBlank() }?.let { QualityCandidate("128", it.lowercase()) },
-        )
-        AudioQuality.HIGH -> listOfNotNull(
-            track.highHash.takeIf { it.isNotBlank() }?.let { QualityCandidate("320", it.lowercase()) },
-            track.hash.takeIf { it.isNotBlank() }?.let { QualityCandidate("128", it.lowercase()) },
-        )
-        AudioQuality.STANDARD -> listOf(QualityCandidate("128", track.hash.lowercase()))
-    }.distinctBy { it.hash to it.quality }
+    /**
+     * 按桌面端 resolver 的规则取音效地址：先用权益接口 relate_goods 中匹配的音效 hash，
+     * 再用原曲 hash 兜底；音效失败时返回 null 让调用方回退普通取链。
+     */
+    private suspend fun resolveEffect(
+        track: Track,
+        device: KugouDevice,
+        session: KugouSession?,
+        goods: List<RelateGood>,
+        effect: AudioEffect,
+        available: List<AudioQuality>,
+    ): StreamLease? {
+        val matched = goods.firstOrNull { it.quality == effect.apiValue && it.hash != null }
+        val hashes = listOfNotNull(matched?.hash, track.hash.takeIf { it.isNotBlank() })
+            .map { it.lowercase() }
+            .distinct()
+        for (hash in hashes) {
+            try {
+                val result = requestSongUrl(
+                    device = device,
+                    session = session,
+                    hash = hash,
+                    quality = effect.requestQuality,
+                    albumId = track.albumId.toLongOrNull() ?: 0L,
+                    albumAudioId = track.albumAudioId.toLongOrNull() ?: 0L,
+                    freePart = false,
+                    expectedDurationMs = track.durationMs,
+                )
+                val url = result.urls.firstOrNull().orEmpty()
+                if (url.isBlank()) continue
+                val ext = result.extName.lowercase().ifBlank {
+                    runCatching {
+                        url.toHttpUrl().encodedPath.substringAfterLast('.', "").lowercase()
+                    }.getOrDefault("")
+                }
+                // 人声/伴奏由双轨 mkv 返回：桌面端用 mpv-mkv://track=2|1 抽轨，
+                // 系统 MediaPlayer 不能选轨，移动端直接视为不可用并回退原声，避免放出错误音轨。
+                if (ext == "mkv") continue
+                return StreamLease(
+                    url = url,
+                    quality = actualQuality(result.bitRate, result.extName),
+                    bitRate = result.bitRate,
+                    contentType = contentTypeFor(result.extName),
+                    isTrialHint = result.isTrial,
+                    audioEffect = effect,
+                    availableQualities = available,
+                )
+            } catch (expired: KugouAuthExpiredException) {
+                throw expired
+            } catch (failure: KugouSongUrlException) {
+                if (failure.failure == SongUrlFailure.VERIFICATION) throw failure
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // 单个音效 hash 失败不影响后续回退
+            }
+        }
+        return null
+    }
+
+    internal fun qualityCandidates(track: Track, wanted: AudioQuality): List<QualityCandidate> =
+        qualityCandidates(track, wanted, emptyList())
+
+    /**
+     * 优先用权益接口的 relate_goods 选出目标音质的 hash（与桌面端 doesRelateGoodMatchQuality 同规则），
+     * 再用曲目元数据（highHash / losslessHash / hash）兜底。
+     */
+    internal fun qualityCandidates(
+        track: Track,
+        wanted: AudioQuality,
+        goods: List<RelateGood>,
+    ): List<QualityCandidate> {
+        val result = mutableListOf<QualityCandidate>()
+        if (goods.isNotEmpty()) {
+            for (quality in AudioResolution.candidatesFor(wanted)) {
+                val matched = goods.firstOrNull {
+                    it.hash != null && AudioResolution.matchesQuality(it, quality)
+                } ?: continue
+                result += QualityCandidate(quality.apiQuality, matched.hash!!.lowercase())
+            }
+        }
+        val fallback = when (wanted) {
+            AudioQuality.SUPER, AudioQuality.HIRES, AudioQuality.LOSSLESS -> listOfNotNull(
+                track.losslessHash.takeIf { it.isNotBlank() }?.let {
+                    QualityCandidate("flac", it.lowercase())
+                },
+                track.highHash.takeIf { it.isNotBlank() }?.let {
+                    QualityCandidate("320", it.lowercase())
+                },
+                track.hash.takeIf { it.isNotBlank() }?.let {
+                    QualityCandidate("128", it.lowercase())
+                },
+            )
+            AudioQuality.HIGH -> listOfNotNull(
+                track.highHash.takeIf { it.isNotBlank() }?.let {
+                    QualityCandidate("320", it.lowercase())
+                },
+                track.hash.takeIf { it.isNotBlank() }?.let {
+                    QualityCandidate("128", it.lowercase())
+                },
+            )
+            AudioQuality.STANDARD -> listOf(QualityCandidate("128", track.hash.lowercase()))
+        }
+        result += fallback
+        return result.distinctBy { it.hash to it.quality }
+    }
+
+    private suspend fun ensureRelateGoods(
+        track: Track,
+        device: KugouDevice,
+        session: KugouSession?,
+    ): List<RelateGood> {
+        val key = "${track.hash.lowercase()}:${track.albumId}"
+        relateGoodsCache[key]?.let { return it }
+        val goods = try {
+            privilegeLite(device, session, track.hash, track.albumId)
+        } catch (expired: KugouAuthExpiredException) {
+            throw expired
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        if (goods.isNotEmpty()) relateGoodsCache[key] = goods
+        return goods
+    }
+
+    /** 桌面端 `server/module/privilege_lite.js`：Android 签名 POST，x-router 指向 media.store.kugou.com。 */
+    private suspend fun privilegeLite(
+        device: KugouDevice,
+        session: KugouSession?,
+        hash: String,
+        albumId: String,
+    ): List<RelateGood> {
+        val body = JSONObject().apply {
+            put("appid", KugouProtocol.APP_ID.toInt())
+            put("area_code", 1)
+            put("behavior", "play")
+            put("clientver", KugouProtocol.CLIENT_VER.toInt())
+            put("need_hash_offset", 1)
+            put("relate", 1)
+            put("support_verify", 1)
+            put(
+                "resource",
+                JSONArray().apply {
+                    put(
+                        JSONObject().apply {
+                            put("type", "audio")
+                            put("page_id", 0)
+                            put("hash", hash.lowercase())
+                            put("album_id", albumId.toLongOrNull() ?: 0L)
+                        },
+                    )
+                },
+            )
+            put(
+                "qualities",
+                JSONArray().apply {
+                    listOf(
+                        "128", "320", "flac", "high", "viper_atmos",
+                        "viper_tape", "viper_clear", "super", "multitrack",
+                    ).forEach { put(it) }
+                },
+            )
+        }
+        val response = withContext(Dispatchers.IO) {
+            postAndroidJson(
+                baseUrl = "https://gateway.kugou.com",
+                path = "/v2/get_res_privilege/lite",
+                body = body,
+                device = device,
+                session = session,
+                nowMs = System.currentTimeMillis(),
+                extraHeaders = mapOf(
+                    "x-router" to "media.store.kugou.com",
+                    "Content-Type" to "application/json",
+                ),
+            )
+        }
+        if (response.ssaCode.isNotBlank()) return emptyList()
+        val root = runCatching { JSONObject(response.body) }.getOrNull() ?: return emptyList()
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        return AudioResolution.parseRelateGoods(root)
+    }
 
     private suspend fun tryTrial(
         device: KugouDevice,
@@ -2742,7 +2935,9 @@ class KugouClient(
     private fun actualQuality(bitRate: Int, extName: String): AudioQuality {
         val ext = extName.lowercase()
         return when {
-            ext == "flac" || bitRate >= 700_000 -> AudioQuality.LOSSLESS
+            ext == "dsf" || ext == "dff" || ext == "dsd" -> AudioQuality.SUPER
+            ext == "flac" || bitRate >= 700_000 ->
+                if (bitRate >= 1_800_000) AudioQuality.HIRES else AudioQuality.LOSSLESS
             bitRate >= 200_000 -> AudioQuality.HIGH
             else -> AudioQuality.STANDARD
         }
@@ -2860,7 +3055,12 @@ class KugouClient(
                 .containsMatchIn(upstreamMessage)
             val qualityLabel = when (quality) {
                 "flac" -> "无损"
-                "320" -> "HQ"
+                "320" -> "高品质"
+                "high" -> "Hi-Res"
+                "super" -> "臻品"
+                "acappella" -> "人声/伴奏"
+                in listOf("magic_piano", "magic_subwoofer", "magic_ancient", "magic_surnay", "magic_dj") -> "音效"
+                "viper_tape", "viper_atmos", "viper_clear" -> "蝰蛇音效"
                 else -> "标准"
             }
             val verificationEventId = ssaCode.ifBlank {

@@ -877,7 +877,7 @@ private fun YanMiniPlayerBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .height(2.dp),
+                .height(3.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -891,7 +891,7 @@ private fun YanMiniPlayerBar(
                     .fillMaxWidth(fraction)
                     .fillMaxHeight()
                     .clip(CircleShape)
-                    .background(Brush.horizontalGradient(listOf(palette.accent, palette.secondary))),
+                    .background(palette.accent),
             )
         }
         Row(
@@ -951,21 +951,28 @@ private fun YanMiniPlayerBar(
                         strokeWidth = 2.dp,
                         color = palette.accent,
                     )
+                } else if (state.isPlaying) {
+                    Icon(
+                        imageVector = TablerIcons.Pause,
+                        contentDescription = "暂停",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
                 } else {
                     Icon(
-                        imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (state.isPlaying) "暂停" else "播放",
+                        imageVector = TablerIcons.Play,
+                        contentDescription = "播放",
                         tint = palette.textPrimary,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(17.dp).offset(x = 1.dp),
                     )
                 }
             }
             IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
                 Icon(
-                    imageVector = Icons.Rounded.SkipNext,
+                    imageVector = TablerIcons.PlayerSkipForward,
                     contentDescription = "下一首",
                     tint = palette.textSecondary,
-                    modifier = Modifier.size(26.dp),
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }
@@ -977,7 +984,7 @@ internal fun YanSectionTitle(
     title: String,
     subtitle: String? = null,
     actionLabel: String? = null,
-    actionIcon: ImageVector = Icons.Rounded.PlayArrow,
+    actionIcon: ImageVector = TablerIcons.Play,
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -1217,7 +1224,7 @@ internal fun YanSongRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (current) {
                     Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
+                        imageVector = TablerIcons.Adjustments,
                         contentDescription = "正在播放",
                         tint = palette.accent,
                         modifier = Modifier.size(15.dp),
@@ -1324,7 +1331,7 @@ internal fun YanSongCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.MoreHoriz,
+                        imageVector = TablerIcons.Dots,
                         contentDescription = "《${track.title}》的更多操作",
                         tint = palette.textPrimary,
                         modifier = Modifier.size(17.dp),
@@ -1345,12 +1352,21 @@ internal fun YanSongCard(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (playing) "暂停《${track.title}》" else "播放《${track.title}》",
-                    tint = if (current) palette.accent else Color.White,
-                    modifier = Modifier.size(17.dp),
-                )
+                if (playing) {
+                    Icon(
+                        imageVector = TablerIcons.Pause,
+                        contentDescription = "暂停《${track.title}》",
+                        tint = if (current) palette.accent else Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = TablerIcons.Play,
+                        contentDescription = "播放《${track.title}》",
+                        tint = if (current) palette.accent else Color.White,
+                        modifier = Modifier.size(15.dp).offset(x = 1.dp),
+                    )
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -1625,7 +1641,7 @@ internal fun TrackActionDialog(
                 }
                 Spacer(Modifier.height(10.dp))
                 TrackMenuAction(
-                    icon = Icons.Rounded.PlaylistPlay,
+                    icon = TablerIcons.MusicPlus,
                     title = "下一首播放",
                     subtitle = "排在当前歌曲之后，随机模式也优先",
                     onClick = {
@@ -1634,7 +1650,7 @@ internal fun TrackActionDialog(
                     },
                 )
                 TrackMenuAction(
-                    icon = Icons.Rounded.QueueMusic,
+                    icon = TablerIcons.List,
                     title = "加入播放队列",
                     subtitle = "追加到队列末尾",
                     onClick = {
@@ -1643,7 +1659,7 @@ internal fun TrackActionDialog(
                     },
                 )
                 TrackMenuAction(
-                    icon = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    icon = if (favorite) TablerIcons.HeartFilled else TablerIcons.Heart,
                     title = if (favorite) "取消收藏" else "收藏",
                     subtitle = if (favorite) "从“我的收藏”移除" else "保存到本机音乐库",
                     onClick = {

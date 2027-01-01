@@ -1,10 +1,26 @@
 # YanMusicMobile
 
-YanMusic 的 Android 原生移动端。当前发布 **v0.8.0-alpha.4 预览版**（桌面功能与外观对齐）：在线内容只接酷狗单音源；在 v0.7.0 的错误分类/有限重试/离线恢复/脱敏诊断之上，补齐全部登录方式（酷狗扫码、手机验证码、账号密码、手动 token、**微信直接打开微信 App 授权**）、每日畅听/概念 VIP 权益、探索发现、我最喜爱分类、私人 FM、已购音乐、播放历史与统计、听歌档案、我的云盘（含 SAF 上传与取链）、一起听（众乐房）、主题/主题色/字体/歌词外观/系统减少动画，并换用 YanMusic 官方图标与“为您推荐 / 探索发现 / 搜索 / 我的乐库 / 我的”导航。安装包与 SHA-256 见 [GitHub Release v0.8.0-alpha.4](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.4)。**这是 alpha 预览，不代表 v0.8.0 门槛通过**：微信授权/登录需真实 AppID/AppSecret、中转部署与实体手机验证（发布包未含凭据），短信/密码登录真实上游、UI 逐页对照桌面、v0.7.0 退出门余项尚未完成，详见 [v0.8.0-alpha.4 验证记录](docs/VERIFICATION-v0.8.0-alpha.4.md)；v0.9 完成正式发布门槛。
+YanMusic 的 Android 原生移动端。当前发布 **v0.8.0-alpha.5 预览版**（桌面功能与外观对齐）：在线内容只接酷狗单音源；在 v0.7.0 的错误分类/有限重试/离线恢复/脱敏诊断之上，补齐全部登录方式（酷狗扫码、手机验证码、账号密码、手动 token、**微信直接打开微信 App 授权**）、每日畅听/概念 VIP 权益、探索发现、我最喜爱分类、私人 FM、已购音乐、播放历史与统计、听歌档案、我的云盘（含 SAF 上传与取链）、一起听（众乐房）、主题/主题色/字体/歌词外观/系统减少动画，播放页对齐桌面（Color Wiping 逐字歌词、倍速/音质/音效与均衡器、桌面同款进度条与 Tabler 图标），并换用 YanMusic 官方图标与“为您推荐 / 探索发现 / 搜索 / 我的乐库 / 我的”导航。安装包与 SHA-256 见 [GitHub Release v0.8.0-alpha.5](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.5)。**这是 alpha 预览，不代表 v0.8.0 门槛通过**：微信授权/登录需真实 AppID/AppSecret、中转部署与实体手机验证（发布包未含凭据），短信/密码登录真实上游、UI 逐页对照桌面、v0.7.0 退出门余项尚未完成，详见 [v0.8.0-alpha.5 验证记录](docs/VERIFICATION-v0.8.0-alpha.5.md)；v0.9 完成正式发布门槛。
 
-> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补2026-12-31-加入登录全局-ui正式版前置)）；最新 WSA 真实验证记录见 [v0.8.0-alpha.4 验证记录](docs/VERIFICATION-v0.8.0-alpha.4.md)（卡片观感/动效/账号档案）与 [v0.8.0-alpha.3 验证记录](docs/VERIFICATION-v0.8.0-alpha.3.md)（UI 对照第一轮）与 [v0.8.0-alpha.2 验证记录](docs/VERIFICATION-v0.8.0-alpha.2.md)（微信实现与真实账号验收）、[v0.8.0-alpha.1 验证记录](docs/VERIFICATION-v0.8.0-alpha.1.md)，v0.8 各功能取舍见 [ADR-006 起](docs/DECISIONS.md)（旧版验证：[v0.7.0](docs/VERIFICATION-v0.7.0.md)、[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
+> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补2026-12-31-加入登录全局-ui正式版前置)）；最新 WSA 真实验证记录见 [v0.8.0-alpha.5 验证记录](docs/VERIFICATION-v0.8.0-alpha.5.md)（歌词 Color Wiping/播放控制/音效与均衡器）与 [v0.8.0-alpha.4 验证记录](docs/VERIFICATION-v0.8.0-alpha.4.md)（卡片观感/动效/账号档案）与 [v0.8.0-alpha.3 验证记录](docs/VERIFICATION-v0.8.0-alpha.3.md)（UI 对照第一轮）与 [v0.8.0-alpha.2 验证记录](docs/VERIFICATION-v0.8.0-alpha.2.md)（微信实现与真实账号验收）、[v0.8.0-alpha.1 验证记录](docs/VERIFICATION-v0.8.0-alpha.1.md)，v0.8 各功能取舍见 [ADR-006 起](docs/DECISIONS.md)（旧版验证：[v0.7.0](docs/VERIFICATION-v0.7.0.md)、[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
 
 ![平板横屏首页（v0.8.0-alpha.1 release）](docs/screenshots/v0.8-home.png)
+
+## v0.8.0-alpha.5 新增（预览）
+
+- **歌词对齐桌面并改为连续染色（Color Wiping）**：当前行 30sp / 其他行 22sp、行距与内边距按桌面 `LyricScroller.vue` 比例；当前行居中、上下渐隐；逐字按字符起止时间从左向右连续擦除染色（不再到点跳色），每帧至多两次文本绘制；点击歌词行可跳转播放。
+- **倍速 / 音质 / 音效与均衡器对齐桌面**：倍速 0.1–5.0（0.1 步进、0.5/0.75/1.0/1.25/1.5/2.0/3.0 预设，非默认时按钮显示倍速徽标）；音质 5 档（标准 SD / 高品质 HQ / 无损 SQ / Hi-Res HR / 臻品音质 DSD）优先按 `relate_goods` 取链并逐级回退，切换后重载并保持进度；音效 11 预设（原声/钢琴/人声/伴奏/重低音/古风/唢呐/DJ/蝰蛇母带/蝰蛇全景声/蝰蛇超清）走酷狗音效流，均衡器 10 段 + 8 预设（`DynamicsProcessing` pre-EQ，含 headroom 衰减），空间音效页签提示“暂无音效文件”；“我的”页移除“音质偏好”行。
+- **进度条与图标搬用桌面同款**：进度条改为桌面 Slider 样式（3px 轨道、10dp 白色圆形滑块、主色已播段、10sp 等宽时间）；播放页、迷你播放条、歌曲行/卡片、操作弹窗全部换用桌面 Tabler 线性图标（gauge / AudioWave / adjustments / list / repeat / repeat-once / shuffle / skip-back / skip-forward / play / pause / heart / dots / chevron-down / check / x 等）；功能按钮角标改为桌面同款白底黑字胶囊并修复被圆形裁剪导致“SQ 角标显示不全”的问题。
+- **修复均衡器挂载失败**：`DynamicsProcessing.Config.Builder` 的 `preEqInUse` 参数与频段数不匹配导致 WSA 运行时 `IllegalArgumentException: PreEqBandCount changed from 0 to 10`，已修正并在 `onPreparedListener` 重试挂载（日志 `DynamicsProcessing attached session=… bands=10`）。
+- **验证与边界**：198 项单测、`lintVitalRelease`、签名与 16KB 对齐通过；版本 `0.8.0-alpha.5`/12，产物 `artifacts/YanMusicMobile-v0.8.0-alpha.5.apk`（SHA-256 `5c4c4328…b68b`）。WSA 覆盖安装验收：Color Wiping 逐字染色、倍速/音质/音效/均衡器弹层与切换重载、徽标显示、均衡器挂载。**仍未完成**：搜索分类页签、登录后首页“推荐歌单”、独立设置页与侧栏齿轮入口、侧栏歌单区、微信真机授权、短信/密码真实上游、v0.7.0 退出门余项、实体机/竖屏、副歌词逐字染色与空间音效 IR。
+
+![v0.8.0-alpha.5 播放页（Color Wiping 歌词 + 桌面同款进度条/图标/徽标）](docs/screenshots/v0.8-ui-player-alpha5.png)
+
+![v0.8.0-alpha.5 播放倍速弹层](docs/screenshots/v0.8-ui-player-speed-alpha5.png)
+
+![v0.8.0-alpha.5 音质选择弹层](docs/screenshots/v0.8-ui-player-quality-alpha5.png)
+
+![v0.8.0-alpha.5 音效与均衡器弹层](docs/screenshots/v0.8-ui-player-eq-alpha5.png)
 
 ## v0.8.0-alpha.4 新增（预览）
 

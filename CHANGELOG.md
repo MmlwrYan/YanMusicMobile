@@ -2,6 +2,38 @@
 
 本项目从 `v0.1.0` 起按语义化版本记录。v0.x 是预发布阶段，minor 版本可以调整内部结构；patch 版本不破坏已保存的本机数据。
 
+## [0.8.0-alpha.5] - 2027-01-01
+
+v0.8 第五个预览版：播放页全面对齐桌面端——歌词改为连续逐字染色（Color Wiping）并按桌面比例放大字号与行距，补齐播放倍速 / 音质 / 音效与均衡器，进度条与全部图标搬用桌面同款（Tabler 线性图标 + 桌面 Slider 样式），修复 SQ 角标被裁剪显示不全与均衡器挂载失败。
+
+GitHub Release：[v0.8.0-alpha.5](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.5)（Release ID `__RELEASE_ID__`，prerelease；APK 资产 digest `sha256:5c4c4328b4455cbb72ce98eb812f4bf6e615d40e4ef0f820f368ca356540b68b`）
+
+### 新增
+
+- **歌词 Color Wiping（对齐桌面 `LyricScroller.vue` / `useYrcAnimation.ts`）**：当前行 `30sp`（平板 30sp / 紧凑 24sp 基准再乘行缩放）、其他行 `22sp`，副歌词 17/15sp，行内边距与行距按桌面比例放大；当前行居中（`LazyColumn` + 半屏 `contentPadding` + 平滑滚动）、上下边缘渐隐（`DstIn` 垂直渐变遮罩）。逐字染色不再到点跳色：每个字符按起止时间计算 `progress`，在已播色整行文本上用 `clipRect` 从左向右连续擦除叠加，每帧至多两次 `drawText`；帧时钟 `withFrameNanos` 外推位置（250ms 播放器 tick 作锚点，漂移超过 350ms 才重锚），倍速播放与暂停均正确。点击歌词行跳转到该行（`PlaybackManager.seekToMs`）。
+- **播放倍速**：`0.1x–5.0x`（0.1 步进，保留两位小数以容纳 0.75x/1.25x），预设 `0.5/0.75/1.0/1.25/1.5/2.0/3.0`，当前值显示与一键重置；实际作用于 `MediaPlayer` `PlaybackParams.setSpeed/setPitch`；非默认倍速时按钮显示倍速徽标并高亮。
+- **音质选择（移到播放页）**：5 档 `标准 SD / 高品质 HQ / 无损 SQ / Hi-Res HR / 臻品音质 DSD`，带桌面同款彩色徽标与勾选；优先按酷狗 `relate_goods` 选链并逐级回退，切换后重载当前曲并保持进度与播放态；按钮徽标显示实际生效档位（音效流降级时如实显示 SD）；“我的”页移除“音质偏好”行。
+- **音效与均衡器**：11 个音效预设（原声 / 钢琴 / 人声 / 伴奏 / 重低音 / 古风 / 唢呐 / DJ / 蝰蛇母带 / 蝰蛇全景声 / 蝰蛇超清）通过酷狗音效请求取链（`magic_*` / 蝰蛇 / 人声伴奏 `acappella`），切换后重载保持进度；均衡器 10 段（60/170/310/600/1k/3k/6k/12k/14k/16k Hz，-12..12 dB，0.1 步进）竖滑杆 + 8 预设（默认/流行/摇滚/古典/爵士/电子/重金属/民谣）+ 重置，经 `DynamicsProcessing` pre-EQ 生效并带 headroom 衰减（60ms 防抖）；空间音效页签提示“暂无音效文件”。
+- **桌面同款进度条与图标**：进度条改为桌面 `Slider.vue` 样式——3dp 半透明轨道、主色已播段、10dp 白色圆形滑块（描边 + 投影，拖动放大）、两侧 10sp 等宽时间；播放页、迷你播放条、歌曲行/卡片、操作弹窗、弹层勾选与关闭全部换用桌面 Tabler 线性图标（`gauge / adjustments / list / repeat / repeat-once / shuffle / skip-back / skip-forward / play / pause / heart / dots / chevron-down / check / x / trash …` 与 `AudioWaveIcon` 实心声波），播放按钮为 38dp 圆形浅底描边 + 按压缩放。
+- **徽标与 SQ 角标修复**：功能按钮角标改为桌面 `.lyric-bar .badge` 同款白底黑字胶囊（9sp 粗体、高 15dp、最小宽 16dp），外层容器不再 `clip(CircleShape)`，修复 SQ 角标被圆形裁剪显示不全的问题；徽标文本支持 `SD/HQ/SQ/HR/DSD`、`FX/EQ`、倍速、队列数。
+
+### 修复
+
+- **均衡器挂载失败**：`DynamicsProcessing.Config.Builder` 原传 `preEqInUse = false` 且 `preEqBandCount = 10`，WSA 运行时抛 `IllegalArgumentException: PreEqBandCount changed from 0 to 10` 导致均衡器完全不生效；已改为 `preEqInUse = true`、其余处理块关闭，并在 `onPreparedListener` 中 `dynamics == null` 时重试挂载。WSA 日志确认 `DynamicsProcessing attached session=… bands=10`。
+- 音效流返回试听片段时曲目信息标签如实显示“标准 · 192 kbps · 音效:钢琴 · 试听片段”。
+
+### 验证
+
+- 单元测试 198 例通过（新增 `AudioEffectsTest` 9 例：倍速归一化/显示/滑杆、均衡器预设与归一化、编码往返与回退、headroom、filter chain、音效请求值、`relate_goods` 解析与候选、回退序列、带 goods 候选顺序），0 失败；`lintVitalRelease`、`assembleRelease` 通过。
+- WSA 覆盖安装 alpha.5：Color Wiping 逐字连续染色（截图中当前行左侧已播色与中间字符部分染色可见）；倍速 0.75x 预设生效并显示 `0.75x` 徽标；音质切换至高品质后日志 `quality=HIGH`、标签“高品质 · 320 kbps”且保持进度；音效钢琴日志 `effect=piano`、标签“标准 · 192 kbps · 音效:钢琴 · 试听片段”并显示 `FX` 徽标；均衡器“摇滚”预设滑杆曲线变化并显示 `EQ` 徽标，`DynamicsProcessing attached session=153 bands=10`；空间音效页签“暂无音效文件”；“我的”页已无“音质偏好”行。
+- 产物：`artifacts/YanMusicMobile-v0.8.0-alpha.5.apk`（12,844,558 字节，SHA-256 `5c4c4328b4455cbb72ce98eb812f4bf6e615d40e4ef0f820f368ca356540b68b`）；签名证书不变，`zipalign -c -P 16 4` 通过。
+- 截图：`docs/screenshots/v0.8-ui-player-alpha5.png`、`v0.8-ui-player-lyrics-alpha5.png`、`v0.8-ui-player-speed-alpha5.png`、`v0.8-ui-player-quality-alpha5.png`、`v0.8-ui-player-effect-alpha5.png`、`v0.8-ui-player-eq-alpha5.png`、`v0.8-ui-player-spatial-alpha5.png`、`v0.8-ui-home-miniplayer-alpha5.png`。
+
+### 已知限制
+
+- 正式版前置仍未全部完成：搜索分类页签（歌单/专辑/歌手/歌词/MV）、登录后首页“推荐歌单”、独立设置页与侧栏账号/齿轮入口、侧栏歌单区；微信授权真机验证（待 AppID/AppSecret/中转部署/实体手机）、短信与密码真实上游、v0.7.0 退出门余项、实体机/竖屏验证。
+- 播放页尚未实现桌面端的空间音效（IR 文件）、副歌词（翻译/音译）逐字染色、进度条高潮刻度、音量按钮与分享/桌面歌词按钮；详见 [v0.8.0-alpha.5 验证记录](docs/VERIFICATION-v0.8.0-alpha.5.md)。
+
 ## [0.8.0-alpha.4] - 2027-01-01
 
 v0.8 第四个预览版：修复账号卡片“色差矩形”观感问题，建立与桌面端对齐的动效体系并铺开到主要交互组件，个人中心补齐统计行与账号档案卡。

@@ -34,6 +34,9 @@ interface StateBackend {
         saveTheme(themeMode == ThemeMode.DARK)
     }
     suspend fun saveQuality(quality: AudioQuality)
+    suspend fun savePlaybackRate(rate: Float) {}
+    suspend fun saveAudioEffect(effect: AudioEffect) {}
+    suspend fun saveEqualizerGains(gains: List<Float>) {}
 }
 
 /**
@@ -200,6 +203,13 @@ class StateRepository(context: Context) : StateBackend {
 
     override suspend fun saveQuality(quality: AudioQuality) = settings.saveQuality(quality)
 
+    override suspend fun savePlaybackRate(rate: Float) = settings.savePlaybackRate(rate)
+
+    override suspend fun saveAudioEffect(effect: AudioEffect) = settings.saveAudioEffect(effect)
+
+    override suspend fun saveEqualizerGains(gains: List<Float>) =
+        settings.saveEqualizerGains(gains)
+
     private suspend fun loadRoom(settingsSnapshot: StoredSettings): StoredState {
         val favorites = dao.loadFavorites().map(TrackEntity::toTrack)
         val recentRows = dao.loadRecentHistory()
@@ -240,6 +250,9 @@ class StateRepository(context: Context) : StateBackend {
             positionMs = position,
             mode = mode,
             quality = settingsSnapshot.quality,
+            playbackRate = settingsSnapshot.playbackRate,
+            audioEffect = settingsSnapshot.audioEffect,
+            equalizerGains = settingsSnapshot.equalizerGains,
             darkTheme = settingsSnapshot.darkTheme,
             themeMode = settingsSnapshot.themeMode,
             accentMode = settingsSnapshot.accentMode,

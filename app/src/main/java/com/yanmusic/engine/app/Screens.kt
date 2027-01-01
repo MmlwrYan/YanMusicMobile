@@ -1205,13 +1205,6 @@ fun MeScreen(
                     .border(1.dp, palette.border.copy(alpha = 0.72f), shape),
             ) {
                 MeActionRow(
-                    icon = Icons.Rounded.HighQuality,
-                    title = "音质偏好",
-                    subtitle = "当前：${state.quality.label}，实际档位以酷狗返回为准",
-                    onClick = { manager.cycleQuality() },
-                )
-                MeDivider()
-                MeActionRow(
                     icon = when (themeMode) {
                         ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
                         ThemeMode.LIGHT -> Icons.Rounded.LightMode

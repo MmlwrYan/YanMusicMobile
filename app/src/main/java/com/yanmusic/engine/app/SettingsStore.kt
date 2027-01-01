@@ -39,6 +39,9 @@ enum class ThemeMode(val label: String) {
 
 data class StoredSettings(
     val quality: AudioQuality = AudioQuality.HIGH,
+    val playbackRate: Float = PlaybackRateSettings.DEFAULT,
+    val audioEffect: AudioEffect = AudioEffect.NONE,
+    val equalizerGains: List<Float> = EqualizerSettings.FLAT,
     val darkTheme: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val autoReceiveVip: Boolean = false,
@@ -79,6 +82,11 @@ class SettingsStore(context: Context) {
             quality = runCatching {
                 AudioQuality.valueOf(prefs[KEY_QUALITY] ?: AudioQuality.HIGH.name)
             }.getOrDefault(AudioQuality.HIGH),
+            playbackRate = PlaybackRateSettings.normalize(
+                prefs[KEY_PLAYBACK_RATE] ?: PlaybackRateSettings.DEFAULT,
+            ),
+            audioEffect = AudioEffect.fromKey(prefs[KEY_AUDIO_EFFECT]),
+            equalizerGains = EqualizerSettings.decode(prefs[KEY_EQUALIZER_GAINS]),
             darkTheme = themeMode == ThemeMode.DARK,
             themeMode = themeMode,
             autoReceiveVip = prefs[KEY_AUTO_RECEIVE_VIP] ?: false,
@@ -126,6 +134,27 @@ class SettingsStore(context: Context) {
     suspend fun saveQuality(quality: AudioQuality) {
         store.edit {
             it[KEY_QUALITY] = quality.name
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
+    suspend fun savePlaybackRate(rate: Float) {
+        store.edit {
+            it[KEY_PLAYBACK_RATE] = PlaybackRateSettings.normalize(rate)
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
+    suspend fun saveAudioEffect(effect: AudioEffect) {
+        store.edit {
+            it[KEY_AUDIO_EFFECT] = effect.apiValue
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
+    suspend fun saveEqualizerGains(gains: List<Float>) {
+        store.edit {
+            it[KEY_EQUALIZER_GAINS] = EqualizerSettings.encode(gains)
             it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
         }
     }
@@ -219,6 +248,9 @@ class SettingsStore(context: Context) {
     companion object {
         const val SCHEMA_VERSION = 1
         private val KEY_QUALITY = stringPreferencesKey("quality")
+        private val KEY_PLAYBACK_RATE = floatPreferencesKey("playback_rate")
+        private val KEY_AUDIO_EFFECT = stringPreferencesKey("audio_effect")
+        private val KEY_EQUALIZER_GAINS = stringPreferencesKey("equalizer_gains")
         private val KEY_DARK_THEME = booleanPreferencesKey("dark_theme")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_AUTO_RECEIVE_VIP = booleanPreferencesKey("auto_receive_vip")

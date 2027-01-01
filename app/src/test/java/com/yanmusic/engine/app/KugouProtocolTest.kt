@@ -276,7 +276,7 @@ class KugouProtocolTest {
             )
         }
         assertEquals(SongUrlFailure.RIGHTS, empty.failure)
-        assertTrue(empty.message!!.contains("HQ"))
+        assertTrue(empty.message!!.contains("高品质"))
     }
 
     @Test
