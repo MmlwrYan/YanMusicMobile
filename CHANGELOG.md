@@ -2,6 +2,58 @@
 
 本项目从 `v0.1.0` 起按语义化版本记录。v0.x 是预发布阶段，minor 版本可以调整内部结构；patch 版本不破坏已保存的本机数据。
 
+## [0.8.0-alpha.1] - 2027-01-01
+
+v0.8 首个预览版（桌面功能与外观对齐，alpha）。在 v0.7.0 的弱网与可诊断基础上，补齐登录方式、每日权益、探索发现、我最喜爱分类、私人 FM、已购音乐、播放历史、听歌档案、我的云盘（含 SAF 上传与播放）、一起听（众乐房）、主题/主题色/字体/歌词外观与系统减少动画，并换用 YanMusic 官方应用图标。**这是 alpha 预览，不是 v0.8.0 正式门槛通过**；未完成与未验证项见下。
+
+GitHub Release：[v0.8.0-alpha.1](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.1)（prerelease）
+
+### 新增
+
+- **登录与账号**：全屏 `YanLoginScreen` 按桌面 `Login.vue` 重构（酷狗扫码 / 手机验证码 / 账号密码 / 手动 token 四个入口；微信入口未显示）；新增验证码发送/登录、账号密码、手动 token 的协议层（AES/RSA/签名/响应解密）与 `AuthManager` 表单状态机；接入受限安全验证容器（复用既有受控 WebView，取消清空待重放动作，完成验证后仅重放一次）。
+- **每日 VIP 权益**：按桌面 `/server/now`、月度领取记录、概念权益详情、领取/升级接口实现协议解析与 `AuthManager` `VipUiState`（服务器时间 UTC+8 日期、`todayClaimed` 由月记录决定、概念身份由 `busi_vip.svip` 决定、297002 视为已升级）；“我的”页登录后显示畅听/概念两张权益卡与到期文案；新增默认关闭、DataStore 持久化的 `autoReceiveVip` 设置，开启后每用户每个服务器日期最多自动尝试领取→升级一次，失败静默不阻塞播放。
+- **探索发现**：`ExploreProtocol`/`ExploreManager`/`ExploreScreen` 提供歌单、排行榜、新碟上架、新歌速递、歌手五个页签（真实上游请求、加载/空/错误重试/分页）；歌单分类 chips（`/v2/special_recommend`）；新碟与已购共用专辑详情（`/v1/album_audio/lite`）；歌手详情页与关注/取消关注（`/kmr/v3/author`、`/kmr/v1/audio_group/author`、follow/unfollow）。
+- **我最喜爱分类**：`FavoritesProtocol`/`FavoritesManager` 在本地歌曲收藏外新增歌手/用户/专辑/视频四类账号页签（关注列表、收藏专辑、收藏视频）；视频明确不播放。
+- **私人 FM**：`PersonalFmController`/`PersonalFmProtocol`/`PersonalFmScreen`（红心/小众/速览、口味/风格/探索、喜欢/不喜欢反馈、队列末尾动态续批）。
+- **已购音乐**：`PurchasedProtocol` 与 `AuthManager.purchased` 分页状态；单曲/专辑页签、本地搜索、专辑详情与播放；入口在“我的乐库”。
+- **播放历史**：Room 升到 v2（`recent` 表新增 `playedAtMs`/`playCount`，`MIGRATION_1_2` 保留旧记录）；历史页支持搜索、按本地日期分组、播放次数、单条移除、二次确认清空；“统计”页签（累计/估算时长/活跃天数/复听占比、近 7 天回访、时段偏好、常听歌手、高频歌曲、最常回访专辑）。
+- **听歌档案**：独立 Room 库 `yan_music_journal.db` v1 与 `JournalCalculator`/`JournalStore`/`JournalScreen`（7/14/30/90 天窗口、总播放/曲目/活跃天数/情绪标注率、时间轴、6 周表、时段与情绪分布、年度回顾、最近事件、复制摘要、清空；旧历史合成基线）。
+- **我的云盘**：`CloudProtocol`/`CloudManager`/`CloudScreen`（容量、列表分页、本地搜索、排序、删除二次确认）；`CloudUploadProtocol` + `KugouClient.cloudUpload` 实现 SAF 选择音频后的五步分片上传（流式 MD5、1 MiB 分片、秒传、进度/失败提示、`/v1/add_files` 关联）；`cloud:` 曲目经 `/bsstrackercdngz/v2/query_musicclound_url` 真实取链并接入播放队列。
+- **一起听（众乐房）**：`ListenTogetherProtocol`/`ListenTogetherManager`/`ListenTogetherScreen` 覆盖房间列表与分页、“发现房间/我的房间”范围（历史 + 详情校验）、已加载房间搜索与标签筛选（内容标签 + 音乐风格）、按房间号加入、创建房间（当前队列初始化）、邀请链接（桌面同格式分享文案）、成员、房间歌单与最近播放队列、本机播放房间歌曲（`room:` 授权取链，拒绝私有加密源）、跟随远端播放/暂停/切歌/seek（3s 漂移阈值）、本机控制回传房间与 6s 保护窗口、房主会话页控制、房间聊天（发送/历史/系统事件/房主开关）、点歌与待唱处理（搜索、点歌、加入/忽略）、55s 心跳、离开/结束、生命周期启停。
+- **外观与歌词**：
+  - 三态主题（SYSTEM/LIGHT/DARK，旧 `dark_theme` 迁移为显式模式）。
+  - 主题色来源 `cover/preset/custom`、10 预设 + `#RGB/#RRGGBB`、全局主题色开关与 `AccentSettingsDialog`。
+  - 全局字体与页面歌词字体（`AppFont` 系统五族 + 跟随全局，`YanMusicTheme` 改写 15 个 Material3 样式，`FontSettingsDialog`）。
+  - 歌词显示：翻译开关（默认关）、字号 70%–140%、字重 W100–W900（默认 W900）、封面模糊背景（默认关，关闭时不加载封面）、已播/未播字色（默认 `#31cfa1`/`#ffffff`、12 预设、跟随封面、hex）与歌词过滤（默认正则、非法表达式不过滤、当前行被过滤回退上一可见行）。
+  - 音译显示（KRC type 0/1 分离解析，缓存格式 v2→v3）、背景律动（四象限流体近似）、KRC 逐字时间与当前行逐字着色、`LyricDisplayDialog` 统一设置弹窗。
+  - 系统“减少动画”读取（`ANIMATOR_DURATION_SCALE`/`TRANSITION_ANIMATION_SCALE` ≤0.01），主界面切换、底部页签、迷你播放条、队列浮层、骨架与背景律动停用/缩短动画。
+- **品牌图标**：采用 YanMusic 官方图标资源（桌面 2.0.1 `build/icons/icon.png`），重切 mdpi–xxxhdpi 自适应前景/单色/通知小图标与应用内 `BrandMark`；透明背景让桌面自带 17.8% 圆角透出；`artifacts/icon-preview.png`。
+- **导航**：底部页签改为“为您推荐 / 探索发现 / 搜索 / 我的乐库 / 我的”；“我的乐库”改为分区枢纽（我最喜爱 → 私人 FM → 我的云盘 → 一起听 → 已购音乐 → 播放历史 → 听歌档案）；收藏、历史为独立返回页。
+
+### 变更
+
+- 版本提升为 `0.8.0-alpha.1`，`versionCode = 8`；`applicationId`、签名证书不变。
+- 主库 Room v1→v2（保留旧记录迁移）；新增独立听歌档案库 v1；DataStore 新增主题模式/主题色/字体/歌词显示/歌词颜色/过滤/音译/律动/自动领取 VIP 等键，读取时校验回退。
+- 歌词缓存格式 v3（新增音译 `ro` 与逐字时间 `ch`），旧缓存自动失效重取。
+- `PlaybackManager` 新增 `userPlay/userPause/userTogglePlayback/userSeekToFraction/userNext/userPrevious/userPlayAt` 与 `onLocalUserAction`（仅用户主动操作触发，内部同步/自动续播/重试/焦点恢复不触发），供一起听回传使用。
+
+### 验证
+
+- 单元测试 **176 例通过，0 失败**（v0.7.0 基线 79 例，本轮新增 97 例，覆盖登录协议、VIP、已购、探索、收藏分类、私人 FM、历史迁移与统计、听歌档案、云盘协议与上传、歌手、主题/主题色/字体/歌词显示/颜色过滤/音译/逐字、减少动画、一起听协议/房间/成员/同步/歌单/聊天/点歌/控制/历史筛选/分享等）。
+- WSA（2407.40000.4.0，Android 13/API 33，全屏 1920×1080 @200dpi ≈1536×864dp）release alpha.1 实测：v0.7.0→alpha.1 无卸载覆盖升级成功（versionCode 7→8，同签名），启动不建 PlaybackService/MediaSession、不自动出声；保留 8 首队列与顺序、当前曲目《千与千寻 (钢琴纯音乐)》暂停在 00:15、收藏、深色主题、无损偏好；Room v1→v2 迁移后历史 1 条以“较早”分组保留、听歌档案独立库新建；新导航（为您推荐/探索发现/搜索/我的乐库/我的）、官方图标与版本号显示正常；探索发现真实返回 35 个歌单；我的乐库 7 项枢纽、一起听未登录门槛页、播放历史、听歌档案正常渲染；点击“播放全部”真实取链并显示“无损 · 378 kbps”进入 PLAYING。另在 v0.7.0 debug 包（含本版功能代码）目视了宽屏首页、探索发现、私人 FM/云盘/已购门槛页、播放历史/统计、听歌档案、我的页各设置项摘要、播放页 KRC 歌词与已播字色、`phone_preview` 412dp 竖屏布局。
+- 连续播放：WSA 上“免费可播 · 播放全部”（8 首匿名可播曲目）在 v0.7.0 debug 包上采样 65 分钟：61 个 PLAYING 采样、自动跨曲 20 次共 21 首次、PSS 128–136 MB，期间两次因 WSA 宿主窗口失焦触发 `abandonAudioFocus()` 暂停（13:04:57、13:44:05，外部原因），最长单段连续 36 分 26 秒；alpha.1 release 包采样 45 次、自动跨曲 7 首，受宿主窗口失焦/收起多次暂停，最长单段约 15 分 43 秒。**单段连续 60 分钟 / 20 首未在 alpha.1 release 上拿到**，详见 [v0.8.0-alpha.1 验证记录](docs/VERIFICATION-v0.8.0-alpha.1.md)。
+- 构建与产物：`artifacts/YanMusicMobile-v0.8.0-alpha.1.apk`（12,680,442 字节，SHA-256 `803f84ee08301206766871fcba11b46fec0a05c7c0ae2219491898fba1de3829`）；`lintVitalRelease`、`apksigner verify --print-certs`（证书 SHA-256 `c4f751fe…1d3a`，与 v0.7.0 相同）、`zipalign -c -P 16 4`、release 清单无 debug 接收器均通过。
+
+### 已知限制
+
+- **微信扫码登录未实现入口**：依赖桌面服务端 WeChat Open Platform 凭证，方案待定（ADR-006），不以假入口占位。
+- **真实账号上游未验证**：登录（验证码/密码/token/扫码）、VIP 领取与升级、已购音乐、云盘列表/上传/取链、一起听（房间/成员/同步/聊天/点歌/控制/历史）、关注与收藏写入均只通过合成夹具单测；测试账号无付费权益，未做真实账号全流程验收。
+- **v0.7.0 退出门仍未全部通过**：>120s 长离线保持暂停、后台/息屏/Activity 重建复测、真实 Wi‑Fi/蜂窝切换、实机存储写满未完成；本版新增连续长播采样（见验证记录），但仍不等同于完整真机矩阵。
+- **UI 逐页对照未完成**：包括登录页在内的全部新增/改造页面尚未逐页与桌面端截图对照；竖屏仅 `phone_preview` 调试预览，未在实体手机/平板验证；桌面设置页的写真透明度/自动轮播/自动收起（移动端无写真模式）与桌面歌词窗口（平台不适用）未实现。
+- 歌词背景律动为四象限旋转 + 模糊近似（无 SVG turbulence 置换）；逐字歌词仅二元切换无字符内渐变；音译/翻译逐字未实现。
+- 云盘上传前曲库自动匹配、多文件/批量/队列/断点续传未做；一起听仅支持众乐房（自习室桌面已下线）；一起听房间搜索/标签为已加载数据本地筛选。
+- 继承 v0.4–v0.6 缺口：真实试听片段、真实 `20028` 成功验证、封面磁盘缓存、歌词启发式匹配等仍未补齐。
+
 ## [0.7.0] - 2026-12-31
 
 弱网与可诊断版。把播放失败从“把异常原文显示出来”推进到“可分类、有限重试、可取消、可恢复、可脱敏导出”；计划 2026-12-30，实际交付 2026-12-31（晚 1 天）。
