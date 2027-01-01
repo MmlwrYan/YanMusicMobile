@@ -434,6 +434,7 @@ private fun RegularShell(
                                     horizontalPadding = horizontal,
                                     onOpenPlayer = onOpenPlayer,
                                     onOpenSearch = { onSelectTab(MusicTab.Search) },
+                                    nickname = authState.session?.nickname.orEmpty(),
                                 )
                                 MusicTab.Explore -> ExploreScreen(
                                     explore = explore,
@@ -1033,6 +1034,59 @@ internal fun YanPillButton(
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
         )
+    }
+}
+
+/**
+ * 桌面端同款分段页签（`Explore.vue` 顶部 Tab 条）：整条圆角容器 + 选中项白底主色字。
+ * 用于探索发现等桌面式横向分类切换；移动端竖屏/触控只做点击区域放大，不改变形态。
+ */
+@Composable
+internal fun YanSegmentedTabs(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = YanTheme.palette
+    val containerShape = RoundedCornerShape(12.dp)
+    val itemShape = RoundedCornerShape(9.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(containerShape)
+            .background(palette.card.copy(alpha = if (palette.isDark) 0.55f else 0.5f))
+            .border(1.dp, palette.border.copy(alpha = 0.8f), containerShape)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        labels.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(itemShape)
+                    .background(
+                        when {
+                            selected && palette.isDark -> palette.elevated
+                            selected -> androidx.compose.ui.graphics.Color.White
+                            else -> androidx.compose.ui.graphics.Color.Transparent
+                        },
+                    )
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 9.dp, horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    color = if (selected) palette.accent else palette.textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 }
 

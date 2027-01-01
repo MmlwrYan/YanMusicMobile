@@ -1,10 +1,19 @@
 # YanMusicMobile
 
-YanMusic 的 Android 原生移动端。当前发布 **v0.8.0-alpha.2 预览版**（桌面功能与外观对齐）：在线内容只接酷狗单音源；在 v0.7.0 的错误分类/有限重试/离线恢复/脱敏诊断之上，补齐全部登录方式（酷狗扫码、手机验证码、账号密码、手动 token、**微信直接打开微信 App 授权**）、每日畅听/概念 VIP 权益、探索发现、我最喜爱分类、私人 FM、已购音乐、播放历史与统计、听歌档案、我的云盘（含 SAF 上传与取链）、一起听（众乐房）、主题/主题色/字体/歌词外观/系统减少动画，并换用 YanMusic 官方图标与“为您推荐 / 探索发现 / 搜索 / 我的乐库 / 我的”导航。安装包与 SHA-256 见 [GitHub Release v0.8.0-alpha.2](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.2)。**这是 alpha 预览，不代表 v0.8.0 门槛通过**：微信授权/登录需真实 AppID/AppSecret、中转部署与实体手机验证（发布包未含凭据），短信/密码登录真实上游、UI 逐页对照桌面、v0.7.0 退出门余项尚未完成，详见 [v0.8.0-alpha.2 验证记录](docs/VERIFICATION-v0.8.0-alpha.2.md)；v0.9 完成正式发布门槛。
+YanMusic 的 Android 原生移动端。当前发布 **v0.8.0-alpha.3 预览版**（桌面功能与外观对齐）：在线内容只接酷狗单音源；在 v0.7.0 的错误分类/有限重试/离线恢复/脱敏诊断之上，补齐全部登录方式（酷狗扫码、手机验证码、账号密码、手动 token、**微信直接打开微信 App 授权**）、每日畅听/概念 VIP 权益、探索发现、我最喜爱分类、私人 FM、已购音乐、播放历史与统计、听歌档案、我的云盘（含 SAF 上传与取链）、一起听（众乐房）、主题/主题色/字体/歌词外观/系统减少动画，并换用 YanMusic 官方图标与“为您推荐 / 探索发现 / 搜索 / 我的乐库 / 我的”导航。安装包与 SHA-256 见 [GitHub Release v0.8.0-alpha.3](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.3)。**这是 alpha 预览，不代表 v0.8.0 门槛通过**：微信授权/登录需真实 AppID/AppSecret、中转部署与实体手机验证（发布包未含凭据），短信/密码登录真实上游、UI 逐页对照桌面、v0.7.0 退出门余项尚未完成，详见 [v0.8.0-alpha.3 验证记录](docs/VERIFICATION-v0.8.0-alpha.3.md)；v0.9 完成正式发布门槛。
 
-> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补2026-12-31-加入登录全局-ui正式版前置)）；最新 WSA 真实验证记录见 [v0.8.0-alpha.2 验证记录](docs/VERIFICATION-v0.8.0-alpha.2.md)（微信实现与真实账号验收）、[v0.8.0-alpha.1 验证记录](docs/VERIFICATION-v0.8.0-alpha.1.md)，v0.8 各功能取舍见 [ADR-006 起](docs/DECISIONS.md)（旧版验证：[v0.7.0](docs/VERIFICATION-v0.7.0.md)、[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
+> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补2026-12-31-加入登录全局-ui正式版前置)）；最新 WSA 真实验证记录见 [v0.8.0-alpha.3 验证记录](docs/VERIFICATION-v0.8.0-alpha.3.md)（UI 对照第一轮）与 [v0.8.0-alpha.2 验证记录](docs/VERIFICATION-v0.8.0-alpha.2.md)（微信实现与真实账号验收）、[v0.8.0-alpha.1 验证记录](docs/VERIFICATION-v0.8.0-alpha.1.md)，v0.8 各功能取舍见 [ADR-006 起](docs/DECISIONS.md)（旧版验证：[v0.7.0](docs/VERIFICATION-v0.7.0.md)、[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
 
 ![平板横屏首页（v0.8.0-alpha.1 release）](docs/screenshots/v0.8-home.png)
+
+## v0.8.0-alpha.3 新增（预览）
+
+- **UI 逐页对照桌面第一轮**：新增 [UI 对照记录](docs/UI-COMPARISON-v0.8.md) 与 11 张移动端实机截图；修复首页登录后问候为桌面同款 `Hi, 昵称 下午好`，探索发现顶部页签改为桌面同款分段条（新增 `YanSegmentedTabs`）。
+- **验证与边界**：185 项单测、`lintVitalRelease`、签名与 16KB 对齐通过；版本 `0.8.0-alpha.3`/10，产物 `artifacts/YanMusicMobile-v0.8.0-alpha.3.apk`（SHA-256 `e6b8ec74…0be4`）。**仍未完成**：搜索分类页签、登录后首页“推荐歌单”、独立设置页与侧栏账号/齿轮入口、个人中心账号档案卡、侧栏歌单区、微信授权真机验证、短信/密码真实上游、v0.7.0 退出门余项、实体机/竖屏。
+
+![v0.8.0-alpha.3 首页（登录问候与桌面同款布局）](docs/screenshots/v0.8-ui-home.png)
+
+![v0.8.0-alpha.3 探索发现（桌面同款分段页签）](docs/screenshots/v0.8-ui-explore.png)
 
 ## v0.8.0-alpha.2 新增（预览）
 

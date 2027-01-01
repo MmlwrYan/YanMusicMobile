@@ -59,6 +59,7 @@ fun HomeScreen(
     horizontalPadding: androidx.compose.ui.unit.Dp,
     onOpenPlayer: () -> Unit,
     onOpenSearch: () -> Unit,
+    nickname: String = "",
 ) {
     catalog.openedPlaylist?.let { playlist ->
         PlaylistDetailScreen(
@@ -78,7 +79,10 @@ fun HomeScreen(
     val freeTracks = remember(catalog.freePicks) { catalog.freePicks.take(8) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val greeting = remember { greetingForNow() }
+    val greeting = remember(nickname) {
+        val hello = greetingForNow()
+        if (nickname.isBlank()) hello else "Hi, $nickname $hello"
+    }
     val hasFreeStatus = catalog.freePicksLoading || catalog.freePicksError != null
     val chartHeaderIndex = 4 + if (hasFreeStatus) 1 else 0
     val playlistCardWidth = when {

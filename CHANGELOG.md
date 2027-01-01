@@ -2,6 +2,33 @@
 
 本项目从 `v0.1.0` 起按语义化版本记录。v0.x 是预发布阶段，minor 版本可以调整内部结构；patch 版本不破坏已保存的本机数据。
 
+## [0.8.0-alpha.3] - 2027-01-01
+
+v0.8 第三个预览版：开始 **UI 逐页对照桌面端** 的第一轮，修复两处明确偏差并形成对照记录。**对照尚未整体通过**，剩余差异见对照记录。
+
+GitHub Release：[v0.8.0-alpha.3](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.3)（prerelease；APK 资产 digest `sha256:e6b8ec749a7796403a080b29dc8208ebe66634c6b1a68bc48db5cccac0250be4`）
+
+### 新增
+
+- **UI 逐页对照记录**：`docs/UI-COMPARISON-v0.8.md`，以桌面端 `YanMusic-main/screenshots/*.png` 为参考，逐页记录横屏登录态下移动端与桌面端的一致点、可接受适配与待修/功能缺口，并附 11 张移动端实机截图（`docs/screenshots/v0.8-ui-*.png`）。
+- 新增桌面同款分段页签组件 `YanSegmentedTabs`（整条圆角容器 + 等宽分段 + 选中项白底主色字）。
+
+### 修复（UI 对齐）
+
+- **首页问候**：登录后由仅显示时段问候改为桌面同款 `Hi, 昵称 下午好`（匿名保持时段问候），`HomeScreen` 接收 `authState.session.nickname`。
+- **探索发现页签**：由 5 个独立胶囊改为桌面 `Explore.vue` 同款分段条。
+
+### 验证
+
+- 单元测试 185 例通过，0 失败；`lintVitalRelease`、`assembleRelease` 通过。
+- WSA（Android 13/API 33）覆盖安装 alpha.3（保留登录态与队列）：版本显示 `0.8.0-alpha.3`，首页显示 `Hi, 没摩拉勿扰 下午好`，探索发现为分段条；我的、我的乐库、搜索、私人 FM、一起听、我的云盘、已购音乐、播放历史、听歌档案均正常渲染。
+- 产物：`artifacts/YanMusicMobile-v0.8.0-alpha.3.apk`（12,762,642 字节，SHA-256 `e6b8ec749a7796403a080b29dc8208ebe66634c6b1a68bc48db5cccac0250be4`）；签名证书不变（SHA-256 `c4f751fe…1d3a`），`zipalign -c -P 16 4` 通过；版本 `0.8.0-alpha.3` / `versionCode = 10`。
+
+### 已知限制
+
+- UI 对照仅覆盖横屏登录态的主要页面；搜索分类页签（歌单/专辑/歌手/歌词/MV）、登录后首页“推荐歌单”、独立设置页与侧栏账号/齿轮入口、个人中心账号档案卡、侧栏歌单区仍待实现。
+- 继承 alpha.2 未完成项：微信授权/openplat 真实登录（待 AppID/AppSecret、中转部署与实体手机）、短信/密码登录真实上游、v0.7.0 退出门余项、实体机/竖屏验证；详见 [v0.8.0-alpha.3 验证记录](docs/VERIFICATION-v0.8.0-alpha.3.md)。
+
 ## [0.8.0-alpha.2] - 2027-01-01
 
 v0.8 第二个预览版：实现**微信登录直接打开微信 App 授权**（移动应用 OpenSDK + 最小中转 + 酷狗 openplat），并用真实账号完成 token 登录与主要账号上游链路的 WSA 验证，同时修复验证中发现的三处缺陷。**微信授权/登录本身仍需真实 AppID/AppSecret、已部署中转与实体手机验证**，不计作 v0.8 门槛通过；未完成项见下。

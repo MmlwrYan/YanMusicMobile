@@ -173,15 +173,9 @@ fun ExploreScreen(
 
 @Composable
 private fun ExploreTabRow(tab: Int, onSelect: (Int) -> Unit) {
+    // 桌面 Explore.vue 的分段页签：整条圆角容器 + 选中项白底主色字。
     val labels = listOf("歌单", "排行榜", "新碟上架", "新歌速递", "歌手")
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        labels.forEachIndexed { index, label ->
-            YanChip(text = label, selected = tab == index, onClick = { onSelect(index) })
-        }
-    }
+    YanSegmentedTabs(labels = labels, selectedIndex = tab, onSelect = onSelect)
 }
 
 @Composable
