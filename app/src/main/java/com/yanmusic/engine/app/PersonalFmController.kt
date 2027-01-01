@@ -114,7 +114,7 @@ class PersonalFmController(
     /** 播放/暂停：未进入 FM 会话时用当前预览开始；已进入时切换播放状态。 */
     fun playOrPause() {
         if (player.isFmActive()) {
-            player.togglePlayback()
+            player.userTogglePlayback()
             return
         }
         val tracks = _state.value.preview
@@ -163,7 +163,7 @@ class PersonalFmController(
             }
         }
         if (index >= snapshot.queue.lastIndex) {
-            player.next()
+            player.userNext()
         } else {
             player.removeFromQueue(index)
         }

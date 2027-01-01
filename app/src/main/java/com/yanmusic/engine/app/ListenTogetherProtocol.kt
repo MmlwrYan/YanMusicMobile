@@ -91,6 +91,20 @@ data class ListenTogetherRoomSource(
     val roomHash: String,
 )
 
+/** 本机用户操作映射到房间请求的结果；null 表示不转发（非当前房间曲目或歌单未加载）。 */
+sealed interface ListenTogetherLocalForward {
+    data class PlayPause(val playing: Boolean, val positionMs: Long) : ListenTogetherLocalForward
+    data class Seek(val positionMs: Long) : ListenTogetherLocalForward
+    data class Switch(val target: ListenTogetherSong, val listVersion: String) : ListenTogetherLocalForward
+
+    val summary: String
+        get() = when (this) {
+            is PlayPause -> if (playing) "已把本机播放同步到房间" else "已把本机暂停同步到房间"
+            is Seek -> "已把本机进度同步到房间"
+            is Switch -> "已把本机切歌同步到房间：${target.track.title}"
+        }
+}
+
 /**
  * 一起听（众乐房 roomType=0）协议：对齐桌面 `api/listenTogether.ts`、
  * `server/module/listen_together_{room,music}.js` 与 `utils/listenTogether.ts`。
@@ -718,6 +732,30 @@ object ListenTogetherProtocol {
             0L
         }
         return (baseMs + elapsedMs).toLong().coerceAtLeast(0L)
+    }
+
+    /**
+     * 把本机用户控制映射为一起听房间请求；仅当曲目属于当前房间且仍在已加载歌单中时转发。
+     * 歌单尚未加载、曲目不是 `room:<roomId>:...` 或来自其他房间时返回 null（不误回传）。
+     */
+    fun localForwardFor(
+        action: LocalPlaybackAction,
+        roomId: String,
+        songs: List<ListenTogetherSong>,
+        listVersion: String,
+    ): ListenTogetherLocalForward? {
+        if (roomId.isBlank()) return null
+        val source = roomSourceFromTrackId(action.trackId) ?: return null
+        if (source.roomId != roomId) return null
+        val index = songs.indexOfFirst { it.track.id == action.trackId }
+        if (index < 0) return null
+        val positionMs = action.positionMs.coerceAtLeast(0L)
+        return when (action.kind) {
+            LocalPlaybackActionKind.PLAY -> ListenTogetherLocalForward.PlayPause(true, positionMs)
+            LocalPlaybackActionKind.PAUSE -> ListenTogetherLocalForward.PlayPause(false, positionMs)
+            LocalPlaybackActionKind.SEEK -> ListenTogetherLocalForward.Seek(positionMs)
+            LocalPlaybackActionKind.SWITCH -> ListenTogetherLocalForward.Switch(songs[index], listVersion)
+        }
     }
 
     /** 房间歌单的上一首/下一首索引（循环）；歌单为空返回 -1，当前未知时下一首从 0、上一首从末尾。 */

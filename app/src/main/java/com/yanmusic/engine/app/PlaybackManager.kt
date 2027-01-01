@@ -281,6 +281,109 @@ class PlaybackManager(
         return notice
     }
 
+    /**
+     * 用户本机控制监听（一起听回传房间用）。内部同步、自动续播、失败重试与恢复直接调用
+     * [togglePlayback]、[pauseForSystem]、[resumeForSystem]、[seekToMs]、[playQueue] 等，
+     * 不触发该监听，因此不会形成“远端同步 → 回传房间 → 再同步”的回路。
+     */
+    var onLocalUserAction: ((LocalPlaybackAction) -> Unit)? = null
+
+    private fun notifyLocalAction(action: LocalPlaybackAction) {
+        onLocalUserAction?.invoke(action)
+    }
+
+    /** 用户按下播放/暂停（播放页、迷你播放条、通知与耳机媒体键统一走这里）。 */
+    fun userTogglePlayback() {
+        val snapshot = _state.value
+        if (snapshot.current == null) return
+        val active = snapshot.waitingForNetwork || snapshot.isPlaying || snapshot.isBuffering
+        if (active) userPause() else userPlay()
+    }
+
+    fun userPlay() {
+        val snapshot = _state.value
+        if (snapshot.current == null || snapshot.isPlaying || snapshot.isBuffering) return
+        resumeForSystem()
+        val after = _state.value
+        if (!snapshot.isPlaying && !snapshot.isBuffering && (after.isPlaying || after.isBuffering)) {
+            notifyLocalAction(
+                LocalPlaybackAction(LocalPlaybackActionKind.PLAY, after.current?.id, after.positionMs),
+            )
+        }
+    }
+
+    fun userPause() {
+        val snapshot = _state.value
+        if (snapshot.current == null) return
+        val active = snapshot.isPlaying || snapshot.isBuffering || snapshot.waitingForNetwork
+        pauseForSystem()
+        if (active) {
+            val after = _state.value
+            notifyLocalAction(
+                LocalPlaybackAction(LocalPlaybackActionKind.PAUSE, after.current?.id, after.positionMs),
+            )
+        }
+    }
+
+    /** 用户拖动进度条后提交（按比例）。 */
+    fun userSeekToFraction(fraction: Float) {
+        val snapshot = _state.value
+        if (snapshot.current == null) return
+        val target = if (snapshot.durationMs > 0L) {
+            (snapshot.durationMs * fraction.coerceIn(0f, 1f)).toLong()
+        } else {
+            snapshot.positionMs
+        }
+        seekToMs(target)
+        val after = _state.value
+        notifyLocalAction(
+            LocalPlaybackAction(LocalPlaybackActionKind.SEEK, after.current?.id, after.positionMs),
+        )
+    }
+
+    fun userNext() {
+        val before = _state.value
+        if (before.current == null) return
+        next()
+        notifySwitchOrSeek(before)
+    }
+
+    fun userPrevious() {
+        val before = _state.value
+        if (before.current == null) return
+        previous()
+        notifySwitchOrSeek(before)
+    }
+
+    /** 从播放队列点击某首歌曲（保留队列顺序），成功后通知目标曲目切换。 */
+    fun userPlayAt(index: Int) {
+        val before = _state.value
+        if (index !in before.queue.indices) return
+        val target = before.queue[index]
+        playAt(index)
+        val after = _state.value
+        if (after.current?.id == target.id) {
+            val kind = if (before.current?.id == target.id) {
+                LocalPlaybackActionKind.SEEK
+            } else {
+                LocalPlaybackActionKind.SWITCH
+            }
+            notifyLocalAction(LocalPlaybackAction(kind, target.id, after.positionMs))
+        }
+    }
+
+    /** 上一首/下一首若回到同一首（单曲队列、列表仅一首或从头重播）按 seek 处理，否则按切歌。 */
+    private fun notifySwitchOrSeek(before: PlayerSnapshot) {
+        val after = _state.value
+        val current = after.current ?: return
+        val kind = if (before.current?.id == current.id) {
+            LocalPlaybackActionKind.SEEK
+        } else {
+            LocalPlaybackActionKind.SWITCH
+        }
+        notifyLocalAction(LocalPlaybackAction(kind, current.id, after.positionMs))
+    }
+
     /** 退到后台、切歌、暂停或服务移除时补一次完整状态，避免只依赖 5 秒节流。 */
     fun flushPlaybackState() {
         store.savePlayer(_state.value, forcedNextIndex)

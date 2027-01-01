@@ -66,11 +66,11 @@ class PlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_PLAY -> manager.resumeForSystem()
-            ACTION_PAUSE -> manager.pauseForSystem()
-            ACTION_TOGGLE -> manager.togglePlayback()
-            ACTION_NEXT -> manager.next()
-            ACTION_PREVIOUS -> manager.previous()
+            ACTION_PLAY -> manager.userPlay()
+            ACTION_PAUSE -> manager.userPause()
+            ACTION_TOGGLE -> manager.userTogglePlayback()
+            ACTION_NEXT -> manager.userNext()
+            ACTION_PREVIOUS -> manager.userPrevious()
             ACTION_STOP -> manager.stopPlayback()
         }
         return START_NOT_STICKY

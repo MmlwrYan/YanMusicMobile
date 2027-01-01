@@ -567,7 +567,7 @@ private fun RegularShell(
                                     current = current,
                                     compact = !expanded,
                                     onOpen = onOpenPlayer,
-                                    onToggle = { manager.togglePlayback() },
+                                    onToggle = { manager.userTogglePlayback() },
                                     onNext = { manager.next() },
                                     modifier = Modifier.padding(
                                         start = if (expanded) 32.dp else if (medium) 24.dp else 8.dp,

@@ -932,7 +932,7 @@ private fun PlayerControls(
                 },
                 onValueChangeFinished = {
                     if (dragging) {
-                        manager.seekToFraction(dragFraction.floatValue)
+                        manager.userSeekToFraction(dragFraction.floatValue)
                         dragging = false
                     }
                 },
@@ -967,7 +967,7 @@ private fun PlayerControls(
             PlayerIconControl(
                 icon = Icons.Rounded.SkipPrevious,
                 contentDescription = "上一首",
-                onClick = { manager.previous() },
+                onClick = { manager.userPrevious() },
                 tint = PlayerWhite,
                 size = 48.dp,
                 iconSize = 32.dp,
@@ -978,7 +978,7 @@ private fun PlayerControls(
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.12f))
                     .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape)
-                    .clickable { manager.togglePlayback() },
+                    .clickable { manager.userTogglePlayback() },
                 contentAlignment = Alignment.Center,
             ) {
                 if (state.isBuffering) {
@@ -999,7 +999,7 @@ private fun PlayerControls(
             PlayerIconControl(
                 icon = Icons.Rounded.SkipNext,
                 contentDescription = "下一首",
-                onClick = { manager.next() },
+                onClick = { manager.userNext() },
                 tint = PlayerWhite,
                 size = 48.dp,
                 iconSize = 32.dp,
@@ -1145,7 +1145,7 @@ private fun QueueOverlay(
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (index == state.currentIndex) accent.copy(alpha = 0.16f) else Color.Transparent)
                             .clickable {
-                                manager.playAt(index)
+                                manager.userPlayAt(index)
                             }
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,

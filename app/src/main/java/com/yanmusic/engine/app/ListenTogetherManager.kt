@@ -50,8 +50,9 @@ data class ListenTogetherUiState(
 /**
  * 一起听（众乐房 roomType=0）状态机：房间列表/分页、创建（用当前播放队列初始化）、
  * 按 ID 加入、会话恢复、详情/成员/远端播放刷新、5s 同步轮询、55s 心跳、离开与房主结束。
- * 跟随开启时把远端播放/暂停/切歌/进度应用到本机播放器；本机控制不回传房间，手动播放
- * 房间歌曲会关闭跟随。房间歌曲使用 room: 授权取链。
+ * 跟随开启时把远端播放/暂停/切歌/进度应用到本机播放器，并把本机用户对房间歌曲的
+ * 播放/暂停/seek/切歌回传房间（回传后的保护窗口内不应用在途旧快照）；关闭跟随或手动
+ * 播放房间歌曲后不回传。房间歌曲使用 room: 授权取链。
  */
 class ListenTogetherManager(
     private val auth: AuthManager,
@@ -72,6 +73,17 @@ class ListenTogetherManager(
     private var roomsGeneration = 0L
     private var sessionGeneration = 0L
     private var screenActive = false
+    private var localForwardJob: Job? = null
+
+    /**
+     * 本机控制回传房间后的保护窗口：在窗口内忽略远端快照对播放器的自动应用，
+     * 避免刚发出的本机操作被尚在途中的旧轮询结果覆盖；窗口过后重新以房间状态为准。
+     */
+    private var localGraceUntilMs = 0L
+
+    init {
+        playback?.onLocalUserAction = { action -> forwardLocalUserAction(action) }
+    }
 
     fun onSession(userId: Long?) {
         if (lastUserId == userId) return
@@ -80,6 +92,9 @@ class ListenTogetherManager(
         sessionGeneration++
         roomsJob?.cancel()
         actionJob?.cancel()
+        localForwardJob?.cancel()
+        localForwardJob = null
+        localGraceUntilMs = 0L
         stopTimers()
         roomsJob = null
         actionJob = null
@@ -530,6 +545,107 @@ class ListenTogetherManager(
         }
     }
 
+    /**
+     * 本机用户控制 → 房间回传（仅在跟随开启、当前曲目属于本房间歌单时）。
+     * 远端快照应用走 PlaybackManager 的非 user* 方法，不会触发该入口，因此不存在回传回路。
+     */
+    private fun forwardLocalUserAction(action: LocalPlaybackAction) {
+        val ui = _state.value
+        val room = ui.activeRoom ?: return
+        if (ui.leaving || !ui.followRoomPlayback) return
+        if (ui.remotePlayback == null) return
+        val forward = ListenTogetherProtocol.localForwardFor(
+            action = action,
+            roomId = room.id,
+            songs = ui.roomSongs,
+            listVersion = ui.listVersion,
+        ) ?: return
+        forwardLocalAction(forward)
+    }
+
+    private fun forwardLocalAction(forward: ListenTogetherLocalForward) {
+        val session = auth.sessionSnapshot() ?: return
+        val room = _state.value.activeRoom ?: return
+        val generation = sessionGeneration
+        localGraceUntilMs = System.currentTimeMillis() + LOCAL_GRACE_MS
+        localForwardJob?.cancel()
+        localForwardJob = scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                when (forward) {
+                    is ListenTogetherLocalForward.PlayPause -> client.listenTogetherPlayerOperation(
+                        device = device,
+                        session = session,
+                        roomId = room.id,
+                        action = 3,
+                        playing = forward.playing,
+                    )
+                    is ListenTogetherLocalForward.Seek -> client.listenTogetherPlayerOperation(
+                        device = device,
+                        session = session,
+                        roomId = room.id,
+                        action = 2,
+                        progressSeconds = forward.positionMs / 1000.0,
+                    )
+                    is ListenTogetherLocalForward.Switch -> client.listenTogetherSwitchSong(
+                        device = device,
+                        session = session,
+                        roomId = room.id,
+                        audio = ListenTogetherAudioRef(forward.target.roomHash, forward.target.roomMixSongId),
+                        listVersion = forward.listVersion,
+                        isAuto = false,
+                    )
+                }
+                if (generation != sessionGeneration) return@launch
+                val at = System.currentTimeMillis()
+                localGraceUntilMs = at + LOCAL_GRACE_MS
+                _state.update { current ->
+                    val remote = current.remotePlayback
+                    val optimistic = when (forward) {
+                        is ListenTogetherLocalForward.PlayPause -> remote?.copy(
+                            playing = forward.playing,
+                            positionSeconds = forward.positionMs / 1000.0,
+                            updatedAtMs = at,
+                        )
+                        is ListenTogetherLocalForward.Seek -> remote?.copy(
+                            positionSeconds = forward.positionMs / 1000.0,
+                            updatedAtMs = at,
+                        )
+                        is ListenTogetherLocalForward.Switch -> ListenTogetherRemotePlayback(
+                            hash = forward.target.roomHash,
+                            mixSongId = forward.target.roomMixSongId,
+                            positionSeconds = 0.0,
+                            playing = true,
+                            updatedAtMs = at,
+                        )
+                    }
+                    current.copy(
+                        remotePlayback = optimistic ?: remote,
+                        sessionError = null,
+                        message = forward.summary,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (generation != sessionGeneration) return@launch
+                if (isRoomGone(error)) {
+                    clearLocalSession("房间已解散或不存在")
+                } else {
+                    localGraceUntilMs = 0L
+                    _state.update {
+                        it.copy(
+                            sessionError = error.message ?: "本机控制未能同步到房间，请稍后重试",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     /** 房主控制：请求房间播放/暂停；成功后乐观更新远端状态并按跟随设置应用本机。 */
     fun toggleRoomPlayback() {
         val remote = _state.value.remotePlayback
@@ -664,6 +780,7 @@ class ListenTogetherManager(
                         message = successMessage,
                     )
                 }
+                localGraceUntilMs = 0L
                 applyRemotePlayback(generation)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -693,6 +810,7 @@ class ListenTogetherManager(
         message: String,
     ) {
         stopTimers()
+        localGraceUntilMs = 0L
         val generation = ++sessionGeneration
         _state.update {
             it.copy(
@@ -861,6 +979,9 @@ class ListenTogetherManager(
     private fun clearLocalSession(message: String?) {
         sessionGeneration++
         stopTimers()
+        localForwardJob?.cancel()
+        localForwardJob = null
+        localGraceUntilMs = 0L
         _state.update {
             it.copy(
                 activeRoom = null,
@@ -936,11 +1057,12 @@ class ListenTogetherManager(
     /**
      * 将最近一次远端快照应用到本机播放器（仅在跟随开启、房间歌单可用且找到对应歌曲时）。
      * 远端播放时从估算进度起播/恢复/seek；远端暂停时暂停本机；切换曲目仅在远端播放时进行。
-     * 本方法不向房间回传任何本机状态，因此不会驱动房间；跟随开启时本机播放控制可能被下一
-     * 次远端快照覆盖。
+     * 本机刚回传过控制后的保护窗口内跳过应用，避免在途旧快照覆盖本机操作；本方法只调用
+     * PlaybackManager 的非 user* 入口，不触发本机控制回传，因此不会形成回路。
      */
     private fun applyRemotePlayback(generation: Long) {
         if (generation != sessionGeneration) return
+        if (System.currentTimeMillis() < localGraceUntilMs) return
         val ui = _state.value
         if (!ui.followRoomPlayback || ui.leaving) return
         val target = playback ?: return
@@ -998,5 +1120,8 @@ class ListenTogetherManager(
         const val SUMMARY_EVERY = 3
         const val HEARTBEAT_INTERVAL_MS = 55_000L
         const val SYNC_DRIFT_TOLERANCE_MS = 3_000L
+
+        /** 本机控制回传后的保护窗口：略大于一次 5s 轮询周期，避免在途旧快照覆盖本机刚做的操作。 */
+        const val LOCAL_GRACE_MS = 6_000L
     }
 }

@@ -213,7 +213,7 @@ private fun RoomsContent(
         }
         item(key = "togetherNotice") {
             Text(
-                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、房主在会话页控制房间播放/切歌/±10秒、本机跟随远端、手动本机播放、心跳、离开/结束；本机 PlayerScreen 控制不回传房间，聊天与点歌尚未接入。",
+                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、房主在会话页控制房间播放/切歌/±10秒、跟随远端并把本机对房间歌曲的播放/暂停/拖动进度/切歌回传房间、手动本机播放（不回传）、心跳、离开/结束；聊天与点歌尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 17.sp,
@@ -636,9 +636,9 @@ private fun SessionContent(
                     )
                     Text(
                         text = if (state.followRoomPlayback) {
-                            "已开启跟随：本机播放器按房间远端状态自动切歌、暂停和调整进度；本机播放控制不会回传房间，可能被下一次远端同步覆盖。"
+                            "已开启跟随：本机按房间远端状态自动切歌、暂停和调整进度；你在本机对房间歌曲的播放/暂停、拖动进度、上一首/下一首与队列切歌会同步回房间，刚同步后的短暂保护窗口内不应用旧快照。"
                         } else {
-                            "已关闭跟随：本机播放器不会自动跟随房间；可在房间歌单手动播放（同样不会回传房间）。"
+                            "已关闭跟随：本机不会自动跟随房间，本机控制也不回传；可在房间歌单手动播放（同样不回传房间）。"
                         },
                         color = palette.textSecondary,
                         fontSize = 11.sp,
@@ -668,7 +668,7 @@ private fun SessionContent(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "开启后本机按房间远端状态自动切歌、暂停和调整进度；本机播放控制不会回传房间。关闭后可手动本机播放歌单。",
+                        text = "开启后本机按房间远端状态自动切歌、暂停和调整进度，并把本机对房间歌曲的播放/暂停/拖动进度/切歌回传房间；关闭后仅本机手动播放歌单，不回传。",
                         color = palette.textSecondary,
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
@@ -710,7 +710,7 @@ private fun SessionContent(
                 val remote = state.remotePlayback
                 when {
                     !isOwner -> Text(
-                        text = "只有房主可以控制房间播放；你可以跟随房间或手动本机播放歌单。",
+                        text = "只有房主可以在这里直接控制房间播放；跟随开启时你对房间歌曲的本机播放/暂停/进度/切歌会同步回房间，关闭跟随后可手动本机播放歌单。",
                         color = palette.textSecondary,
                         fontSize = 11.5.sp,
                         lineHeight = 17.sp,
@@ -770,7 +770,7 @@ private fun SessionContent(
                             )
                         }
                         Text(
-                            text = "这里的控制会通过房间播放器操作/切歌接口发送给房间；本机 PlayerScreen 的播放/暂停/seek/切歌仍不会回传房间。",
+                            text = "这里的控制会通过房间播放器操作/切歌接口发送给房间；跟随开启时，本机播放页对房间歌曲的播放/暂停/拖动进度/上一首/下一首/队列切歌也会回传房间（非房间曲目与关闭跟随后不回传）。",
                             color = palette.textSecondary,
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
@@ -859,7 +859,7 @@ private fun SessionContent(
             }
             item(key = "togetherPlaylistNote") {
                 Text(
-                    text = "“本机播放”只在本机从该歌曲开头播放整份已加载歌单，不跟随房间进度，也不会向房间回传播放/暂停/进度/切歌；房间播放状态卡仍为只读。",
+                    text = "“本机播放”只在本机从该歌曲开头播放整份已加载歌单，会关闭跟随且不回传房间；房间播放状态卡仍为只读。",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
@@ -892,7 +892,7 @@ private fun SessionContent(
         }
         item(key = "togetherSessionNote") {
             Text(
-                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单手动播放、跟随房间远端播放、房主在会话页控制房间播放/切歌/±10秒、成员与远端状态刷新、心跳、离开/结束；本机 PlayerScreen 控制回传、聊天与点歌尚未接入。",
+                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单手动播放、跟随远端并把本机对房间歌曲的播放/暂停/进度/切歌回传房间、房主在会话页控制房间播放/切歌/±10秒、成员与远端状态刷新、心跳、离开/结束；非房间曲目与关闭跟随后不回传，聊天与点歌尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
@@ -1139,7 +1139,7 @@ private fun CreateRoomDialog(
                     modifier = Modifier.padding(top = 12.dp),
                 )
                 Text(
-                    text = "说明：房间歌单可手动本机播放或跟随远端播放，但本机播放控制回传房间、聊天与点歌尚未接入；当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
+                    text = "说明：房间歌单可手动本机播放，或开启跟随与房间双向同步（本机对房间歌曲的播放/暂停/进度/切歌回传房间）；聊天与点歌尚未接入，当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,

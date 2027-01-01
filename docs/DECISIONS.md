@@ -2368,3 +2368,49 @@ ADR-039 已把房间远端状态应用到本机，但 Android 端无法改变房
 - 未在 WSA 或实体设备验证：Settings.Global 读取（Robolectric 合成值已验证纯读取逻辑）、
   UI 动画是否完全停止、骨架静态显示与歌词律动回退未做真机/目视检查。WSA 窗口仍被外部
   占用；不改变版本号，v0.7.0 发布物保持不变。
+
+## ADR-042：本机播放控制回传一起听房间（2027-01-01，实施中）
+
+### 背景
+
+ADR-039/040 已实现远端 → 本机自动跟随与房主会话页控制，但本机播放页/通知/迷你播放条的
+播放、暂停、拖动进度、上一首/下一首、队列点击切歌仍只影响本机；跟随开启时这些操作会
+被下一次 5s 轮询的旧快照覆盖，也不改变房间状态。桌面端在房间内会把本机控制回传房间。
+
+### 决定
+
+1. `PlaybackManager` 新增用户入口 `userPlay/userPause/userTogglePlayback/userSeekToFraction/
+   userNext/userPrevious/userPlayAt` 与 `onLocalUserAction` 监听；`LocalPlaybackAction(kind,
+   trackId, positionMs)` 区分 PLAY/PAUSE/SEEK/SWITCH。上一首/下一首回到同一首（单曲队列、
+   从头重播）按 SEEK 处理。内部同步、自动续播、失败重试、焦点恢复仍直接调用
+   `togglePlayback/pauseForSystem/resumeForSystem/seekToMs/playQueue`，不会触发监听。
+2. `PlayerScreen`、迷你播放条、`PlaybackService` 通知动作、`PersonalFmController` 改用
+   user* 入口；`PlaybackManager` 原非 user 方法保持不变供内部与远端同步使用。
+3. `ListenTogetherProtocol.localForwardFor(action, roomId, songs, listVersion)`：仅当曲目是
+   `room:<roomId>:...` 且在当前已加载歌单中时返回映射：
+   PLAY/PAUSE → `player_operation(action=3)`；SEEK → `player_operation(action=2)`；
+   SWITCH → `switch_song(listVersion, isAuto=false)`；否则返回 null（不回传）。
+4. `ListenTogetherManager` 在 init 订阅 `playback.onLocalUserAction`：仅在跟随开启、房间
+   活跃、远端快照存在时回传；成功后乐观更新远端快照（播放/暂停、进度或切歌目标）并显示
+   提示，同时开启 `LOCAL_GRACE_MS=6000` 保护窗口：窗口内 `applyRemotePlayback` 跳过，
+   防止在途旧轮询覆盖刚发出的本机操作；失败时立即结束保护窗口并给出错误，以房间状态为准；
+   登录失效/房间解散清理会话。房主会话页控制成功时清零保护窗口再应用。
+5. 播放模式切换不回传（协议层未提供动作码）；关闭跟随或手动“本机播放”后不回传；
+   播放非房间曲目（普通搜索/榜单队列）不转发。房间页文案更新为“跟随开启时本机对房间
+   歌曲的播放/暂停/拖动进度/上一首/下一首/队列切歌回传房间，非房间曲目与关闭跟随后不回传”。
+
+### 测试与结果
+
+- 新增 `ListenTogetherProtocolTest.localForwardMapsUserControlsOnlyForCurrentRoomSongs`：
+  PLAY/PAUSE/SEEK（含负数归零）/SWITCH 映射，以及其他房间、非房间曲目、null、空歌单、
+  空 roomId 均返回 null。完整单测 167 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- 跟随开启且正在播放房间曲目时，本机播放/暂停、拖动进度、上一首/下一首与队列点击切歌
+  会发送给房间并更新本机看到的房间状态；6 秒内的在途旧快照不会回滚本机操作。
+- **未完成/限制**：播放模式不回传；跟随关闭与手动本机播放不回传；从其他页面 playQueue
+  切到非房间队列不回传（也不会关闭跟随，可能被下一次远端快照切回房间曲目）；远端 snapshots
+  的 `positionSeconds` 只有秒级精度，乐观更新后的进度与服务器可能存在 <1s 偏差；多端并发
+  控制、服务端拒绝/回退后的状态收敛、非房主回传的权限判定依赖服务端；真实账号/上游
+  `player_operation`/`switch_song` 未验证；WSA 真机交互未验证（窗口仍被外部占用）。

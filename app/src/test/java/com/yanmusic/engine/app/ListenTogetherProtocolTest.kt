@@ -570,4 +570,89 @@ class ListenTogetherProtocolTest {
         assertEquals(2, ListenTogetherProtocol.adjacentSongIndex(99, 3, forward = false))
         assertEquals(-1, ListenTogetherProtocol.adjacentSongIndex(0, 0, forward = true))
     }
+
+    @Test
+    fun localForwardMapsUserControlsOnlyForCurrentRoomSongs() {
+        val idA = ListenTogetherProtocol.roomTrackId("room-9", "M1", "G1")
+        val idB = ListenTogetherProtocol.roomTrackId("room-9", "M2", "G2")
+        val songA = ListenTogetherSong(
+            track = Track(id = idA, title = "A", artist = "x", durationMs = 1000L, hash = "H1"),
+            roomHash = "G1",
+            roomMixSongId = "M1",
+        )
+        val songB = ListenTogetherSong(
+            track = Track(id = idB, title = "B", artist = "y", durationMs = 1000L, hash = "H2"),
+            roomHash = "G2",
+            roomMixSongId = "M2",
+        )
+        val songs = listOf(songA, songB)
+
+        assertEquals(
+            ListenTogetherLocalForward.PlayPause(true, 42_000L),
+            ListenTogetherProtocol.localForwardFor(
+                LocalPlaybackAction(LocalPlaybackActionKind.PLAY, idA, 42_000L),
+                "room-9", songs, "v7",
+            ),
+        )
+        assertEquals(
+            ListenTogetherLocalForward.PlayPause(false, 42_000L),
+            ListenTogetherProtocol.localForwardFor(
+                LocalPlaybackAction(LocalPlaybackActionKind.PAUSE, idA, 42_000L),
+                "room-9", songs, "v7",
+            ),
+        )
+        assertEquals(
+            ListenTogetherLocalForward.Seek(30_500L),
+            ListenTogetherProtocol.localForwardFor(
+                LocalPlaybackAction(LocalPlaybackActionKind.SEEK, idA, 30_500L),
+                "room-9", songs, "v7",
+            ),
+        )
+        assertEquals(
+            ListenTogetherLocalForward.Seek(0L),
+            ListenTogetherProtocol.localForwardFor(
+                LocalPlaybackAction(LocalPlaybackActionKind.SEEK, idA, -5L),
+                "room-9", songs, "v7",
+            ),
+        )
+        assertEquals(
+            ListenTogetherLocalForward.Switch(songB, "v7"),
+            ListenTogetherProtocol.localForwardFor(
+                LocalPlaybackAction(LocalPlaybackActionKind.SWITCH, idB, 0L),
+                "room-9", songs, "v7",
+            ),
+        )
+
+        // 非当前房间、非房间曲目、歌单未加载/不含该曲目：一律不回传。
+        assertNull(
+            ListenTogetherProtocol.localForwardFor(
+                LocalPlaybackAction(LocalPlaybackActionKind.PAUSE, idA, 0L),
+                "room-10", songs, "v7",
+            ),
+        )
+        assertNull(
+            ListenTogetherProtocol.localForwardFor(
+                LocalPlaybackAction(LocalPlaybackActionKind.PAUSE, "kugou:ABC", 0L),
+                "room-9", songs, "v7",
+            ),
+        )
+        assertNull(
+            ListenTogetherProtocol.localForwardFor(
+                LocalPlaybackAction(LocalPlaybackActionKind.PAUSE, null, 0L),
+                "room-9", songs, "v7",
+            ),
+        )
+        assertNull(
+            ListenTogetherProtocol.localForwardFor(
+                LocalPlaybackAction(LocalPlaybackActionKind.PLAY, idA, 0L),
+                "room-9", emptyList(), "v7",
+            ),
+        )
+        assertNull(
+            ListenTogetherProtocol.localForwardFor(
+                LocalPlaybackAction(LocalPlaybackActionKind.PLAY, idA, 0L),
+                "", songs, "v7",
+            ),
+        )
+    }
 }
