@@ -1,5 +1,6 @@
 package com.yanmusic.engine.app
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -729,6 +730,137 @@ class ListenTogetherProtocolTest {
             ListenTogetherProtocol.parseMessageList(
                 JSONObject("""{"list":[{"msgid":"s","addtime":1,"message":{"msgtype":821,"switch":"{\"chat\":1}"}}]}"""),
             ).single().text,
+        )
+    }
+
+    @Test
+    fun songOrderBodiesAndQueriesMatchRoomContract() {
+        val order = ListenTogetherProtocol.orderSongBody("H1", "M1")
+        assertEquals("H1", order.getString("hash"))
+        assertEquals("M1", order.getString("mixsongid"))
+
+        val remove = ListenTogetherProtocol.removeSongBody("H1", "M1", "77")
+        assertEquals("H1", remove.getString("hash"))
+        assertEquals("M1", remove.getString("mixsongid"))
+        assertEquals("77", remove.getString("order_userid"))
+
+        assertEquals(mapOf("roomid" to "room-9"), ListenTogetherProtocol.songOrdersQuery("room-9"))
+
+        val audios = listOf(
+            ListenTogetherAudioRef(hash = " H1 ", mixSongId = "M1"),
+            ListenTogetherAudioRef(hash = "   ", mixSongId = "M2"),
+            ListenTogetherAudioRef(hash = "H3", mixSongId = ""),
+        )
+        val add = ListenTogetherProtocol.musicAddBody(
+            audios = audios,
+            listVersion = "v5",
+            requesterId = "77",
+            progressInfo = JSONObject().put("hash", "G1").put("progress", 3),
+        )
+        assertEquals(4, add.getInt("action"))
+        assertEquals("v5", add.getString("list_version"))
+        assertEquals(1, add.getInt("sendall"))
+        val array = add.getJSONArray("audios")
+        assertEquals(2, array.length())
+        assertEquals("H1", array.getJSONObject(0).getString("hash"))
+        assertEquals("M1", array.getJSONObject(0).getString("mixsongid"))
+        assertEquals(0, array.getJSONObject(0).getInt("fid"))
+        assertEquals("H3", array.getJSONObject(1).getString("hash"))
+        assertEquals("G1", add.getJSONObject("progress_info").getString("hash"))
+        assertEquals(3, add.getJSONObject("progress_info").getInt("progress"))
+
+        // 无申请人时默认 action=1，且不附带 progress_info。
+        val addSelf = ListenTogetherProtocol.musicAddBody(audios, "v5")
+        assertEquals(1, addSelf.getInt("action"))
+        assertFalse(addSelf.has("progress_info"))
+
+        assertEquals(
+            mapOf("roomid" to "room-9", "order_userid" to "77", "source" to "1"),
+            ListenTogetherProtocol.musicAddQuery("room-9", "77"),
+        )
+        assertEquals(
+            mapOf("roomid" to "room-9"),
+            ListenTogetherProtocol.musicAddQuery("room-9"),
+        )
+    }
+
+    @Test
+    fun songOrdersParseIntoPendingRequestsWithRequester() {
+        val payload = JSONObject(
+            """
+            {
+              "status": 1,
+              "data": {
+                "list": [
+                  {
+                    "song_info": {
+                      "hash": "STD1",
+                      "genting_hash": "G1",
+                      "mixsongid": "M1",
+                      "songname": "待唱一",
+                      "author_name": "歌手甲",
+                      "duration": 200
+                    },
+                    "user_info": {
+                      "userid": 77,
+                      "nick_name": "房主A",
+                      "user_pic": "https://avatar/77"
+                    }
+                  },
+                  {
+                    "song_info": {
+                      "audio_name": "待唱二",
+                      "hash": "STD2",
+                      "genting_hash": "G2",
+                      "album_audio_id": "M2"
+                    },
+                    "user_info": {"uid": "8", "name": "成员B"}
+                  },
+                  {
+                    "song_info": {"hash": "STD3", "genting_hash": "G3"},
+                    "user_info": {"userid": 9}
+                  },
+                  {
+                    "user_info": {"userid": 10},
+                    "song_info": {"songname": "缺少 hash"}
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        val orders = ListenTogetherProtocol.parseSongOrders(payload, "room-9")
+        assertEquals(3, orders.size)
+
+        val first = orders[0]
+        assertEquals("77:std1", first.id)
+        assertEquals("77", first.requesterId)
+        assertEquals("房主A", first.requesterName)
+        assertEquals("https://avatar/77", first.requesterAvatarUrl)
+        assertEquals("room:room-9:M1:G1", first.song.track.id)
+        assertEquals("待唱一", first.song.track.title)
+        assertEquals("歌手甲", first.song.track.artist)
+
+        val second = orders[1]
+        assertEquals("8:std2", second.id)
+        assertEquals("8", second.requesterId)
+        assertEquals("成员B", second.requesterName)
+        assertEquals("room:room-9:M2:G2", second.song.track.id)
+
+        val third = orders[2]
+        assertEquals("9:std3", third.id)
+        assertEquals("房间成员", third.requesterName)
+
+        // 空/无效载荷不崩溃；直接传 list 数组也可解析。
+        assertTrue(ListenTogetherProtocol.parseSongOrders(null, "room-9").isEmpty())
+        assertTrue(ListenTogetherProtocol.parseSongOrders(JSONObject(), "room-9").isEmpty())
+        assertTrue(ListenTogetherProtocol.parseSongOrders("not json", "room-9").isEmpty())
+        assertEquals(
+            1,
+            ListenTogetherProtocol.parseSongOrders(
+                JSONArray("""[{"song_info":{"hash":"STD1","genting_hash":"G1","mixsongid":"M1"},"user_info":{"userid":1}}]"""),
+                "room-9",
+            ).size,
         )
     }
 }

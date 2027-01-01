@@ -39,6 +39,13 @@ data class ListenTogetherUiState(
     val messagesLoading: Boolean = false,
     val messagesError: String? = null,
     val sendingMessage: Boolean = false,
+    val songOrders: List<ListenTogetherSongOrder> = emptyList(),
+    val songOrdersLoading: Boolean = false,
+    val songOrdersError: String? = null,
+    /** 正在请求点歌的曲目 hash（空表示无请求在途）。 */
+    val orderingHash: String? = null,
+    /** 房主正在处理的点歌请求 id（加入歌单/忽略）。 */
+    val handlingOrderId: String? = null,
     val followRoomPlayback: Boolean = true,
     val controlling: Boolean = false,
     val syncing: Boolean = false,
@@ -625,6 +632,229 @@ class ListenTogetherManager(
         }
     }
 
+    /** 点歌搜索：复用酷狗公开搜索（前 10 条），由界面在协程中调用。 */
+    suspend fun searchOrderCandidates(keyword: String): List<Track> =
+        client.search(keyword.trim(), 1).take(10)
+
+    /** 向房间点歌（标准 hash + albumAudioId/mixSongId）；同一时间只允许一个请求在途。 */
+    fun requestSong(track: Track) {
+        val session = auth.sessionSnapshot() ?: return
+        val room = _state.value.activeRoom ?: return
+        val hash = track.hash.trim()
+        if (hash.isBlank()) {
+            _state.update { it.copy(sessionError = "这首歌缺少可点歌的 hash") }
+            return
+        }
+        if (_state.value.orderingHash != null) return
+        val generation = sessionGeneration
+        _state.update { it.copy(orderingHash = hash, sessionError = null, message = null) }
+        scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                client.listenTogetherOrderSong(
+                    device = device,
+                    session = session,
+                    roomId = room.id,
+                    hash = hash,
+                    mixSongId = track.albumAudioId,
+                )
+                if (generation != sessionGeneration) return@launch
+                _state.update {
+                    it.copy(orderingHash = null, message = "已点播「${track.title}」，等待房主允许加歌")
+                }
+                loadMessagesInternal(device, session, generation, room.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (generation != sessionGeneration) return@launch
+                if (isRoomGone(error)) {
+                    clearLocalSession("房间已解散或不存在")
+                } else {
+                    _state.update {
+                        it.copy(orderingHash = null, sessionError = error.message ?: "点歌失败，请稍后重试")
+                    }
+                }
+            }
+        }
+    }
+
+    /** 房主同意点歌：以 order_userid + action=4 把歌曲加入房间歌单，成功后刷新会话与待唱列表。 */
+    fun approveSongOrder(order: ListenTogetherSongOrder) {
+        val session = auth.sessionSnapshot() ?: return
+        val room = _state.value.activeRoom ?: return
+        if (!ListenTogetherProtocol.isOwner(room, session.userId)) {
+            _state.update { it.copy(sessionError = "只有房主可以处理点歌请求") }
+            return
+        }
+        val current = _state.value
+        if (current.handlingOrderId != null || current.leaving) return
+        val hash = order.song.track.hash.trim()
+        if (hash.isBlank()) {
+            _state.update { it.copy(songOrdersError = "这条点歌请求缺少可加入歌单的 hash") }
+            return
+        }
+        val generation = sessionGeneration
+        _state.update { it.copy(handlingOrderId = order.id, sessionError = null, message = null) }
+        scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                client.listenTogetherMusicAdd(
+                    device = device,
+                    session = session,
+                    roomId = room.id,
+                    audios = listOf(ListenTogetherAudioRef(hash, order.song.roomMixSongId)),
+                    listVersion = _state.value.listVersion,
+                    requesterId = order.requesterId,
+                )
+                if (generation != sessionGeneration) return@launch
+                _state.update { state ->
+                    state.copy(
+                        handlingOrderId = null,
+                        songOrders = state.songOrders.filterNot { it.id == order.id },
+                        message = "已将「${order.song.track.title}」加入房间歌单",
+                    )
+                }
+                refreshSession()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (generation != sessionGeneration) return@launch
+                if (isRoomGone(error)) {
+                    clearLocalSession("房间已解散或不存在")
+                } else {
+                    _state.update {
+                        it.copy(
+                            handlingOrderId = null,
+                            sessionError = error.message ?: "加入房间歌单失败，请稍后重试",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** 房主忽略一条点歌请求：成功后仅从本地待唱列表移除。 */
+    fun ignoreSongOrder(order: ListenTogetherSongOrder) {
+        val session = auth.sessionSnapshot() ?: return
+        val room = _state.value.activeRoom ?: return
+        if (!ListenTogetherProtocol.isOwner(room, session.userId)) {
+            _state.update { it.copy(sessionError = "只有房主可以处理点歌请求") }
+            return
+        }
+        val current = _state.value
+        if (current.handlingOrderId != null || current.leaving) return
+        val hash = order.song.track.hash.trim()
+        val generation = sessionGeneration
+        _state.update { it.copy(handlingOrderId = order.id, sessionError = null, message = null) }
+        scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                client.listenTogetherRemoveSongOrder(
+                    device = device,
+                    session = session,
+                    roomId = room.id,
+                    hash = hash,
+                    mixSongId = order.song.roomMixSongId,
+                    requesterId = order.requesterId,
+                )
+                if (generation != sessionGeneration) return@launch
+                _state.update { state ->
+                    state.copy(
+                        handlingOrderId = null,
+                        songOrders = state.songOrders.filterNot { it.id == order.id },
+                        message = "已忽略这条点歌请求",
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (generation != sessionGeneration) return@launch
+                if (isRoomGone(error)) {
+                    clearLocalSession("房间已解散或不存在")
+                } else {
+                    _state.update {
+                        it.copy(
+                            handlingOrderId = null,
+                            sessionError = error.message ?: "忽略点歌请求失败，请稍后重试",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** 房主手动刷新待唱点歌列表；非房主不请求上游。 */
+    fun loadSongOrders() {
+        val session = auth.sessionSnapshot() ?: return
+        val room = _state.value.activeRoom ?: return
+        if (!ListenTogetherProtocol.isOwner(room, session.userId)) return
+        if (_state.value.songOrdersLoading) return
+        val generation = sessionGeneration
+        _state.update { it.copy(songOrdersLoading = true, songOrdersError = null) }
+        scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                loadSongOrdersInternal(device, session, generation, room.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (generation == sessionGeneration) {
+                    _state.update {
+                        it.copy(
+                            songOrdersLoading = false,
+                            songOrdersError = error.message ?: "点歌请求加载失败，请稍后重试",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun loadSongOrdersInternal(
+        device: KugouDevice,
+        session: KugouSession,
+        generation: Long,
+        roomId: String,
+    ) {
+        if (generation != sessionGeneration) return
+        try {
+            val orders = client.listenTogetherSongOrders(device, session, roomId)
+            if (generation != sessionGeneration) return
+            _state.update {
+                it.copy(songOrders = orders, songOrdersLoading = false, songOrdersError = null)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (expired: KugouAuthExpiredException) {
+            auth.onAuthExpired()
+            if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+        } catch (error: Throwable) {
+            if (generation != sessionGeneration) return
+            if (isRoomGone(error)) {
+                clearLocalSession("房间已解散或不存在")
+            } else {
+                _state.update {
+                    it.copy(
+                        songOrdersLoading = false,
+                        songOrdersError = error.message ?: "点歌请求加载失败，请稍后重试",
+                    )
+                }
+            }
+        }
+    }
+
     /** 开启后本机播放器跟随房间远端播放/暂停/进度；关闭后允许手动本机播放且不自动改动。 */
     fun setFollowRoomPlayback(enabled: Boolean) {
         if (_state.value.followRoomPlayback == enabled) return
@@ -945,6 +1175,11 @@ class ListenTogetherManager(
                 messagesLoading = true,
                 messagesError = null,
                 sendingMessage = false,
+                songOrders = emptyList(),
+                songOrdersLoading = ListenTogetherProtocol.isOwner(room, session.userId),
+                songOrdersError = null,
+                orderingHash = null,
+                handlingOrderId = null,
                 followRoomPlayback = true,
                 controlling = false,
                 syncing = false,
@@ -1076,6 +1311,9 @@ class ListenTogetherManager(
                 applyRemotePlayback(generation)
             }
             loadMessagesInternal(device, session, generation, room.id)
+            if (includeSummary && ListenTogetherProtocol.isOwner(room, session.userId)) {
+                loadSongOrdersInternal(device, session, generation, room.id)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (expired: KugouAuthExpiredException) {
@@ -1120,6 +1358,11 @@ class ListenTogetherManager(
                 messagesLoading = false,
                 messagesError = null,
                 sendingMessage = false,
+                songOrders = emptyList(),
+                songOrdersLoading = false,
+                songOrdersError = null,
+                orderingHash = null,
+                handlingOrderId = null,
                 controlling = false,
                 syncing = false,
                 leaving = false,

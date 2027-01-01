@@ -25,8 +25,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +53,7 @@ import kotlin.math.max
 
 /**
  * 一起听（众乐房）：房间列表、按房间号加入、创建房间、会话详情/成员/远端播放状态展示、
- * 房间歌单本机播放与跟随/回传、房间聊天、心跳与离开/结束；点歌尚未接入。
+ * 房间歌单本机播放与跟随/回传、房间聊天、点歌与待唱处理、心跳与离开/结束；最近队列、房间历史与发现尚未接入。
  */
 @Composable
 fun ListenTogetherScreen(
@@ -213,7 +215,7 @@ private fun RoomsContent(
         }
         item(key = "togetherNotice") {
             Text(
-                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、房主在会话页控制房间播放/切歌/±10秒、跟随远端并把本机对房间歌曲的播放/暂停/拖动进度/切歌回传房间、手动本机播放（不回传）、心跳、离开/结束；聊天已接入，点歌尚未接入。",
+                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、房主在会话页控制房间播放/切歌/±10秒、跟随远端并把本机对房间歌曲的播放/暂停/拖动进度/切歌回传房间、手动本机播放（不回传）、心跳、离开/结束；聊天与点歌均已接入（房主在待唱列表处理点歌请求）。",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 17.sp,
@@ -780,6 +782,226 @@ private fun SessionContent(
                 }
             }
         }
+        item(key = "togetherSongOrder") {
+            val shape = RoundedCornerShape(16.dp)
+            val scope = rememberCoroutineScope()
+            var keyword by rememberSaveable { mutableStateOf("") }
+            var results by remember { mutableStateOf<List<Track>>(emptyList()) }
+            var searching by remember { mutableStateOf(false) }
+            var searchError by remember { mutableStateOf<String?>(null) }
+            val isOwner = ListenTogetherProtocol.isOwner(room, session.userId)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .clip(shape)
+                    .background(palette.card.copy(alpha = 0.85f))
+                    .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
+                    .padding(14.dp),
+            ) {
+                Text(
+                    text = "点歌",
+                    color = palette.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val inputShape = RoundedCornerShape(12.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(inputShape)
+                            .background(palette.card.copy(alpha = 0.9f))
+                            .border(1.dp, palette.border.copy(alpha = 0.8f), inputShape)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        if (keyword.isEmpty()) {
+                            Text("搜索歌名或歌手", color = palette.textTertiary, fontSize = 12.5.sp)
+                        }
+                        BasicTextField(
+                            value = keyword,
+                            onValueChange = { keyword = it.take(60) },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (searching) {
+                        Text("搜索中…", color = palette.textSecondary, fontSize = 12.sp)
+                    } else {
+                        YanPillButton(
+                            text = "搜索",
+                            filled = false,
+                            onClick = {
+                                val query = keyword.trim()
+                                if (query.isEmpty()) {
+                                    searchError = "请输入歌曲名或歌手"
+                                } else {
+                                    searching = true
+                                    searchError = null
+                                    scope.launch {
+                                        try {
+                                            val found = listen.searchOrderCandidates(query)
+                                            results = found
+                                            if (found.isEmpty()) searchError = "没有找到匹配的歌曲"
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (error: Throwable) {
+                                            searchError = error.message ?: "搜索失败，请稍后重试"
+                                        } finally {
+                                            searching = false
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+                if (results.isNotEmpty()) {
+                    Text(
+                        text = "搜索结果（点击“点歌”发送给房主处理）",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    results.forEach { track ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title,
+                                    color = palette.textPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = track.artist,
+                                    color = palette.textSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            when {
+                                state.orderingHash == track.hash -> Text(
+                                    text = "请求中…",
+                                    color = palette.accent,
+                                    fontSize = 11.5.sp,
+                                )
+                                state.orderingHash != null -> Text(
+                                    text = "请稍候…",
+                                    color = palette.textTertiary,
+                                    fontSize = 11.sp,
+                                )
+                                else -> YanPillButton(
+                                    text = "点歌",
+                                    filled = false,
+                                    onClick = { listen.requestSong(track) },
+                                )
+                            }
+                        }
+                    }
+                }
+                searchError?.let { error ->
+                    Text(
+                        text = error,
+                        color = palette.danger,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                if (isOwner) {
+                    Text(
+                        text = "待唱请求（房主处理）",
+                        color = palette.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                    state.songOrdersError?.let { error ->
+                        Text(
+                            text = error,
+                            color = palette.danger,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    when {
+                        state.songOrdersLoading -> Text(
+                            text = "正在加载待唱请求…",
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        state.songOrders.isEmpty() -> Text(
+                            text = "暂无点歌请求。",
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        else -> state.songOrders.forEach { order ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = order.song.track.title,
+                                        color = palette.textPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${order.song.track.artist} · 来自 ${order.requesterName}",
+                                        color = palette.textSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                if (state.handlingOrderId == order.id) {
+                                    Text("处理中…", color = palette.accent, fontSize = 11.5.sp)
+                                } else if (state.handlingOrderId != null) {
+                                    Text("请稍候…", color = palette.textTertiary, fontSize = 11.sp)
+                                } else {
+                                    YanPillButton(
+                                        text = "加入歌单",
+                                        filled = false,
+                                        onClick = { listen.approveSongOrder(order) },
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    YanPillButton(
+                                        text = "忽略",
+                                        filled = false,
+                                        onClick = { listen.ignoreSongOrder(order) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "点歌会发送给房主；房主在待唱列表选择“加入歌单”后歌曲才会进入房间歌单，“忽略”会移除该请求；搜索复用酷狗公开搜索。",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
         item(key = "togetherChat") {
             val shape = RoundedCornerShape(16.dp)
             var chatInput by rememberSaveable { mutableStateOf("") }
@@ -1002,7 +1224,7 @@ private fun SessionContent(
         }
         item(key = "togetherSessionNote") {
             Text(
-                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单手动播放、跟随远端并把本机对房间歌曲的播放/暂停/进度/切歌回传房间、房主在会话页控制房间播放/切歌/±10秒、成员与远端状态刷新、心跳、离开/结束；非房间曲目与关闭跟随后不回传，聊天已接入、点歌尚未接入。",
+                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单手动播放、跟随远端并把本机对房间歌曲的播放/暂停/进度/切歌回传房间、房主在会话页控制房间播放/切歌/±10秒、成员与远端状态刷新、心跳、离开/结束；非房间曲目与关闭跟随后不回传，聊天与点歌已接入（房主在待唱列表处理点歌请求）。",
                 color = palette.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
@@ -1249,7 +1471,7 @@ private fun CreateRoomDialog(
                     modifier = Modifier.padding(top = 12.dp),
                 )
                 Text(
-                    text = "说明：房间歌单可手动本机播放，或开启跟随与房间双向同步（本机对房间歌曲的播放/暂停/进度/切歌回传房间）；聊天已接入、点歌尚未接入，当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
+                    text = "说明：房间歌单可手动本机播放，或开启跟随与房间双向同步（本机对房间歌曲的播放/暂停/进度/切歌回传房间）；聊天与点歌已接入，当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,

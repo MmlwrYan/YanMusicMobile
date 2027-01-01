@@ -104,6 +104,15 @@ data class ListenTogetherMessage(
     val online: Boolean = true,
 )
 
+/** 待唱点歌请求：`song` 用标准曲目身份，`requesterId` 用于房主同意/忽略时回传。 */
+data class ListenTogetherSongOrder(
+    val id: String,
+    val song: ListenTogetherSong,
+    val requesterId: String,
+    val requesterName: String = "房间成员",
+    val requesterAvatarUrl: String = "",
+)
+
 /** 本机用户操作映射到房间请求的结果；null 表示不转发（非当前房间曲目或歌单未加载）。 */
 sealed interface ListenTogetherLocalForward {
     data class PlayPause(val playing: Boolean, val positionMs: Long) : ListenTogetherLocalForward
@@ -141,6 +150,10 @@ object ListenTogetherProtocol {
     const val AUTH_STATUS = "/rmservice/v1/user/get_status"
     const val CHAT_SEND = "/rmservice/v1/group/chat"
     const val CHAT_HISTORY = "/rmservice/v1/group/msg_history"
+    const val MUSIC_ORDER_SONG = "/youth/v1/genting/order_song"
+    const val MUSIC_SONG_ORDERS = "/youth/v1/genting/song_order_list"
+    const val MUSIC_REMOVE_SONG = "/youth/v1/genting/remove_song"
+    const val MUSIC_ADD = "/youth/v1/genting/music_add"
     const val MUSIC_LIST = "/youth/v2/genting/recommend"
     const val MUSIC_DETAIL = "/youth/v1/genting/get_musicroom_info"
     const val MUSIC_MEMBERS = "/youth/v1/genting/get_musicroom_member"
@@ -265,6 +278,104 @@ object ListenTogetherProtocol {
         put("groupid", roomId)
         put("maxid", maxId.ifBlank { "0" })
         put("pagesize", pageSize.coerceIn(1, 100))
+    }
+
+    /** 向房间点歌：使用标准曲目 hash 与 mixsongid/album_audio_id。 */
+    fun orderSongBody(hash: String, mixSongId: String): JSONObject = JSONObject().apply {
+        put("mixsongid", mixSongId)
+        put("hash", hash)
+    }
+
+    fun songOrdersQuery(roomId: String): Map<String, String> = linkedMapOf("roomid" to roomId)
+
+    fun removeSongBody(hash: String, mixSongId: String, requesterId: String): JSONObject =
+        JSONObject().apply {
+            put("mixsongid", mixSongId)
+            put("hash", hash)
+            put("order_userid", requesterId)
+        }
+
+    /** 房主处理点歌加入房间歌单（带 order_userid 时 action=4、query 附带 source=1）。 */
+    fun musicAddBody(
+        audios: List<ListenTogetherAudioRef>,
+        listVersion: String = "",
+        requesterId: String = "",
+        action: Int = if (requesterId.isNotBlank()) 4 else 1,
+        progressInfo: JSONObject? = null,
+    ): JSONObject {
+        val array = JSONArray()
+        audios.take(50).forEach { audio ->
+            val hash = audio.hash.trim()
+            if (hash.isNotEmpty()) {
+                array.put(
+                    JSONObject().apply {
+                        put("hash", hash)
+                        put("mixsongid", audio.mixSongId)
+                        put("fid", 0)
+                    },
+                )
+            }
+        }
+        return JSONObject().apply {
+            put("action", if (action == 4 || action == 1) action else 1)
+            put("list_version", listVersion)
+            put("sendall", 1)
+            put("audios", array)
+            if (progressInfo != null) put("progress_info", progressInfo)
+        }
+    }
+
+    fun musicAddQuery(roomId: String, requesterId: String = ""): Map<String, String> =
+        linkedMapOf<String, String>().apply {
+            put("roomid", roomId)
+            if (requesterId.isNotBlank()) {
+                put("order_userid", requesterId)
+                put("source", "1")
+            }
+        }
+
+    /** 解析待唱点歌列表（song_info + user_info），缺歌曲或 hash 的条目跳过；id 为申请人+曲目 hash。 */
+    fun parseSongOrders(payload: Any?, roomId: String): List<ListenTogetherSongOrder> {
+        val list = findOrderArray(unwrapData(payload), 0)
+        val result = ArrayList<ListenTogetherSongOrder>()
+        for (index in 0 until list.length()) {
+            val record = asRecord(list.opt(index)) ?: continue
+            val songRecord = asRecord(record.opt("song_info")) ?: continue
+            val userRecord = asRecord(record.opt("user_info")) ?: JSONObject()
+            val song = parseSong(songRecord, roomId) ?: continue
+            val requesterId = readString(userRecord, "userid", "user_id", "uid")
+            result.add(
+                ListenTogetherSongOrder(
+                    id = "$requesterId:${song.track.hash.lowercase()}",
+                    song = song,
+                    requesterId = requesterId,
+                    requesterName = readString(userRecord, "nick_name", "nickname", "name")
+                        .ifBlank { "房间成员" },
+                    requesterAvatarUrl = readString(userRecord, "user_pic", "avatar", "img", "pic"),
+                ),
+            )
+        }
+        return result
+    }
+
+    private fun findOrderArray(value: Any?, depth: Int): JSONArray {
+        if (depth > 5) return JSONArray()
+        val parsed = parseJsonValue(value)
+        if (parsed is JSONArray) {
+            if (parsed.length() == 0) return parsed
+            for (index in 0 until parsed.length()) {
+                val record = asRecord(parsed.opt(index)) ?: continue
+                if (record.has("song_info") || record.has("user_info")) return parsed
+            }
+            return JSONArray()
+        }
+        val record = parsed as? JSONObject ?: return JSONArray()
+        val iterator = record.keys()
+        while (iterator.hasNext()) {
+            val nested = findOrderArray(record.opt(iterator.next()), depth + 1)
+            if (nested.length() > 0) return nested
+        }
+        return JSONArray()
     }
 
     fun initializeBody(

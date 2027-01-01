@@ -2460,3 +2460,56 @@ ADR-039/040 已实现远端 → 本机自动跟随与房主会话页控制，但
   （如被封禁/关闭聊天时错误码）未验证；房主修改聊天开关（`update_chat`）未实现；点歌、
   最近队列、房间历史未实现；消息无本地缓存（离开房间即清空）；WSA/真机 UI 未验证
   （WSA 窗口仍被外部占用）。
+
+---
+
+## ADR-044：一起听点歌与房主待唱处理
+
+**日期**：2027-01-01
+**状态**：已实施（单测通过，未真机/真实账号验证）
+
+### 背景
+
+桌面端众乐房支持成员点歌（待唱队列），房主可把请求加入房间歌单或忽略。参考桌面
+`listen_together_order.js` 与网关接口：成员调用 `/youth/v1/genting/order_song`（body 为
+`mixsongid`+`hash`），待唱列表 `song_order_list`（`roomid`），移除 `remove_song`（附加
+`order_userid`），房主加入歌单复用 `/youth/v1/genting/music_add`（申请人处理时 `action=4`
+且 query 带 `order_userid` 与 `source=1`）。待唱列表每条为 `song_info` + `user_info`。
+
+### 决定
+
+1. `ListenTogetherProtocol` 新增 `ListenTogetherSongOrder(id, song, requesterId, requesterName,
+   requesterAvatarUrl)`；请求构造 `orderSongBody`、`songOrdersQuery`、`removeSongBody`、
+   `musicAddBody`（最多 50 条、跳过空 hash、`fid=0`、action 仅允许 4 或 1、可带
+   `progress_info`）与 `musicAddQuery`（仅在有申请人时附加 `order_userid`/`source=1`）。
+2. `parseSongOrders(payload, roomId)` 递归查找含 `song_info`/`user_info` 的数组（兼容直接传
+   数组与嵌套 `data.list`），复用 `parseSong` 生成房间曲目 id；缺 `song_info` 或曲目无法解析
+   的条目跳过；`requesterName` 缺省为“房间成员”；id 为 `requesterId:hash` 小写。
+3. `KugouClient` 新增 `listenTogetherOrderSong`、`listenTogetherSongOrders`、
+   `listenTogetherRemoveSongOrder`、`listenTogetherMusicAdd`；全部走 Android 签名网关与
+   统一一起听错误判定（51002/20018 登录失效）。
+4. `ListenTogetherManager` 新增 `songOrders/songOrdersLoading/songOrdersError/orderingHash/
+   handlingOrderId`；`requestSong(track)` 按曲目 hash + albumAudioId 点歌，成功后刷新消息；
+   `approveSongOrder(order)` 校验房主并用 `listenTogetherMusicAdd`（带申请人、当前歌单版本）
+   加入歌单，成功后移除该条并刷新会话；`ignoreSongOrder(order)` 调用移除接口；
+   `searchOrderCandidates(keyword)` 复用酷狗搜索取前 10 首；待唱列表仅在房主且会话摘要刷新时
+   拉取；进房/离开/解散/切换账号清空。
+5. `ListenTogetherScreen` 会话页新增“点歌与待唱”卡片：搜索框与结果列表（点歌按钮、请求中
+   互斥提示）、房主可见的待唱列表（申请人、歌手、加入歌单/忽略按钮与处理中状态）、加载/
+   空/错误文本；未登录或非房主相应隐藏/提示。
+
+### 测试与结果
+
+- 新增 `ListenTogetherProtocolTest.songOrderBodiesAndQueriesMatchRoomContract` 与
+  `songOrdersParseIntoPendingRequestsWithRequester`（覆盖请求体字段、跳过空 hash、action 默认
+  与 4、query 的 `source=1`、嵌套/数组解析、缺字段跳过、空/无效载荷）。完整单测 171 例通过、
+  Debug 构建成功（`app-debug.apk` 19693586 字节）。
+
+### 结果与限制
+
+- 点歌候选来自酷狗搜索前 10 条，不区分会员/版权可用性；点歌成功后只刷新聊天与待唱列表，
+  歌单在房主处理并 `refreshSession()` 后更新。
+- **尚未完成/未验证**：真实账号与上游 `order_song`/`song_order_list`/`remove_song`/
+  `music_add`（action=4）字段与权限未验证；非房主移除自己点歌、重复点歌去重、待唱列表分页/
+  排序、最近队列、房间历史、发现/频道搜索、自习室、聊天开关 `update_chat` 未实现；WSA/真机
+  UI 未验证（WSA 窗口仍被外部占用）。

@@ -1613,6 +1613,90 @@ class KugouClient(
         ListenTogetherProtocol.parseMessageList(root)
     }
 
+    /** 向一起听房间点歌（标准曲目 hash + mixsongid），由房主在待唱列表处理。 */
+    suspend fun listenTogetherOrderSong(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        hash: String,
+        mixSongId: String,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_ORDER_SONG,
+            body = ListenTogetherProtocol.orderSongBody(hash.trim(), mixSongId),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = ListenTogetherProtocol.roomQuery(roomId),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "点歌失败，请稍后重试")
+    }
+
+    /** 待唱点歌请求列表（房主处理用）。 */
+    suspend fun listenTogetherSongOrders(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+    ): List<ListenTogetherSongOrder> = withContext(Dispatchers.IO) {
+        val root = getAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_SONG_ORDERS,
+            query = ListenTogetherProtocol.songOrdersQuery(roomId),
+            device = device,
+            session = session,
+        )
+        ensureListenTogetherSuccess(root, "点歌请求加载失败，请稍后重试")
+        ListenTogetherProtocol.parseSongOrders(root, roomId)
+    }
+
+    /** 房主忽略一条点歌请求。 */
+    suspend fun listenTogetherRemoveSongOrder(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        hash: String,
+        mixSongId: String,
+        requesterId: String,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_REMOVE_SONG,
+            body = ListenTogetherProtocol.removeSongBody(hash.trim(), mixSongId, requesterId),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = ListenTogetherProtocol.roomQuery(roomId),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "忽略点歌请求失败，请稍后重试")
+    }
+
+    /** 房主把歌曲（或已同意的点歌）加入房间歌单：带 requesterId 时 action=4 且 query 附带 order_userid/source=1。 */
+    suspend fun listenTogetherMusicAdd(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        audios: List<ListenTogetherAudioRef>,
+        listVersion: String = "",
+        requesterId: String = "",
+    ) = withContext(Dispatchers.IO) {
+        if (audios.none { it.hash.isNotBlank() }) throw KugouException("缺少可加入房间歌单的歌曲")
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_ADD,
+            body = ListenTogetherProtocol.musicAddBody(
+                audios = audios,
+                listVersion = listVersion,
+                requesterId = requesterId,
+            ),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = ListenTogetherProtocol.musicAddQuery(roomId, requesterId),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "加入房间歌单失败，请稍后重试")
+    }
+
     /**
      * 上传链路原始请求：与桌面 server 的 http() 对齐（Android 参考 UA、KG 头、
      * 每次随机 7 位 hex 的 KG-THash）。参数签名由 CloudUploadProtocol 构造。
