@@ -1454,7 +1454,15 @@ class ListenTogetherManager(
         if (generation != sessionGeneration) return
         _state.update { it.copy(playlistLoading = true, playlistError = null) }
         try {
-            val songs = client.listenTogetherPlaylist(device, session, roomId, 50)
+            // 与桌面一致：众乐房听众端用近期播放队列（music_recent_list）直接替换房间曲目，
+            // 房主端仍取房间歌单第一页（music_fetch_list）。
+            val room = _state.value.activeRoom
+            val listenerMode = room != null && !ListenTogetherProtocol.isOwner(room, session.userId)
+            val songs = if (listenerMode) {
+                client.listenTogetherRecentPlaylist(device, session, roomId)
+            } else {
+                client.listenTogetherPlaylist(device, session, roomId, 50)
+            }
             if (generation != sessionGeneration) return
             _state.update {
                 it.copy(

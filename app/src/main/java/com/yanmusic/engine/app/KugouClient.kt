@@ -1510,6 +1510,29 @@ class KugouClient(
         ListenTogetherProtocol.parseSongList(root, roomId)
     }
 
+    /**
+     * 听众端的房间近期播放队列（`/youth/v1/genting/music_recent_list`）：roomid 在 query，
+     * 空请求体（与桌面一致，签名也基于空串）。响应结构与 `music_fetch_list` 相同。
+     */
+    suspend fun listenTogetherRecentPlaylist(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+    ): List<ListenTogetherSong> = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_RECENT_LIST,
+            body = JSONObject(),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = ListenTogetherProtocol.roomQuery(roomId),
+            emptyBody = true,
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "房间最近队列加载失败，请稍后重试")
+        ListenTogetherProtocol.parseSongList(root, roomId)
+    }
+
     suspend fun listenTogetherPlaybackUrl(
         device: KugouDevice,
         session: KugouSession,
@@ -2518,9 +2541,10 @@ class KugouClient(
         nowMs: Long,
         extraHeaders: Map<String, String> = emptyMap(),
         extraParams: Map<String, String> = emptyMap(),
+        emptyBody: Boolean = false,
     ): TextResponse {
         val nowSeconds = nowMs / 1000L
-        val bodyText = body.toString()
+        val bodyText = if (emptyBody) "" else body.toString()
         val params = KugouProtocol.defaultParams(device, session, nowSeconds).apply {
             extraParams.forEach { (key, value) -> put(key, value) }
             put("signature", KugouProtocol.signatureAndroid(this, bodyText))

@@ -164,6 +164,7 @@ object ListenTogetherProtocol {
     const val MUSIC_SWITCH_SONG = "/youth/v1/genting/music_sw"
     const val MUSIC_PLAYER_OPERATION = "/youth/v1/genting/music_player_opr"
     const val MUSIC_PLAYLIST = "/youth/v1/genting/music_fetch_list"
+    const val MUSIC_RECENT_LIST = "/youth/v1/genting/music_recent_list"
 
     fun bizFor(roomType: Int): String = MUSIC_BIZ
 

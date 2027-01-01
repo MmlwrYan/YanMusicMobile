@@ -2549,3 +2549,37 @@ body 为 `{groupid, biz:1009, switch:{chat: 1|2}}`（1 开、2 关）；`setChat
 - **尚未完成/未验证**：真实账号与上游 `update_info` 权限（非房主、禁言、未成年人限制）未验证；
   房间聊天开关变化依赖 5 秒轮询或 821 系统消息到达；最近队列、房间历史、发现/频道搜索、
   自习室未实现；WSA/真机 UI 未验证（WSA 窗口仍被外部占用）。
+
+---
+
+## ADR-046：一起听众端最近播放队列
+
+**日期**：2027-01-01
+**状态**：已实施（单测通过，未真机/真实账号验证）
+
+### 背景
+
+桌面端 listeners（非房主）在众乐房加载房间曲目时不走 `music_fetch_list`，而调用
+`POST /youth/v1/genting/music_recent_list`（`roomid` 在 query，请求体为空串，签名基于空串），
+响应结构与房间歌单相同（songs/list_version/quantity/远端播放快照），直接替换近期队列且不翻页；
+房主仍取 `music_fetch_list` 第一页。
+
+### 决定
+
+1. `ListenTogetherProtocol` 新增 `MUSIC_RECENT_LIST` 常量。
+2. `KugouClient.postAndroidJson` 增加可选 `emptyBody` 参数（默认 false，其它调用不变）；
+   新增 `listenTogetherRecentPlaylist(device, session, roomId)`，以空请求体 POST 并复用
+   `parseSongList` 与统一错误判定。
+3. `ListenTogetherManager.loadRoomPlaylistInternal`：当前房间非房主时改走最近队列，房主仍走
+   房间歌单第一页；其余状态、跟随应用与错误/解散处理不变。
+
+### 测试与结果
+
+- 复用既有歌单解析与房主判断测试；完整单测 172 例通过、Debug 构建成功
+  （`app-debug.apk` 19698461 字节）。
+
+### 结果与限制
+
+- **尚未完成/未验证**：真实账号与上游 `music_recent_list` 的响应字段及空体签名未验证；房主端
+  歌单仍只取前 50 首（未游标翻页）；房间历史、发现/频道搜索、自习室未实现；WSA/真机 UI 未验证
+  （WSA 窗口仍被外部占用）。
