@@ -5,6 +5,8 @@
 > token 登录与主要账号上游链路验证；同时修复验证中发现的三处真实缺陷。
 > **微信授权本身尚未完成真机验证**：仓库不包含 AppID/AppSecret/中转地址，用户稍后提供凭据
 > 并部署中转后，需在实体安卓手机（已安装微信）上完成授权与登录验收。
+>
+> GitHub Release：[v0.8.0-alpha.2](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.2)（Release ID `506259076`，prerelease；APK 资产 digest `sha256:bae0507b013230b8484aa6f9fa19d01fc23c57aaad486dd0aa7121bed058374d`）
 
 ## 1. 本轮变更
 

@@ -6,7 +6,7 @@
 
 v0.8 第二个预览版：实现**微信登录直接打开微信 App 授权**（移动应用 OpenSDK + 最小中转 + 酷狗 openplat），并用真实账号完成 token 登录与主要账号上游链路的 WSA 验证，同时修复验证中发现的三处缺陷。**微信授权/登录本身仍需真实 AppID/AppSecret、已部署中转与实体手机验证**，不计作 v0.8 门槛通过；未完成项见下。
 
-GitHub Release：[v0.8.0-alpha.2](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.2)（prerelease；APK 资产 digest `sha256:bae0507b013230b8484aa6f9fa19d01fc23c57aaad486dd0aa7121bed058374d`）
+GitHub Release：[v0.8.0-alpha.2](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.2)（Release ID `506259076`，prerelease；APK 资产 digest `sha256:bae0507b013230b8484aa6f9fa19d01fc23c57aaad486dd0aa7121bed058374d`）
 
 ### 新增
 
