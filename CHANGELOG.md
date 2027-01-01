@@ -6,7 +6,7 @@
 
 v0.8 第五个预览版：播放页全面对齐桌面端——歌词改为连续逐字染色（Color Wiping）并按桌面比例放大字号与行距，补齐播放倍速 / 音质 / 音效与均衡器，进度条与全部图标搬用桌面同款（Tabler 线性图标 + 桌面 Slider 样式），修复 SQ 角标被裁剪显示不全与均衡器挂载失败。
 
-GitHub Release：[v0.8.0-alpha.5](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.5)（Release ID `__RELEASE_ID__`，prerelease；APK 资产 digest `sha256:5c4c4328b4455cbb72ce98eb812f4bf6e615d40e4ef0f820f368ca356540b68b`）
+GitHub Release：[v0.8.0-alpha.5](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.5)（Release ID `506348974`，prerelease；APK 资产 digest `sha256:5c4c4328b4455cbb72ce98eb812f4bf6e615d40e4ef0f820f368ca356540b68b`）
 
 ### 新增
 

@@ -5,7 +5,7 @@
 > 修复 SQ 角标被裁剪显示不全与均衡器挂载失败。
 > **正式版前置任务尚未全部完成**，未完成/受阻项见第 4 节。
 >
-> GitHub Release：[v0.8.0-alpha.5](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.5)（Release ID `__RELEASE_ID__`，prerelease；APK 资产 digest `sha256:5c4c4328b4455cbb72ce98eb812f4bf6e615d40e4ef0f820f368ca356540b68b`）
+> GitHub Release：[v0.8.0-alpha.5](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.5)（Release ID `506348974`，prerelease；APK 资产 digest `sha256:5c4c4328b4455cbb72ce98eb812f4bf6e615d40e4ef0f820f368ca356540b68b`）
 
 ## 1. 本轮变更
 
