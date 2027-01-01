@@ -2749,3 +2749,23 @@ body 为 `{groupid, biz:1009, switch:{chat: 1|2}}`（1 开、2 关）；`setChat
 - **未验证**：真实账号调用 `history`/`tags`/详情校验与 `update_info` 的返回结构；WSA 上登录后的
   房间列表、我的房间、标签与分享交互（无可用账号凭据，且本轮 WSA 正在做长播验收，未安装新包）；
   分享落地页在浏览器中的实际打开效果。
+
+## ADR-050：搜索六页签、MV 播放、首页推荐歌单/编辑精选、设置页与侧栏歌单（v0.8.0-alpha.6，2027-01-01）
+
+**背景**：正式版前置还缺搜索分类页签、登录后首页“推荐歌单”、独立设置页与侧栏账号/齿轮入口、侧栏歌单区。桌面端分别由 `Search.vue` + `server/module/search.js`、`MvDetail.vue` + `video_url.js`、`Home.vue` + `top_playlist.js` / `top_ip.js`、`Sidebar.vue` + `Settings.vue`、`Sidebar.vue` + `user_playlist.js` 实现。
+
+**决策**：
+
+1. **搜索上游改用 complexsearch**：`gateway.kugou.com` + `x-router: complexsearch.kugou.com`，单曲 `/v3/search/song`，其余 `/v1/search/{special,album,author,lyric,mv}`（Android 签名，query 固定 `albumhide=0&iscorrection=1&nocollect=0&platform=AndroidFilter`）。mobilecdn 的 `/api/v3/search/{special,album,singer,mv}` 字段残缺（无头像/总数、字段名不同）且无 lyric 接口，只保留原单曲搜索作为兼容回退。每类独立分页状态由 `SearchManager` 持有（`SearchTabState<T>`：items/loading/loadingMore/loaded/page/hasMore/total/error），切词清空各页签并用代次取消旧请求；`SEARCH_PAGE_SIZE=30`。歌单条目优先用 `gid`（`collection_*`）作为 id，以便后续用桌面同款接口取歌曲。
+2. **MV 取链**：`trackermv.kugou.com/v2/interface/index`（`backupdomain=1&cmd=123&ext=mp4&ismp3=0&hash=…&pid=1&type=1`），`key` 使用 lite 盐 `songKey(hash, mid, userid, appid)`（与加密歌曲 key 同算法）；响应按 `data` 中忽略大小写匹配 hash 的 key 取 `downurl`，否则 `backupdownurl[0]`。播放使用系统 `VideoView`（`AndroidView`），不引入 ExoPlayer/Media3 等新依赖；页面提供加载、失败重试、标题/歌手/日期/时长信息与返回键关闭。
+3. **首页推荐歌单与编辑精选**：推荐歌单复用 `exploreCategoryPlaylists`（`/v2/special_recommend`，`withsong` 从 1 改为 0——实测 `withsong=1` 时 Hi-Res 分类 `11292` 返回空）；编辑精选走 `http://musicadservice.kugou.com/v1/daily_recommend`（`clientver=12349&area_code=1`，body `{tags:{}}`），按桌面 `Home.vue` 规则只保留 `type==1` 且 `extra.global_collection_id/global_special_id` 存在的条目。`HomeManager` 应用级持有分类、加载、错误与代次取消，首页两段横向卡片架为触控适配（桌面为 4 列网格），保留“免费可播/排行榜”作为移动端增量。
+4. **公开歌单歌曲**：`global_collection_id`（`collection_*`）走 `/pubsongs/v2/get_other_list_file_nofilt`（`area_code=1&plat=1&type=1&mode=1&personal_switch=1&extend_fields=abtags,hot_cmt,popularization`，`begin_idx=(page-1)*pageSize`）；失败且返回空时回退 mobilecdn，纯数字 `specialid` 直接走 mobilecdn。`UserPlaylistProtocol.parseSongs` 兼容 `data.info / data.songs / data.list / data.lists` 与 `audio_info / albuminfo / singerinfo / privilege` 字段。
+5. **设置页与侧栏**：`SettingsScreen` 为应用内全屏页（非系统 Settings），由 `MusicApp` 的 `showSettings` 控制并接入 `BackHandler`；侧栏账号卡显示头像/昵称/`Lv.等级 · 查看我的`/齿轮，未登录走登录页。设置项复用现有弹窗与状态（主题、主题色、字体、歌词显示、导入本地音乐、自动领取 VIP、通知状态、诊断导出），不复制状态。
+6. **侧栏歌单**：`/v7/get_all_list`（`total_ver=979&type=2`）解析 `data.info`，跳过 `source==2`（收藏专辑归“我最喜爱”），按 `list_create_userid == 当前 userId` 区分自建/收藏；`UserPlaylistManager` 按 userId 加载、支持强制刷新与错误重试。`toPublicPlaylist()` 将 `listId` 传入 `PublicPlaylist.listId`，详情页据此走用户歌单取歌；本轮只做浏览/刷新/打开/空态，写操作留待下一轮。
+
+**后果**：
+
+- 搜索、首页、侧栏与桌面端使用同一套上游接口，字段语义一致，便于继续对齐。
+- MV 播放依赖系统 `VideoView` 与上游返回的 mp4/mkv 直链，兼容性与全屏控制有限；如需清晰度切换/字幕/全屏手势，后续可评估 ExoPlayer。
+- 设置页未新增桌面独有设置项；侧栏歌单暂无新建/删除/排序/导入。
+- 新增 `SearchProtocolTest` 10 例（共 208 例单测通过）；WSA 真机验收见 `VERIFICATION-v0.8.0-alpha.6.md`。

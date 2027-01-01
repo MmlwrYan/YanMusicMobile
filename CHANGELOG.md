@@ -2,6 +2,47 @@
 
 本项目从 `v0.1.0` 起按语义化版本记录。v0.x 是预发布阶段，minor 版本可以调整内部结构；patch 版本不破坏已保存的本机数据。
 
+## [0.8.0-alpha.6] - 2027-01-01
+
+v0.8 第六个预览版：补齐正式版前置的四项桌面端功能——搜索六分类页签（单曲/歌单/专辑/歌手/歌词/MV）及对应详情与 MV 播放页、登录后首页“推荐歌单（推荐 / Hi-Res）+ 编辑精选”、独立设置页与侧栏账号卡/齿轮入口、侧栏歌单区（自建/收藏歌单）。
+
+GitHub Release：[v0.8.0-alpha.6](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.6)
+
+### 新增
+
+- **搜索六分类页签（对齐桌面 `Search.vue` / `searchHelpers.ts`）**：搜索页改为 `YanSegmentedTabs` 六页签（单曲 / 歌单 / 专辑 / 歌手 / 歌词 / MV），每类独立分页状态（首查、切换懒加载、加载更多、总数与“没有更多了”、空态/错误/重试、代次取消），切词时各页签状态归零；`SEARCH_PAGE_SIZE=30`。
+  - 上游改为桌面同款 complexsearch：`gateway.kugou.com` + `x-router: complexsearch.kugou.com`，`/v3/search/song` 与 `/v1/search/{special,album,author,lyric,mv}`（Android 签名），不再使用字段残缺的 mobilecdn 搜索。
+  - 新增 `SearchProtocol` 解析五类结果（歌单优先取 `gid` 作为 `global_collection_id`；专辑取 `albumname/singers/publish_time/songcount`；歌手取 `AuthorId/AuthorName/Avatar/AudioCount/AlbumCount`；歌词取 `FileHash/SongName/TimeLength/Lyric` 片段与高品/无损 hash；MV 取 `MvHash/MvName/Pic/Duration/PublishDate`），并解析 MV 播放地址。
+  - 结果页：单曲/歌词列表（歌词行显示歌词片段，点击即播并进入播放页）；歌单/专辑/歌手/MV 三列卡片（歌单→歌单详情，专辑→`PurchasedAlbumDetail`，歌手→`ArtistScreen`，MV→MV 播放页）；搜索页内也可直接展示专辑详情与歌单详情。
+  - 新增 `SearchManager`（应用级，`YanApplication` 持有）与 `SearchScreen.kt`；`MusicActivity`/`MusicApp` 完成接线。
+- **MV 详情与播放页（对齐桌面 `MvDetail.vue` / `/mv/url`）**：`KugouClient.mvUrl` 调用 `trackermv.kugou.com/v2/interface/index`（`backupdomain/cmd=123/ext=mp4/hash/pid/type`，`key` 为 lite 盐签名的 `songKey`），`MvPlayerScreen` 用系统 `VideoView` 播放（不新增解码依赖），带加载/失败重试、标题与日期/时长信息、返回键关闭。
+- **登录后首页“推荐歌单”与“编辑精选”（对齐桌面 `Home.vue` / `top_playlist.js` / `top_ip.js`）**：
+  - “推荐歌单”分类切换 `推荐(0)` / `Hi-Res(11292)`，走 `/v2/special_recommend`（`withsong=0` 修复 Hi-Res 分类返回空）；`HomeManager` 管理分类切换、加载、错误重试与代次取消。
+  - “编辑精选”走 `musicadservice.kugou.com/v1/daily_recommend`（`clientver=12349&area_code=1`，body `{tags:{}}`），`HomeProtocol.parseTopIp` 按桌面规则只保留 `type==1` 且 `extra.global_collection_id/global_special_id` 存在的条目；横向卡片架展示，点击进入歌单详情。
+  - 首页原有“免费可播/排行榜”内容保留，新增两段与桌面同位置的卡片架。
+- **独立设置页与侧栏账号卡（对齐桌面 `Sidebar.vue` / `Settings.vue`）**：侧栏顶部新增账号卡（头像、昵称、`Lv.等级 · 查看我的`、右侧齿轮按钮→设置页；未登录显示“未登录/点击登录”）；`SettingsScreen` 分区收拢：外观与界面（主题、主题色、字体）、页面歌词（歌词显示）、播放体验（导入本地音乐、自动领取 VIP、通知栏状态）、数据与安全（诊断与导出）、关于（版本与第三方声明），复用现有各设置弹窗；返回键与侧栏布局同步压缩以容纳歌单区。
+- **侧栏歌单区（对齐桌面 `Sidebar.vue` 歌单区）**：`/v7/get_all_list` 解析为自建歌单 / 收藏歌单（跳过 `source==2` 收藏专辑，按 `list_create_userid` 区分），`UserPlaylistManager` 应用级持有、支持刷新与错误重试；`UserPlaylistProtocol` 兼容 `/v4/get_list_all_file` 与桌面 `mapPlaylistSong` 字段（`singerinfo`、`albuminfo`、`audio_info`、`privilege` 免费提示）；点击歌单打开歌单详情；新增“自建歌单 / 收藏歌单”切换与空态。
+- **公开歌单歌曲取桌面同款接口**：`KugouClient.publicPlaylistSongs` 走 `/pubsongs/v2/get_other_list_file_nofilt`（`global_collection_id=collection_*`，`extend_fields=abtags,hot_cmt,popularization`），解决推荐歌单/搜索歌单（`gid`）在 mobilecdn 取不到歌曲的问题；纯数字 `specialid` 继续走 mobilecdn。
+- **歌单详情头图卡**：`songCount==0` 或 `playCount==0` 时不再显示“0 首 / 0 播放”徽标（special_recommend 上游本身返回 0）。
+
+### 修复
+
+- 搜索专辑结果点击后只写入 `albumDetail` 状态但搜索页未渲染详情（`ExploreScreen`/`LibraryScreens` 才有），已在 `SearchScreen` 补上 `PurchasedAlbumDetail` 全屏详情并接线关闭/重试/加载更多。
+- 首页推荐歌单切换 Hi-Res（`categoryid=11292`）时带 `withsong=1` 会返回空列表，已改为 `withsong=0`。
+
+### 验证
+
+- 单元测试 208 例通过（新增 `SearchProtocolTest` 10 例：歌单/专辑/歌手/歌词/MV 解析、MV 地址解析、公开歌单歌曲解析等），0 失败；`lintVitalRelease`、`assembleRelease` 通过。
+- WSA 覆盖安装 alpha.6（1920×1080 横屏，真实账号登录）：搜索“周杰伦”六个页签均加载真实结果（单曲 30 条、歌单 480 条、专辑 500 条、歌手 29 条、歌词 1000 条、MV 500 条），单曲“加载更多”30→60；歌词结果点击播放进入播放页（日志 `load start title=晴天`、`resolved … 无损 · 音效:蝰蛇超清`）；MV“晴天”进入播放页并出画面（`MediaPlayerNative getMetadata`）；专辑“魔杰座”进入详情（11 首，HQ/SQ 徽标）；歌手“周杰伦”进入详情（1905 首歌曲 · 50 张专辑 · 2862 个 MV）；首页推荐歌单默认与 Hi-Res 切换、编辑精选（点击进入“2027新年许愿池”歌单，30 首）、推荐歌单进入详情并加载 30 首；侧栏账号卡、自建歌单（默认收藏 2 首、我喜欢 58 首）点击进详情、收藏歌单空态、刷新；齿轮进入设置页并打开主题色弹窗。WSA 期间一次焦点落到 `homeapp` 占位页为按返回键退出 Activity 回到桌面，非崩溃（crash 缓冲区为空）。
+- 产物：`artifacts/YanMusicMobile-v0.8.0-alpha.6.apk`（12,942,866 字节，SHA-256 `15291fbb97739d359e4f7af3b9136ddf2baf09a838214683f6c48cb138383299`）；签名证书不变，`zipalign -c -P 16 4` 通过。
+- 截图：`docs/screenshots/v0.8-ui-search-song-alpha6.png`、`v0.8-ui-search-playlist-alpha6.png`、`v0.8-ui-search-lyric-alpha6.png`、`v0.8-ui-search-mv-alpha6.png`、`v0.8-ui-mv-alpha6.png`、`v0.8-ui-album-detail-alpha6.png`、`v0.8-ui-artist-alpha6.png`、`v0.8-ui-home-recommend-alpha6.png`、`v0.8-ui-home-hires-alpha6.png`、`v0.8-ui-playlist-edit-alpha6.png`、`v0.8-ui-settings-alpha6.png`、`v0.8-ui-settings-bottom-alpha6.png`、`v0.8-ui-settings-accent-alpha6.png`、`v0.8-ui-sidebar-playlist-alpha6.png`。
+
+### 已知限制
+
+- 侧栏歌单区暂只做浏览、刷新、打开与空态；新建歌单、删除歌单、取消收藏、排序与导入尚未实现。
+- 正式版前置仍未全部完成：微信授权真机验证（待 AppID/AppSecret/中转部署/实体手机）、短信与密码真实上游、v0.7.0 退出门余项、实体机/竖屏验证；空间音效 IR、副歌词逐字染色、进度条高潮刻度/音量/分享/桌面歌词按钮仍缺。
+- 设置页为入口收拢与现有能力复用，未新增桌面端独有的全部设置项（如圆角/玻璃/模糊 token、桌面歌词设置等）。
+
 ## [0.8.0-alpha.5] - 2027-01-01
 
 v0.8 第五个预览版：播放页全面对齐桌面端——歌词改为连续逐字染色（Color Wiping）并按桌面比例放大字号与行距，补齐播放倍速 / 音质 / 音效与均衡器，进度条与全部图标搬用桌面同款（Tabler 线性图标 + 桌面 Slider 样式），修复 SQ 角标被裁剪显示不全与均衡器挂载失败。

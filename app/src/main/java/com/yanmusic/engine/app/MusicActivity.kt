@@ -46,6 +46,9 @@ class MusicActivity : ComponentActivity() {
     private lateinit var artist: ArtistManager
     private lateinit var cloud: CloudManager
     private lateinit var listenTogether: ListenTogetherManager
+    private lateinit var home: HomeManager
+    private lateinit var search: SearchManager
+    private lateinit var userPlaylists: UserPlaylistManager
     private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, MODE_PRIVATE) }
     private val notificationsEnabled = mutableStateOf(true)
     private val notificationPermissionMissing = mutableStateOf(false)
@@ -110,6 +113,9 @@ class MusicActivity : ComponentActivity() {
         artist = (application as YanApplication).artist
         cloud = (application as YanApplication).cloud
         listenTogether = (application as YanApplication).listenTogether
+        home = (application as YanApplication).home
+        search = (application as YanApplication).search
+        userPlaylists = (application as YanApplication).userPlaylists
         manager.refreshSystemTheme()
         if (BuildConfig.DEBUG && savedInstanceState == null) {
             DebugFaults.configureFromIntent(intent)
@@ -176,6 +182,9 @@ class MusicActivity : ComponentActivity() {
                     artist = artist,
                     cloud = cloud,
                     listenTogether = listenTogether,
+                    home = home,
+                    search = search,
+                    userPlaylists = userPlaylists,
                     darkTheme = darkTheme,
                     themeMode = themeMode,
                     onImportLocal = { pickAudio.launch(arrayOf("audio/*")) },

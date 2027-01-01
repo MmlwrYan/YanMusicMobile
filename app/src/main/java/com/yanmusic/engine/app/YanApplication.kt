@@ -19,6 +19,12 @@ class YanApplication : Application() {
         private set
     lateinit var listenTogether: ListenTogetherManager
         private set
+    lateinit var home: HomeManager
+        private set
+    lateinit var search: SearchManager
+        private set
+    lateinit var userPlaylists: UserPlaylistManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -30,9 +36,13 @@ class YanApplication : Application() {
         artist = ArtistManager(auth, favorites = favorites)
         cloud = CloudManager(auth)
         listenTogether = ListenTogetherManager(auth, playback = manager)
+        home = HomeManager(auth)
+        search = SearchManager(auth)
+        userPlaylists = UserPlaylistManager(auth)
         auth.onSessionChanged = {
             manager.onAccountChanged()
             listenTogether.onSession(auth.sessionSnapshot()?.userId)
+            if (auth.sessionSnapshot() == null) userPlaylists.clear()
         }
     }
 }

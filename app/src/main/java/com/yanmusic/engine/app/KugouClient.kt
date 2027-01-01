@@ -74,6 +74,223 @@ class KugouClient(
         }
     }
 
+    /** 分类搜索：歌单（桌面 `/search?type=special` 对应的 `/v1/search/special`）。 */
+    suspend fun searchPlaylists(
+        device: KugouDevice,
+        session: KugouSession?,
+        keyword: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): SearchPage<PublicPlaylist> = withContext(Dispatchers.IO) {
+        val root = complexSearch("/v1/search/special", keyword, page, pageSize, device, session)
+        ensureSearchSuccess(root, "歌单搜索暂时不可用，请稍后再试")
+        SearchProtocol.parsePlaylists(root)
+    }
+
+    /** 分类搜索：专辑（`/v1/search/album`）。 */
+    suspend fun searchAlbums(
+        device: KugouDevice,
+        session: KugouSession?,
+        keyword: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): SearchPage<SearchAlbum> = withContext(Dispatchers.IO) {
+        val root = complexSearch("/v1/search/album", keyword, page, pageSize, device, session)
+        ensureSearchSuccess(root, "专辑搜索暂时不可用，请稍后再试")
+        SearchProtocol.parseAlbums(root)
+    }
+
+    /** 分类搜索：歌手（`/v1/search/author`）。 */
+    suspend fun searchArtists(
+        device: KugouDevice,
+        session: KugouSession?,
+        keyword: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): SearchPage<SearchArtist> = withContext(Dispatchers.IO) {
+        val root = complexSearch("/v1/search/author", keyword, page, pageSize, device, session)
+        ensureSearchSuccess(root, "歌手搜索暂时不可用，请稍后再试")
+        SearchProtocol.parseArtists(root)
+    }
+
+    /** 分类搜索：歌词（`/v1/search/lyric`），返回可播放曲目与命中歌词片段。 */
+    suspend fun searchLyrics(
+        device: KugouDevice,
+        session: KugouSession?,
+        keyword: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): SearchPage<LyricSearchItem> = withContext(Dispatchers.IO) {
+        val root = complexSearch("/v1/search/lyric", keyword, page, pageSize, device, session)
+        ensureSearchSuccess(root, "歌词搜索暂时不可用，请稍后再试")
+        SearchProtocol.parseLyrics(root)
+    }
+
+    /** 分类搜索：MV（`/v1/search/mv`）。 */
+    suspend fun searchMvs(
+        device: KugouDevice,
+        session: KugouSession?,
+        keyword: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): SearchPage<SearchMv> = withContext(Dispatchers.IO) {
+        val root = complexSearch("/v1/search/mv", keyword, page, pageSize, device, session)
+        ensureSearchSuccess(root, "MV 搜索暂时不可用，请稍后再试")
+        SearchProtocol.parseMvs(root)
+    }
+
+    /** MV 播放地址：桌面 `/mv/url` 对应的 `trackermv.kugou.com/v2/interface/index`。 */
+    suspend fun mvUrl(
+        device: KugouDevice,
+        session: KugouSession?,
+        hash: String,
+    ): String = withContext(Dispatchers.IO) {
+        val normalized = hash.trim().lowercase()
+        if (normalized.isBlank()) {
+            throw KugouException("MV 地址无效", PlaybackErrorKind.UPSTREAM_UNAVAILABLE)
+        }
+        val root = getAndroidJson(
+            baseUrl = "https://trackermv.kugou.com",
+            path = "/v2/interface/index",
+            query = linkedMapOf(
+                "backupdomain" to "1",
+                "cmd" to "123",
+                "ext" to "mp4",
+                "ismp3" to "0",
+                "hash" to normalized,
+                "pid" to "1",
+                "type" to "1",
+                "key" to KugouProtocol.songKey(device, session, normalized),
+            ),
+            device = device,
+            session = session,
+            extraHeaders = mapOf("x-router" to "trackermv.kugou.com"),
+        )
+        SearchProtocol.parseMvUrl(root, normalized)
+            ?: throw KugouException(
+                "这个 MV 暂时没有可用的播放地址，可能受版权限制",
+                PlaybackErrorKind.UPSTREAM_UNAVAILABLE,
+            )
+    }
+
+    /** 账号歌单列表（侧栏“自建歌单 / 收藏歌单”）：与桌面 `/user/playlist` 相同的 `/v7/get_all_list`。 */
+    suspend fun userPlaylistEntries(
+        device: KugouDevice,
+        session: KugouSession,
+    ): List<UserPlaylistEntry> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("userid", session.userId)
+            put("token", session.token)
+            put("total_ver", 979)
+            put("type", 2)
+            put("page", 1)
+            put("pagesize", 100)
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v7/get_all_list",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf("x-router" to "cloudlist.service.kugou.com"),
+            extraParams = mapOf(
+                "plat" to "1",
+                "userid" to session.userId.toString(),
+                "token" to session.token,
+            ),
+        )
+        val root = JSONObject(response.body)
+        ensureFavoritesSuccess(root, "歌单列表加载失败，请稍后重试")
+        UserPlaylistProtocol.parseEntries(root, session.userId)
+    }
+
+    /** 账号歌单歌曲：桌面 `/playlist/track/all/new` 对应的 `/v4/get_list_all_file`（需要登录）。 */
+    suspend fun userPlaylistSongs(
+        device: KugouDevice,
+        session: KugouSession?,
+        listId: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): PlaylistSongsPage = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("listid", listId.toLongOrNull() ?: 0L)
+            put("userid", session?.userId ?: 0L)
+            put("area_code", 1)
+            put("show_relate_goods", 0)
+            put("pagesize", pageSize.coerceIn(1, 100))
+            put("allplatform", 1)
+            put("show_cover", 1)
+            put("type", 0)
+            put("token", session?.token ?: "0")
+            put("page", page.coerceAtLeast(1))
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v4/get_list_all_file",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf("x-router" to "cloudlist.service.kugou.com"),
+        )
+        val root = JSONObject(response.body)
+        ensureFavoritesSuccess(root, "歌单歌曲加载失败，请稍后重试")
+        UserPlaylistProtocol.parseSongs(root)
+    }
+
+    /** 编辑精选：桌面 `/top/ip` 对应的 `musicadservice.kugou.com/v1/daily_recommend`。 */
+    suspend fun topIp(
+        device: KugouDevice,
+        session: KugouSession?,
+    ): List<PublicPlaylist> = withContext(Dispatchers.IO) {
+        val response = postAndroidJson(
+            baseUrl = "http://musicadservice.kugou.com",
+            path = "/v1/daily_recommend",
+            body = JSONObject().apply { put("tags", JSONObject()) },
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = mapOf("clientver" to "12349", "area_code" to "1"),
+        )
+        val root = JSONObject(response.body)
+        if (root.optInt("error_code", 0) == 20018) throw KugouAuthExpiredException()
+        if (root.optInt("status", 0) != 1) {
+            throw KugouException("编辑精选暂时不可用，请稍后再试", PlaybackErrorKind.UPSTREAM_UNAVAILABLE)
+        }
+        HomeProtocol.parseTopIp(root)
+    }
+
+    private fun complexSearch(
+        path: String,
+        keyword: String,
+        page: Int,
+        pageSize: Int,
+        device: KugouDevice,
+        session: KugouSession?,
+    ): JSONObject = getAndroidJson(
+        baseUrl = "https://gateway.kugou.com",
+        path = path,
+        query = linkedMapOf(
+            "albumhide" to "0",
+            "iscorrection" to "1",
+            "keyword" to keyword,
+            "nocollect" to "0",
+            "page" to page.coerceAtLeast(1).toString(),
+            "pagesize" to pageSize.coerceIn(1, 50).toString(),
+            "platform" to "AndroidFilter",
+        ),
+        device = device,
+        session = session,
+        extraHeaders = mapOf("x-router" to "complexsearch.kugou.com"),
+    )
+
+    private fun ensureSearchSuccess(root: JSONObject, fallback: String) {
+        if (root.optInt("status", 0) == 1) return
+        if (root.optInt("errcode", 0) == 20018) throw KugouAuthExpiredException()
+        throw KugouException(fallback, PlaybackErrorKind.UPSTREAM_UNAVAILABLE)
+    }
+
     suspend fun chart(rankId: String, page: Int = 1): List<Track> = withContext(Dispatchers.IO) {
         val url = "http://mobilecdn.kugou.com/api/v3/rank/song" +
             "?version=6&rankid=$rankId&page=${page.coerceAtLeast(1)}&pagesize=30"
@@ -132,6 +349,48 @@ class KugouClient(
             }
         }
         PlaylistSongsPage(tracks = tracks, total = data?.optInt("total", tracks.size) ?: tracks.size)
+    }
+
+    /**
+     * 公开歌单歌曲：桌面 `/playlist/track/all` 对应的 `/pubsongs/v2/get_other_list_file_nofilt`。
+     * 仅接受 `collection_*` 形式的 global_collection_id；纯数字 specialid 继续走 mobilecdn。
+     */
+    suspend fun publicPlaylistSongs(
+        device: KugouDevice?,
+        session: KugouSession?,
+        collectionId: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): PlaylistSongsPage = withContext(Dispatchers.IO) {
+        val id = collectionId.trim()
+        val numeric = id.toLongOrNull() != null
+        if (numeric || device == null) {
+            return@withContext playlistSongs(id, page)
+        }
+        val root = getAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/pubsongs/v2/get_other_list_file_nofilt",
+            query = linkedMapOf(
+                "area_code" to "1",
+                "begin_idx" to ((page.coerceAtLeast(1) - 1) * pageSize).toString(),
+                "plat" to "1",
+                "type" to "1",
+                "mode" to "1",
+                "personal_switch" to "1",
+                "extend_fields" to "abtags,hot_cmt,popularization",
+                "pagesize" to pageSize.coerceIn(1, 100).toString(),
+                "global_collection_id" to id,
+            ),
+            device = device,
+            session = session,
+        )
+        if (root.optInt("status", 0) != 1) {
+            // gid 形式不被接受时回退到 mobilecdn 的 specialid 接口（若上游恰好兼容）。
+            val fallback = runCatching { playlistSongs(id, page) }.getOrNull()
+            if (fallback != null && fallback.tracks.isNotEmpty()) return@withContext fallback
+            throw KugouException("歌单歌曲暂时加载失败，请稍后再试", PlaybackErrorKind.UPSTREAM_UNAVAILABLE)
+        }
+        UserPlaylistProtocol.parseSongs(root)
     }
 
     /**
@@ -1101,7 +1360,7 @@ class KugouClient(
                 "special_recommend",
                 JSONObject().apply {
                     put("withtag", 1)
-                    put("withsong", 1)
+                    put("withsong", 0)
                     put("sort", 1)
                     put("ugc", 1)
                     put("is_selected", 0)

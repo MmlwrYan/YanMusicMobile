@@ -39,7 +39,7 @@ data class SearchUi(
  * 首页榜单、免费可播推荐和搜索的页面状态。
  * 所有内容都来自酷狗实时接口，不保留虚构歌曲。
  */
-class CatalogViewModel : ViewModel() {
+class CatalogViewModel(private val auth: AuthManager? = null) : ViewModel() {
     private val client = KugouClient()
 
     val charts = listOf(
@@ -227,7 +227,31 @@ class CatalogViewModel : ViewModel() {
         playlistError = null
         playlistJob = viewModelScope.launch {
             try {
-                val result = client.playlistSongs(playlist.specialId, page)
+                val result = if (playlist.listId.isNotBlank()) {
+                    val manager = auth
+                        ?: throw KugouException(
+                            "账号歌单需要登录后才能加载",
+                            PlaybackErrorKind.UPSTREAM_UNAVAILABLE,
+                        )
+                    val device = manager.ensureDeviceRegistered()
+                    client.userPlaylistSongs(
+                        device = device,
+                        session = manager.sessionSnapshot(),
+                        listId = playlist.listId,
+                        page = page,
+                    )
+                } else {
+                    val manager = auth
+                    val device = if (manager != null) {
+                        runCatching { manager.ensureDeviceRegistered() }.getOrNull()
+                    } else null
+                    client.publicPlaylistSongs(
+                        device = device,
+                        session = manager?.sessionSnapshot(),
+                        collectionId = playlist.specialId,
+                        page = page,
+                    )
+                }
                 if (openedPlaylist?.specialId != playlist.specialId) return@launch
                 playlistTracks = if (page == 1) {
                     result.tracks

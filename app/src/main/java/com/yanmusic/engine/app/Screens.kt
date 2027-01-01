@@ -53,6 +53,7 @@ import kotlin.math.ceil
 @Composable
 fun HomeScreen(
     catalog: CatalogViewModel,
+    home: HomeManager,
     state: PlayerSnapshot,
     manager: PlaybackManager,
     columns: Int,
@@ -73,6 +74,11 @@ fun HomeScreen(
         return
     }
     val palette = YanTheme.palette
+    val homeUi by home.state.collectAsState()
+    LaunchedEffect(Unit) {
+        home.loadPlaylists()
+        home.loadFeatured()
+    }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
     val browse = catalog.browse
     val chart = catalog.charts[browse.selectedChart.coerceIn(0, catalog.charts.lastIndex)]
@@ -264,19 +270,36 @@ fun HomeScreen(
                 subtitle = "来自酷狗精选歌单，点开查看完整曲目",
             )
         }
-        if (catalog.playlistsLoading) {
+        item(key = "playlistCategories") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RecommendCategory.entries.forEach { category ->
+                    YanChip(
+                        text = category.label,
+                        selected = homeUi.category == category,
+                        onClick = { home.selectCategory(category) },
+                    )
+                }
+            }
+        }
+        if (homeUi.playlists.loading && homeUi.playlists.items.isEmpty()) {
             item(key = "playlistsLoading") { PlaylistShelfSkeleton(columns) }
         }
-        catalog.playlistsError?.let { error ->
+        homeUi.playlists.error?.let { error ->
             item(key = "playlistsError") {
                 YanInlineMessage(
                     text = error,
                     actionLabel = "重试",
-                    onAction = { catalog.loadPlaylists() },
+                    onAction = { home.loadPlaylists(force = true) },
                 )
             }
         }
-        if (catalog.playlists.isNotEmpty()) {
+        if (homeUi.playlists.items.isNotEmpty()) {
             item(key = "playlistShelf") {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -284,7 +307,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(bottom = 4.dp),
                 ) {
                     itemsIndexed(
-                        items = catalog.playlists,
+                        items = homeUi.playlists.items,
                         key = { _, playlist -> "playlist:${playlist.specialId}" },
                     ) { _, playlist ->
                         YanPlaylistCard(
@@ -294,6 +317,52 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
+        } else if (!homeUi.playlists.loading && homeUi.playlists.error == null && homeUi.playlists.loaded) {
+            item(key = "playlistsEmpty") {
+                YanInlineMessage("这个分类暂时没有推荐歌单，稍后再试。")
+            }
+        }
+        item(key = "featuredTitle") {
+            YanSectionTitle(
+                title = "编辑精选",
+                subtitle = "酷狗编辑每日精选歌单",
+            )
+        }
+        if (homeUi.featured.loading && homeUi.featured.items.isEmpty()) {
+            item(key = "featuredLoading") { PlaylistShelfSkeleton(columns) }
+        }
+        homeUi.featured.error?.let { error ->
+            item(key = "featuredError") {
+                YanInlineMessage(
+                    text = error,
+                    actionLabel = "重试",
+                    onAction = { home.loadFeatured(force = true) },
+                )
+            }
+        }
+        if (homeUi.featured.items.isNotEmpty()) {
+            item(key = "featuredShelf") {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 4.dp),
+                ) {
+                    itemsIndexed(
+                        items = homeUi.featured.items,
+                        key = { _, playlist -> "featured:${playlist.specialId}" },
+                    ) { _, playlist ->
+                        YanPlaylistCard(
+                            playlist = playlist,
+                            width = playlistCardWidth,
+                            onClick = { catalog.openPlaylist(playlist) },
+                        )
+                    }
+                }
+            }
+        } else if (!homeUi.featured.loading && homeUi.featured.error == null && homeUi.featured.loaded) {
+            item(key = "featuredEmpty") {
+                YanInlineMessage("编辑精选暂时没有可显示的歌单，稍后再试。")
             }
         }
     }
@@ -564,8 +633,12 @@ private fun PlaylistHeroCard(playlist: PublicPlaylist) {
                     modifier = Modifier.padding(top = 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    YanBadge("${playlist.songCount} 首", palette.accent)
-                    YanBadge("${formatPlayCount(playlist.playCount)} 播放", palette.secondary)
+                    if (playlist.songCount > 0) {
+                        YanBadge("${playlist.songCount} 首", palette.accent)
+                    }
+                    if (playlist.playCount > 0L) {
+                        YanBadge("${formatPlayCount(playlist.playCount)} 播放", palette.secondary)
+                    }
                 }
                 if (playlist.intro.isNotBlank()) {
                     Text(
@@ -672,315 +745,6 @@ private fun YanFeatureCard(
                 contentDescription = null,
                 tint = palette.accent,
                 modifier = Modifier.size(16.dp),
-            )
-        }
-    }
-}
-
-@Composable
-fun SearchScreen(
-    catalog: CatalogViewModel,
-    state: PlayerSnapshot,
-    manager: PlaybackManager,
-    horizontalPadding: androidx.compose.ui.unit.Dp,
-    columns: Int,
-    onOpenPlayer: () -> Unit,
-) {
-    val palette = YanTheme.palette
-    val focusManager = LocalFocusManager.current
-    val result = catalog.search
-    var query by rememberSaveable { mutableStateOf(result.query) }
-    var actionTrack by remember { mutableStateOf<Track?>(null) }
-    val runSearch: () -> Unit = {
-        focusManager.clearFocus()
-        catalog.search(query)
-    }
-
-    TrackActionDialog(track = actionTrack, manager = manager, onDismiss = { actionTrack = null })
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = horizontalPadding, vertical = 10.dp),
-    ) {
-        Text(
-            text = "搜索",
-            color = palette.textPrimary,
-            fontSize = 27.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.4).sp,
-        )
-        Text(
-            text = "搜索酷狗真实曲库，点击结果即可播放",
-            color = palette.textSecondary,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
-        )
-        SearchBar(
-            query = query,
-            onQueryChange = { query = it },
-            onSearch = runSearch,
-            onClear = { query = "" },
-        )
-        if (result.query.isBlank()) {
-            Spacer(Modifier.height(22.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.LocalFireDepartment,
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(19.dp),
-                )
-                Text(
-                    text = "热门搜索",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 7.dp),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf("纯音乐", "周杰伦", "轻音乐", "电音", "经典老歌").forEach { keyword ->
-                    YanChip(
-                        text = keyword,
-                        selected = false,
-                        onClick = {
-                            query = keyword
-                            focusManager.clearFocus()
-                            catalog.search(keyword)
-                        },
-                    )
-                }
-            }
-            Spacer(Modifier.height(22.dp))
-            SearchHintCard()
-        } else {
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(palette.accent, palette.secondary),
-                            ),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.StarBorder,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f).padding(start = 10.dp),
-                ) {
-                    Text(
-                        text = "“${result.query}”的搜索结果",
-                        color = palette.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = when {
-                            result.loading && result.results.isEmpty() -> "正在搜索…"
-                            result.error != null -> "加载失败"
-                            else -> "已加载 ${result.results.size} 首"
-                        },
-                        color = palette.textSecondary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-                if (result.results.isNotEmpty()) {
-                    YanPillButton(
-                        text = "播放全部",
-                        icon = Icons.Rounded.PlayArrow,
-                        onClick = {
-                            manager.playQueue(result.results, 0)
-                            onOpenPlayer()
-                        },
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(bottom = 8.dp),
-            ) {
-                if (result.loading && result.results.isEmpty()) {
-                    item(key = "searchLoading") { YanLoadingRows(rows = 4) }
-                }
-                result.error?.let { error ->
-                    item(key = "searchError") {
-                        YanInlineMessage(text = error, actionLabel = "重试", onAction = { runSearch() })
-                    }
-                }
-                if (!result.loading && result.error == null && result.results.isEmpty()) {
-                    item(key = "searchEmpty") {
-                        YanInlineMessage("没有找到“${result.query}”的相关歌曲，换个关键词试试。")
-                    }
-                }
-                itemsIndexed(
-                    items = result.results,
-                    key = { _, track -> "search:${track.id}" },
-                ) { index, track ->
-                    YanSongRow(
-                        track = track,
-                        current = state.current?.id == track.id,
-                        showAlbum = true,
-                        onMore = { actionTrack = track },
-                        onClick = {
-                            manager.playQueue(result.results, index)
-                            onOpenPlayer()
-                        },
-                    )
-                }
-                if (result.results.isNotEmpty() && result.error == null) {
-                    item(key = "searchFooter") {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            when {
-                                result.loading -> CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    strokeWidth = 2.dp,
-                                    color = palette.accent,
-                                )
-                                result.hasMore -> YanPillButton(
-                                    text = "加载更多",
-                                    filled = false,
-                                    onClick = { catalog.loadMoreSearch() },
-                                )
-                                else -> Text(
-                                    text = "没有更多了",
-                                    color = palette.textTertiary,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onSearch: () -> Unit,
-    onClear: () -> Unit,
-) {
-    val palette = YanTheme.palette
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .shadow(if (palette.isDark) 8.dp else 4.dp, shape, clip = false)
-            .clip(shape)
-            .background(palette.card)
-            .border(1.dp, palette.border.copy(alpha = 0.85f), shape)
-            .padding(start = 13.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = null,
-            tint = palette.textTertiary,
-            modifier = Modifier.size(21.dp),
-        )
-        Spacer(Modifier.width(9.dp))
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isBlank()) {
-                Text(
-                    text = "搜索歌曲、歌手",
-                    color = palette.textTertiary,
-                    fontSize = 15.sp,
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = TextStyle(color = palette.textPrimary, fontSize = 15.sp),
-                cursorBrush = SolidColor(palette.accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (query.isNotBlank()) {
-            IconButton(onClick = onClear, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "清空搜索内容",
-                    tint = palette.textTertiary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-        YanPillButton(text = "搜索", onClick = onSearch)
-    }
-}
-
-@Composable
-private fun SearchHintCard() {
-    val palette = YanTheme.palette
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(palette.card.copy(alpha = 0.70f))
-            .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(46.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    Brush.linearGradient(listOf(palette.accent, palette.secondary)),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.TravelExplore,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-        Column(modifier = Modifier.padding(start = 12.dp)) {
-            Text(
-                text = "在线内容只来自酷狗",
-                color = palette.textPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = "匿名不可播或需要会员的歌曲会如实提示原因，不会自动切换到其他音源。",
-                color = palette.textSecondary,
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-                modifier = Modifier.padding(top = 3.dp),
             )
         }
     }

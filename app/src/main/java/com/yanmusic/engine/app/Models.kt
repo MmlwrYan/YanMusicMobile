@@ -129,6 +129,8 @@ data class PublicPlaylist(
     val intro: String = "",
     val songCount: Int = 0,
     val playCount: Long = 0L,
+    /** 非空表示这是账号下的歌单（自建/收藏），详情歌曲走 `/v4/get_list_all_file`（按 listid）。 */
+    val listId: String = "",
 )
 
 data class PlaylistSongsPage(

@@ -29,6 +29,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,9 +91,12 @@ fun MusicApp(
     artist: ArtistManager,
     cloud: CloudManager,
     listenTogether: ListenTogetherManager,
+    home: HomeManager,
+    search: SearchManager,
+    userPlaylists: UserPlaylistManager,
     darkTheme: Boolean,
     themeMode: ThemeMode,
-    catalog: CatalogViewModel = viewModel(),
+    catalog: CatalogViewModel = viewModel { CatalogViewModel(auth) },
     onImportLocal: () -> Unit,
     onPickCloudUpload: () -> Unit,
     phonePreview: Boolean = false,
@@ -114,7 +119,9 @@ fun MusicApp(
     var showLogin by rememberSaveable { mutableStateOf(false) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showPurchased by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var libraryPage by rememberSaveable { mutableStateOf("hub") }
+    var openedMv by remember { mutableStateOf<SearchMv?>(null) }
     val accentMode by manager.accentMode.collectAsState()
     val accentPresetId by manager.accentPresetId.collectAsState()
     val accentCustomColor by manager.accentCustomColor.collectAsState()
@@ -161,11 +168,13 @@ fun MusicApp(
             enabled = !showLogin && (
                 showPlayer || showPurchased || tab != MusicTab.Home || catalog.openedPlaylist != null ||
                     (tab == MusicTab.Library && libraryPage != "hub") || authState.albumDetail.album != null ||
-                    artistState.artistId.isNotBlank()
+                    artistState.artistId.isNotBlank() || showSettings || openedMv != null
                 ),
         ) {
             when {
                 showPlayer -> showPlayer = false
+                showSettings -> showSettings = false
+                openedMv != null -> openedMv = null
                 showPurchased -> showPurchased = false
                 artistState.artistId.isNotBlank() -> artist.closeArtist()
                 tab == MusicTab.Library && libraryPage != "hub" -> libraryPage = "hub"
@@ -217,6 +226,9 @@ fun MusicApp(
                                 favorites = favorites,
                                 cloud = cloud,
                                 listenTogether = listenTogether,
+                                home = home,
+                                search = search,
+                                userPlaylists = userPlaylists,
                                 catalog = catalog,
                                 tab = tab,
                                 onSelectTab = { selected ->
@@ -250,6 +262,8 @@ fun MusicApp(
                                 onUpgradeVip = { auth.upgradeToConceptVip() },
                                 onSetAutoReceiveVip = { auth.setAutoReceiveVip(it) },
                                 onOpenDiagnostics = { showDiagnostics = true },
+                                onOpenSettings = { showSettings = true },
+                                onOpenMv = { openedMv = it },
                                 purchasedOpen = showPurchased,
                                 onOpenPurchased = { showPurchased = true },
                                 onClosePurchased = { showPurchased = false },
@@ -264,6 +278,44 @@ fun MusicApp(
                                 onOpenLibraryPage = { libraryPage = it },
                             )
                         }
+                    }
+                }
+            }
+            if (showSettings && !showPlayer) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(palette.background)
+                        .windowInsetsPadding(WindowInsets.safeDrawing),
+                ) {
+                    SettingsScreen(
+                        manager = manager,
+                        themeMode = themeMode,
+                        horizontalPadding = 16.dp,
+                        notificationsEnabled = notificationsEnabled,
+                        onOpenNotificationSettings = onOpenNotificationSettings,
+                        onImportLocal = onImportLocal,
+                        authState = authState,
+                        onSetAutoReceiveVip = { auth.setAutoReceiveVip(it) },
+                        onOpenDiagnostics = { showDiagnostics = true },
+                        onBack = { showSettings = false },
+                    )
+                }
+            }
+            openedMv?.let { mv ->
+                if (!showPlayer) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(palette.background)
+                            .windowInsetsPadding(WindowInsets.safeDrawing),
+                    ) {
+                        MvPlayerScreen(
+                            mv = mv,
+                            auth = auth,
+                            horizontalPadding = 16.dp,
+                            onBack = { openedMv = null },
+                        )
                     }
                 }
             }
@@ -347,6 +399,9 @@ private fun RegularShell(
     favorites: FavoritesManager,
     cloud: CloudManager,
     listenTogether: ListenTogetherManager,
+    home: HomeManager,
+    search: SearchManager,
+    userPlaylists: UserPlaylistManager,
     catalog: CatalogViewModel,
     tab: MusicTab,
     onSelectTab: (MusicTab) -> Unit,
@@ -369,6 +424,8 @@ private fun RegularShell(
     onUpgradeVip: () -> Unit,
     onSetAutoReceiveVip: (Boolean) -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenMv: (SearchMv) -> Unit,
     purchasedOpen: Boolean,
     onOpenPurchased: () -> Unit,
     onClosePurchased: () -> Unit,
@@ -403,7 +460,16 @@ private fun RegularShell(
             }
             Row(modifier = Modifier.fillMaxSize()) {
                 when {
-                    expanded -> YanSidebar(selected = tab, onSelect = onSelectTab)
+                    expanded -> YanSidebar(
+                        selected = tab,
+                        onSelect = onSelectTab,
+                        authState = authState,
+                        userPlaylists = userPlaylists,
+                        catalog = catalog,
+                        onOpenSettings = onOpenSettings,
+                        onOpenLogin = onLogin,
+                        onOpenProfile = { onSelectTab(MusicTab.Me) },
+                    )
                     medium -> YanNavRail(selected = tab, onSelect = onSelectTab)
                 }
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -441,6 +507,7 @@ private fun RegularShell(
                             when (currentTab) {
                                 MusicTab.Home -> HomeScreen(
                                     catalog = catalog,
+                                    home = home,
                                     state = state,
                                     manager = manager,
                                     columns = columns,
@@ -464,12 +531,19 @@ private fun RegularShell(
                                     onOpenArtist = onOpenArtist,
                                 )
                                 MusicTab.Search -> SearchScreen(
+                                    search = search,
                                     catalog = catalog,
                                     state = state,
                                     manager = manager,
                                     horizontalPadding = horizontal,
                                     columns = columns,
                                     onOpenPlayer = onOpenPlayer,
+                                    authState = authState,
+                                    onOpenAlbum = onOpenAlbum,
+                                    onCloseAlbum = onCloseAlbum,
+                                    onLoadMoreAlbumSongs = onLoadMoreAlbumSongs,
+                                    onOpenArtist = onOpenArtist,
+                                    onOpenMv = onOpenMv,
                                 )
                                 MusicTab.Library -> when (libraryPage) {
                                     "fm" -> PersonalFmScreen(
@@ -648,30 +722,53 @@ private fun YanBackdrop(accent: Color, darkTheme: Boolean, modifier: Modifier = 
 }
 
 @Composable
-private fun YanSidebar(selected: MusicTab, onSelect: (MusicTab) -> Unit) {
+private fun YanSidebar(
+    selected: MusicTab,
+    onSelect: (MusicTab) -> Unit,
+    authState: AuthUiState,
+    userPlaylists: UserPlaylistManager,
+    catalog: CatalogViewModel,
+    onOpenSettings: () -> Unit,
+    onOpenLogin: () -> Unit,
+    onOpenProfile: () -> Unit,
+) {
     val palette = YanTheme.palette
+    val session = authState.session
+    val playlistState by userPlaylists.state.collectAsState()
+    var playlistTab by rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(session?.userId) {
+        val userId = session?.userId ?: 0L
+        if (userId > 0L) userPlaylists.load(userId)
+    }
     Column(
         modifier = Modifier
             .fillMaxHeight()
             .width(228.dp)
             .background(palette.chrome.copy(alpha = 0.86f))
             .border(BorderStroke(1.dp, palette.border.copy(alpha = 0.55f)))
-            .padding(horizontal = 14.dp, vertical = 20.dp),
+            .padding(horizontal = 14.dp, vertical = 18.dp),
     ) {
         Row(modifier = Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            BrandMark(size = 40.dp)
-            Spacer(Modifier.width(10.dp))
+            BrandMark(size = 32.dp)
+            Spacer(Modifier.width(9.dp))
             Column {
                 Text(
                     text = "YanMusic",
                     color = palette.textPrimary,
-                    fontSize = 22.sp,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.4).sp,
                 )
-                Text("移动端 · 预览版", color = palette.textTertiary, fontSize = 11.sp)
+                Text("移动端 · 预览版", color = palette.textTertiary, fontSize = 10.sp)
             }
         }
+        Spacer(Modifier.height(8.dp))
+        SidebarAccountCard(
+            authState = authState,
+            onOpenSettings = onOpenSettings,
+            onOpenLogin = onOpenLogin,
+            onOpenProfile = onOpenProfile,
+        )
         SidebarSectionLabel("发现音乐")
         SidebarNavItem(MusicTab.Home, selected, onSelect)
         SidebarNavItem(MusicTab.Explore, selected, onSelect)
@@ -679,22 +776,251 @@ private fun YanSidebar(selected: MusicTab, onSelect: (MusicTab) -> Unit) {
         SidebarSectionLabel("我的乐库")
         SidebarNavItem(MusicTab.Library, selected, onSelect)
         SidebarNavItem(MusicTab.Me, selected, onSelect)
-        Spacer(Modifier.weight(1f))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "我的歌单",
+                color = palette.textTertiary,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 1.1.sp,
+                modifier = Modifier.weight(1f),
+            )
+            if (session != null) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .clickable { userPlaylists.load(session.userId, force = true) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "刷新歌单",
+                        tint = palette.textTertiary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+        if (session == null) {
+            Text(
+                text = "登录后在这里显示自建与收藏歌单",
+                color = palette.textTertiary,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.weight(1f))
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf("自建歌单" to 0, "收藏歌单" to 1).forEach { (label, index) ->
+                    val active = playlistTab == index
+                    Text(
+                        text = label,
+                        color = if (active) palette.accent else palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (active) palette.accentSoft else Color.Transparent)
+                            .clickable { playlistTab = index }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            val entries = if (playlistTab == 0) playlistState.created else playlistState.favorited
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                when {
+                    playlistState.loading && playlistState.entries.isEmpty() -> CircularProgressIndicator(
+                        modifier = Modifier.align(Alignment.Center).size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = palette.accent,
+                    )
+                    playlistState.error != null && playlistState.entries.isEmpty() -> Column(
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = playlistState.error.orEmpty(),
+                            color = palette.danger,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                        )
+                        Text(
+                            text = "重试",
+                            color = palette.accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { userPlaylists.load(session.userId, force = true) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                    entries.isEmpty() -> Text(
+                        text = if (playlistTab == 0) "还没有自建歌单" else "还没有收藏歌单",
+                        color = palette.textTertiary,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                    else -> Column(
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    ) {
+                        entries.forEach { entry ->
+                            SidebarPlaylistRow(
+                                entry = entry,
+                                onClick = {
+                                    onSelect(MusicTab.Home)
+                                    catalog.openPlaylist(entry.toPublicPlaylist())
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(palette.card.copy(alpha = 0.72f))
                 .border(1.dp, palette.border.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                .padding(12.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
-            Text("YanMusic Mobile", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text("YanMusic Mobile", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 text = "${BuildConfig.VERSION_NAME} · 酷狗单音源",
                 color = palette.textTertiary,
                 fontSize = 10.5.sp,
                 modifier = Modifier.padding(top = 2.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun SidebarAccountCard(
+    authState: AuthUiState,
+    onOpenSettings: () -> Unit,
+    onOpenLogin: () -> Unit,
+    onOpenProfile: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    val session = authState.session
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.72f))
+            .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
+            .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (session?.avatarUrl.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(palette.accent, palette.secondary))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (session == null) Icons.Rounded.Headphones else Icons.Rounded.Person,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else {
+            CoverArt(
+                url = session.avatarUrl,
+                title = session.nickname.ifBlank { "酷狗账号" },
+                modifier = Modifier.size(32.dp),
+                shape = CircleShape,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { if (session == null) onOpenLogin() else onOpenProfile() },
+        ) {
+            Text(
+                text = session?.nickname?.ifBlank { "酷狗账号" } ?: "未登录",
+                color = palette.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (session == null) "点击登录" else "Lv.${authState.profile?.level ?: 0} · 查看我的",
+                color = palette.textSecondary,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 1.dp),
+            )
+        }
+        IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = "偏好设置",
+                tint = palette.textSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SidebarPlaylistRow(
+    entry: UserPlaylistEntry,
+    onClick: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .yanClickable(pressedScale = 0.98f, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CoverArt(
+            url = entry.coverUrl,
+            title = entry.name,
+            modifier = Modifier.size(30.dp),
+            shape = RoundedCornerShape(8.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.name,
+                color = palette.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (entry.songCount > 0) {
+                Text(
+                    text = "${entry.songCount} 首",
+                    color = palette.textTertiary,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -708,7 +1034,7 @@ private fun SidebarSectionLabel(text: String) {
         fontSize = 10.5.sp,
         fontWeight = FontWeight.Medium,
         letterSpacing = 1.1.sp,
-        modifier = Modifier.padding(start = 12.dp, top = 26.dp, bottom = 8.dp),
+        modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp),
     )
 }
 
@@ -723,11 +1049,11 @@ private fun SidebarNavItem(tab: MusicTab, selected: MusicTab, onSelect: (MusicTa
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp)
+            .padding(vertical = 1.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
             .yanClickable(pressedScale = YanMotion.PRESS_SCALE_BUTTON) { onSelect(tab) }
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
