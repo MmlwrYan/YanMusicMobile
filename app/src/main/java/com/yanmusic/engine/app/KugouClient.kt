@@ -1571,6 +1571,48 @@ class KugouClient(
         ensureListenTogetherSuccess(root, "同步一起听播放控制失败，请稍后重试")
     }
 
+    /** 一起听房间聊天发送（`/rmservice/v1/group/chat`，正文最多 200 字）。 */
+    suspend fun listenTogetherChatSend(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        message: String,
+        nickname: String = "",
+        avatarUrl: String = "",
+    ) = withContext(Dispatchers.IO) {
+        val text = message.trim()
+        if (text.isEmpty()) throw KugouException("请输入聊天内容")
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.CHAT_SEND,
+            body = ListenTogetherProtocol.chatSendBody(session, roomId, text, nickname, avatarUrl),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "发送聊天消息失败，请稍后重试")
+    }
+
+    /** 拉取一起听房间聊天/系统消息历史（新的一页，解析后按时间升序）。 */
+    suspend fun listenTogetherChatHistory(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        maxId: String = "0",
+        pageSize: Int = 50,
+    ): List<ListenTogetherMessage> = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.CHAT_HISTORY,
+            body = ListenTogetherProtocol.chatHistoryBody(session, roomId, maxId, pageSize),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, "聊天消息加载失败，请稍后重试")
+        ListenTogetherProtocol.parseMessageList(root)
+    }
+
     /**
      * 上传链路原始请求：与桌面 server 的 http() 对齐（Android 参考 UA、KG 头、
      * 每次随机 7 位 hex 的 KG-THash）。参数签名由 CloudUploadProtocol 构造。

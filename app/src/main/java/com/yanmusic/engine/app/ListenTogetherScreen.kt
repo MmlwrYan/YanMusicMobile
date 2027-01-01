@@ -51,7 +51,7 @@ import kotlin.math.max
 
 /**
  * 一起听（众乐房）：房间列表、按房间号加入、创建房间、会话详情/成员/远端播放状态展示、
- * 心跳与离开/结束。当前只展示房间播放状态，尚未把房间歌曲接入本地播放器、聊天或点歌。
+ * 房间歌单本机播放与跟随/回传、房间聊天、心跳与离开/结束；点歌尚未接入。
  */
 @Composable
 fun ListenTogetherScreen(
@@ -213,7 +213,7 @@ private fun RoomsContent(
         }
         item(key = "togetherNotice") {
             Text(
-                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、房主在会话页控制房间播放/切歌/±10秒、跟随远端并把本机对房间歌曲的播放/暂停/拖动进度/切歌回传房间、手动本机播放（不回传）、心跳、离开/结束；聊天与点歌尚未接入。",
+                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、房主在会话页控制房间播放/切歌/±10秒、跟随远端并把本机对房间歌曲的播放/暂停/拖动进度/切歌回传房间、手动本机播放（不回传）、心跳、离开/结束；聊天已接入，点歌尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 17.sp,
@@ -780,6 +780,116 @@ private fun SessionContent(
                 }
             }
         }
+        item(key = "togetherChat") {
+            val shape = RoundedCornerShape(16.dp)
+            var chatInput by rememberSaveable { mutableStateOf("") }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .clip(shape)
+                    .background(palette.card.copy(alpha = 0.85f))
+                    .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
+                    .padding(14.dp),
+            ) {
+                Text(
+                    text = "房间聊天",
+                    color = palette.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (!room.allowChat) {
+                    Text(
+                        text = "房主已关闭当前房间的聊天。",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                } else {
+                    val visibleMessages = state.messages.takeLast(60)
+                    if (visibleMessages.isEmpty()) {
+                        Text(
+                            text = if (state.messagesLoading) "正在加载聊天消息…" else "还没有消息，说点什么吧。",
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            visibleMessages.forEach { message ->
+                                ListenTogetherMessageRow(message)
+                            }
+                        }
+                    }
+                    state.messagesError?.let { error ->
+                        Text(
+                            text = error,
+                            color = palette.danger,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val inputShape = RoundedCornerShape(12.dp)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(inputShape)
+                                .background(palette.card.copy(alpha = 0.9f))
+                                .border(1.dp, palette.border.copy(alpha = 0.8f), inputShape)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            if (chatInput.isEmpty()) {
+                                Text(
+                                    text = "说点什么…（最多 ${ListenTogetherProtocol.MAX_CHAT_LENGTH} 字）",
+                                    color = palette.textTertiary,
+                                    fontSize = 12.5.sp,
+                                )
+                            }
+                            BasicTextField(
+                                value = chatInput,
+                                onValueChange = {
+                                    if (it.length <= ListenTogetherProtocol.MAX_CHAT_LENGTH) chatInput = it
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                                cursorBrush = SolidColor(palette.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        if (state.sendingMessage) {
+                            Text("发送中…", color = palette.textSecondary, fontSize = 12.sp)
+                        } else {
+                            YanPillButton(
+                                text = "发送",
+                                filled = false,
+                                onClick = {
+                                    val text = chatInput.trim()
+                                    if (text.isNotEmpty()) {
+                                        listen.sendMessage(text)
+                                        chatInput = ""
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    Text(
+                        text = "消息经酷狗一起听聊天接口发送，随房间同步刷新；未接入图片、表情与撤回。",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+        }
         item(key = "togetherSessionActions") {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -892,7 +1002,7 @@ private fun SessionContent(
         }
         item(key = "togetherSessionNote") {
             Text(
-                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单手动播放、跟随远端并把本机对房间歌曲的播放/暂停/进度/切歌回传房间、房主在会话页控制房间播放/切歌/±10秒、成员与远端状态刷新、心跳、离开/结束；非房间曲目与关闭跟随后不回传，聊天与点歌尚未接入。",
+                text = "一起听当前支持房间列表、创建/按房间号加入、房间歌单手动播放、跟随远端并把本机对房间歌曲的播放/暂停/进度/切歌回传房间、房主在会话页控制房间播放/切歌/±10秒、成员与远端状态刷新、心跳、离开/结束；非房间曲目与关闭跟随后不回传，聊天已接入、点歌尚未接入。",
                 color = palette.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
@@ -1139,7 +1249,7 @@ private fun CreateRoomDialog(
                     modifier = Modifier.padding(top = 12.dp),
                 )
                 Text(
-                    text = "说明：房间歌单可手动本机播放，或开启跟随与房间双向同步（本机对房间歌曲的播放/暂停/进度/切歌回传房间）；聊天与点歌尚未接入，当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
+                    text = "说明：房间歌单可手动本机播放，或开启跟随与房间双向同步（本机对房间歌曲的播放/暂停/进度/切歌回传房间）；聊天已接入、点歌尚未接入，当前创建的房间用于房间列表/歌单/成员/远端状态与会话流程。",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
@@ -1171,6 +1281,49 @@ private fun CreateRoomDialog(
         }
     }
 }
+
+@Composable
+private fun ListenTogetherMessageRow(message: ListenTogetherMessage) {
+    val palette = YanTheme.palette
+    if (message.system) {
+        Text(
+            text = message.text,
+            color = palette.textTertiary,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        return
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = message.nickname,
+                color = palette.accent,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (message.sentAtMs > 0L) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = formatTogetherClock(message.sentAtMs),
+                    color = palette.textTertiary,
+                    fontSize = 10.5.sp,
+                )
+            }
+        }
+        Text(
+            text = message.text,
+            color = palette.textPrimary,
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.padding(top = 1.dp),
+        )
+    }
+}
+
+private fun formatTogetherClock(ms: Long): String =
+    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ms))
 
 private fun formatTogetherPosition(seconds: Double): String {
     val total = max(0L, seconds.toLong())

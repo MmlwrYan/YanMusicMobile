@@ -91,6 +91,19 @@ data class ListenTogetherRoomSource(
     val roomHash: String,
 )
 
+/** 一起听房间聊天/系统消息；`type=801` 为普通聊天，其余为系统事件（进出房、切歌、点歌等）。 */
+data class ListenTogetherMessage(
+    val id: String,
+    val userId: String = "",
+    val nickname: String = "房间成员",
+    val avatarUrl: String = "",
+    val type: Int = 801,
+    val text: String,
+    val sentAtMs: Long = 0L,
+    val system: Boolean = false,
+    val online: Boolean = true,
+)
+
 /** 本机用户操作映射到房间请求的结果；null 表示不转发（非当前房间曲目或歌单未加载）。 */
 sealed interface ListenTogetherLocalForward {
     data class PlayPause(val playing: Boolean, val positionMs: Long) : ListenTogetherLocalForward
@@ -117,6 +130,7 @@ object ListenTogetherProtocol {
     const val DEFAULT_MUSIC_ROOM_BG =
         "https://youthimgbssdl.kugou.com/6e9cdcef8d163d06225d8cbeaa2f1ece.JPEG"
     const val GATEWAY_BASE = "https://gateway.kugou.com"
+    const val MAX_CHAT_LENGTH = 200
 
     const val AUTH_ROOM = "/rmservice/v1/group/create"
     const val AUTH_JOIN = "/rmservice/v1/group/join"
@@ -125,6 +139,8 @@ object ListenTogetherProtocol {
     const val AUTH_LEAVE = "/rmservice/v1/group/leave"
     const val AUTH_DISMISS = "/rmservice/v1/group/dismiss"
     const val AUTH_STATUS = "/rmservice/v1/user/get_status"
+    const val CHAT_SEND = "/rmservice/v1/group/chat"
+    const val CHAT_HISTORY = "/rmservice/v1/group/msg_history"
     const val MUSIC_LIST = "/youth/v2/genting/recommend"
     const val MUSIC_DETAIL = "/youth/v1/genting/get_musicroom_info"
     const val MUSIC_MEMBERS = "/youth/v1/genting/get_musicroom_member"
@@ -220,6 +236,37 @@ object ListenTogetherProtocol {
         put("groupid", roomId)
     }
 
+    /** 发送聊天消息（与桌面 `listen_together_chat` send 一致：msgtype=801，alert 为正文，最多 200 字）。 */
+    fun chatSendBody(
+        session: KugouSession,
+        roomId: String,
+        message: String,
+        nickname: String = "",
+        avatarUrl: String = "",
+    ): JSONObject = authFields(session).apply {
+        put("biz", MUSIC_BIZ)
+        put("groupid", roomId)
+        put("message", JSONObject().apply {
+            put("msgtype", 801)
+            put("nickname", nickname.trim().take(60))
+            put("img", avatarUrl.trim())
+            put("alert", message.trim().take(MAX_CHAT_LENGTH))
+        })
+    }
+
+    /** 拉取聊天与系统消息历史（maxid 为上一页游标，0 表示最新一页）。 */
+    fun chatHistoryBody(
+        session: KugouSession,
+        roomId: String,
+        maxId: String = "0",
+        pageSize: Int = 50,
+    ): JSONObject = authFields(session).apply {
+        put("biz", MUSIC_BIZ)
+        put("groupid", roomId)
+        put("maxid", maxId.ifBlank { "0" })
+        put("pagesize", pageSize.coerceIn(1, 100))
+    }
+
     fun initializeBody(
         audios: List<ListenTogetherAudioRef>,
         progressInfo: JSONObject? = null,
@@ -298,6 +345,120 @@ object ListenTogetherProtocol {
             "一起听服务暂不可用（20002）"
         }
         else -> if (code != 0) "一起听服务暂不可用（$code）" else ""
+    }
+
+    /**
+     * 解析聊天/系统消息历史（对照桌面 `mapListenTogetherMessageList`）：兼容嵌套
+     * `message/msg/content` 对象或扁平记录，`msgtype=801` 为聊天（正文取 alert/message/content/text），
+     * 其余按桌面系统事件文案映射；缺正文的条目跳过，结果按时间升序。
+     */
+    fun parseMessageList(payload: Any?): List<ListenTogetherMessage> {
+        val source = findMessageArray(unwrapData(payload), 0)
+        val result = ArrayList<ListenTogetherMessage>()
+        for (index in 0 until source.length()) {
+            val record = asRecord(source.opt(index)) ?: continue
+            val message = asRecord(record.opt("message"))
+                ?: asRecord(record.opt("msg"))
+                ?: asRecord(record.opt("content"))
+                ?: record
+            val type = readLong(message, "msgtype", "msg_type", "type").toInt().takeIf { it != 0 }
+                ?: readLong(record, "msgtype", "msg_type", "type").toInt()
+            val userId = readString(message, "userid", "uid").ifBlank { readString(record, "uid", "userid") }
+            val nickname = readString(message, "nickname", "nick_name", "username", "user_name", "name")
+                .ifBlank { "房间成员" }
+            val text = if (type == 801) {
+                readString(message, "alert", "message", "content", "text", "msg")
+            } else {
+                systemMessageText(message, type, nickname)
+            }
+            if (text.isBlank()) continue
+            val rawTimestamp = readLong(record, "addtime", "timestamp", "time")
+            val sentAtMs = if (rawTimestamp > 0 && rawTimestamp < 10_000_000_000L) rawTimestamp * 1000 else rawTimestamp
+            result.add(
+                ListenTogetherMessage(
+                    id = readString(record, "msgid", "id").ifBlank { "$userId:$sentAtMs:$text" },
+                    userId = userId,
+                    nickname = nickname.take(60),
+                    avatarUrl = readString(message, "img", "avatar", "avatar_url", "user_pic", "pic"),
+                    type = type,
+                    text = text.take(500),
+                    sentAtMs = sentAtMs,
+                    system = type != 801,
+                    online = readBool(record, true, "is_online", "online"),
+                ),
+            )
+        }
+        return result.sortedBy { it.sentAtMs }
+    }
+
+    private fun findMessageArray(value: Any?, depth: Int): JSONArray {
+        if (depth > 5) return JSONArray()
+        val parsed = parseJsonValue(value)
+        if (parsed is JSONArray) {
+            if (parsed.length() == 0) return parsed
+            if (parsed.opt(0) is JSONObject || parsed.opt(0) is String) return parsed
+            return JSONArray()
+        }
+        val record = parsed as? JSONObject ?: return JSONArray()
+        for (key in listOf("list", "messages", "msg_list", "msgs", "items")) {
+            val nested = parseJsonValue(record.opt(key))
+            if (nested is JSONArray) return nested
+        }
+        val iterator = record.keys()
+        while (iterator.hasNext()) {
+            val nested = findMessageArray(record.opt(iterator.next()), depth + 1)
+            if (nested.length() > 0) return nested
+        }
+        return JSONArray()
+    }
+
+    /** 系统事件文案：上游已给 alert/content 时优先保留原文，否则按桌面 `getSystemMessageText` 映射。 */
+    private fun systemMessageText(message: JSONObject, type: Int, nickname: String): String {
+        val flag = readString(message, "flag_name")
+        val target = readString(message, "flag_nickname")
+        val alert = readString(message, "alert", "content", "text", "title", "prompt")
+        if (alert.isNotEmpty()) return alert
+        val action = readLong(message, "action", "event").toInt()
+        val songName = readString(message, "songname", "song_name")
+        return when (type) {
+            2001 -> "$nickname 开始了学习"
+            2002 -> "$nickname 结束了学习"
+            2003 -> if (target.isNotEmpty()) {
+                "$nickname 向 $target 的 Flag「${flag.ifBlank { "专注学习" }}」递了奶茶"
+            } else {
+                "$nickname 为「${flag.ifBlank { "专注学习" }}」递了奶茶"
+            }
+            2004 -> "$nickname 进入了房间"
+            2005 -> "$nickname 离开了房间"
+            2006 -> "$nickname 暂停了学习"
+            2007 -> "$nickname 恢复了学习"
+            2008 -> "房间信息已更新"
+            2009 -> "房间歌单已更新"
+            2010 -> "$nickname 立下了 Flag「${flag.ifBlank { "专注学习" }}」"
+            810 -> if (action == 2) "$nickname 离开了房间" else "$nickname 进入了房间"
+            820 -> "房主已结束一起听"
+            821 -> {
+                val roomSwitch = asRecord(message.opt("switch"))
+                when (readOptionalLong(roomSwitch ?: JSONObject(), "chat")?.toInt()) {
+                    1 -> "已开启聊天"
+                    2 -> "已关闭聊天"
+                    else -> "房间信息已更新"
+                }
+            }
+            830 -> "$nickname 更新了房间成员设置"
+            3001 -> "房主开始了一起听"
+            3002 -> "房主结束了一起听"
+            3003 -> "房间歌单已更新"
+            3004 -> if (songName.isNotEmpty()) "已切换至《$songName》" else "房主切换了歌曲"
+            3005 -> "房间播放状态已更新"
+            4001 -> "${nickname}已加入一起听"
+            4002 -> "$nickname 离开了房间"
+            4003 -> "$nickname 为房间打了 call"
+            4004 -> if (songName.isNotEmpty()) "$nickname 收藏了《$songName》" else "$nickname 收藏了歌曲"
+            4005 -> "$nickname 关注了房主"
+            5100 -> if (songName.isNotEmpty()) "$nickname 点播了《$songName》" else "$nickname 发起了点歌请求"
+            else -> if (flag.isNotEmpty()) "$nickname：$flag" else "$nickname 更新了房间状态"
+        }
     }
 
     fun parseJsonValue(value: Any?): Any? {

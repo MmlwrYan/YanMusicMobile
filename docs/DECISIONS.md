@@ -2414,3 +2414,49 @@ ADR-039/040 已实现远端 → 本机自动跟随与房主会话页控制，但
   的 `positionSeconds` 只有秒级精度，乐观更新后的进度与服务器可能存在 <1s 偏差；多端并发
   控制、服务端拒绝/回退后的状态收敛、非房主回传的权限判定依赖服务端；真实账号/上游
   `player_operation`/`switch_song` 未验证；WSA 真机交互未验证（窗口仍被外部占用）。
+
+## ADR-043：一起听房间聊天（2027-01-01，实施中）
+
+### 背景
+
+一起听已有房间/成员/歌单/远端同步/本机回传，但聊天仍未接入，房间页无消息区。桌面
+`listen_together_chat.js` 使用网关 `/rmservice/v1/group/chat`（发送）与 `/rmservice/v1/group/msg_history`
+（历史），前端 `mapListenTogetherMessageList`/`getSystemMessageText` 把 `msgtype=801` 视为聊天、
+其余按系统事件文案映射（进出房、切歌、点歌、开关聊天等）。
+
+### 决定
+
+1. `ListenTogetherProtocol` 新增 `ListenTogetherMessage` 模型、`CHAT_SEND`/`CHAT_HISTORY` 常量、
+   `MAX_CHAT_LENGTH=200`、`chatSendBody`（authFields + biz=1009 + groupid + message{msgtype:801,
+   nickname, img, alert}）与 `chatHistoryBody`（maxid 默认 0，pagesize 1..100）。
+2. `parseMessageList` 按桌面语义解析：兼容 `data.list` 等嵌套与扁平记录、`message/msg/content`
+   字符串或对象；聊天正文优先 `alert`，系统消息先取 `alert/content/text` 再按桌面
+   `getSystemMessageText` 映射 2001–2010/810/820/821/830/3001–3005/4001–4005/5100 与默认 flag 文案；
+   缺正文跳过，时间戳秒级自动 ×1000，按时间升序，id 缺省为 `userId:sentAtMs:text`。
+3. `KugouClient.listenTogetherChatSend`（空文本直接拒绝）与 `listenTogetherChatHistory`；均走
+   Android 签名 POST 网关并复用一起听错误判定（51002/20018 视为登录失效）。
+4. `ListenTogetherUiState` 新增 `messages/messagesLoading/messagesError/sendingMessage`；
+   `ListenTogetherManager.sendMessage(text)` 校验房间 `allowChat`、发送中互斥、截断 200 字，
+   成功后立即重拉历史；`refreshMessages()` 手动刷新；每次 `refreshSessionInternal` 同步后
+   调用 `loadMessagesInternal` 合并去重（按 id）并按时间排序，最多保留 200 条；进房清空、
+   离开/解散/切换账号清空；登录失效/房间解散沿用统一清理。
+5. `ListenTogetherScreen` 会话页新增“房间聊天”卡片：最近 60 条消息（系统消息居中灰色、
+   聊天显示昵称/时间/正文），输入框 200 字上限与占位、发送按钮（发送中禁用）、无消息/加载
+   提示、错误文本；房主关闭聊天时显示提示且不提供输入。首页说明、创建弹窗与页尾说明更新为
+   “聊天已接入、点歌尚未接入”。
+
+### 测试与结果
+
+- 新增 `ListenTogetherProtocolTest.chatBodiesTrimCapAndDefaultFields` 与
+  `messageListParsesChatAndSystemEventsInTimeOrder`（覆盖发送/历史 body 截断与默认值、嵌套与
+  扁平解析、系统消息映射、秒/毫秒时间戳、缺正文跳过、开关聊天 821 与空载荷）。完整单测
+  169 例通过、Debug 构建成功。
+
+### 结果与限制
+
+- 跟随/聊天均随 5 秒轮询刷新；发送成功后立即重拉一次历史。聊天为纯文本，最多 200 字；
+  不支持图片/表情/撤回/历史翻页（每次取最新 50 条，合并保留 200 条）。
+- **尚未完成/未验证**：真实账号与上游 `/rmservice/v1/group/chat`、`msg_history` 响应字段与权限
+  （如被封禁/关闭聊天时错误码）未验证；房主修改聊天开关（`update_chat`）未实现；点歌、
+  最近队列、房间历史未实现；消息无本地缓存（离开房间即清空）；WSA/真机 UI 未验证
+  （WSA 窗口仍被外部占用）。

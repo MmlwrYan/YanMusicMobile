@@ -655,4 +655,80 @@ class ListenTogetherProtocolTest {
             ),
         )
     }
+
+    @Test
+    fun chatBodiesTrimCapAndDefaultFields() {
+        val session = KugouSession(token = "T", userId = 42L, nickname = "n")
+        val body = ListenTogetherProtocol.chatSendBody(
+            session, "room-9", "  hi " + "x".repeat(300) + "  ", "昵称", "https://avatar",
+        )
+        assertEquals(42L, body.getLong("userid"))
+        assertEquals("T", body.getString("token"))
+        assertEquals("1009", body.getString("biz"))
+        assertEquals("room-9", body.getString("groupid"))
+        val message = body.getJSONObject("message")
+        assertEquals(801, message.getInt("msgtype"))
+        assertEquals("昵称", message.getString("nickname"))
+        assertEquals("https://avatar", message.getString("img"))
+        assertEquals(ListenTogetherProtocol.MAX_CHAT_LENGTH, message.getString("alert").length)
+        assertTrue(message.getString("alert").startsWith("hi "))
+
+        val history = ListenTogetherProtocol.chatHistoryBody(session, "room-9", "", 500)
+        assertEquals("0", history.getString("maxid"))
+        assertEquals(100, history.getInt("pagesize"))
+        assertEquals("room-9", history.getString("groupid"))
+        assertEquals("1009", history.getString("biz"))
+        assertEquals("88", ListenTogetherProtocol.chatHistoryBody(session, "room-9", "88", 20).getString("maxid"))
+    }
+
+    @Test
+    fun messageListParsesChatAndSystemEventsInTimeOrder() {
+        val payload = JSONObject(
+            """
+            {"data":{"list":[
+              {"msgid":"m2","addtime":1700000100,"is_online":1,"message":{"msgtype":801,"userid":7,"nickname":"A","img":"https://i","alert":"hello"}},
+              {"msgid":"m1","addtime":1700000000,"message":{"msgtype":3004,"songname":"SongX","nickname":"房主"}},
+              {"msgid":"m3","addtime":1700000200,"message":{"msgtype":801,"userid":8,"nickname":"B","alert":"from alert","content":"ignored"}},
+              {"msgid":"m4","addtime":1700000300,"message":{"msgtype":999,"flag_name":"F","nickname":"C"}},
+              {"msgid":"m5","addtime":1700000400,"message":{"msgtype":801,"alert":""}},
+              {"msgid":"m6","addtime":1700000500500,"message":{"msgtype":4001,"nickname":"D"}},
+              {"addtime":1700000600,"msg":"{\"msgtype\":801,\"userid\":9,\"nickname\":\"E\",\"alert\":\"flat\"}"}
+            ]}}
+            """.trimIndent(),
+        )
+        val messages = ListenTogetherProtocol.parseMessageList(payload)
+        assertEquals(6, messages.size)
+        assertEquals(listOf("m1", "m2", "m3", "m4", "m6", "9:1700000600000:flat"), messages.map { it.id })
+        assertEquals("已切换至《SongX》", messages[0].text)
+        assertTrue(messages[0].system)
+
+        val chat = messages[1]
+        assertEquals("hello", chat.text)
+        assertEquals("7", chat.userId)
+        assertEquals("A", chat.nickname)
+        assertEquals("https://i", chat.avatarUrl)
+        assertEquals(801, chat.type)
+        assertFalse(chat.system)
+        assertTrue(chat.online)
+        assertEquals(1_700_000_100_000L, chat.sentAtMs)
+
+        assertEquals("from alert", messages[2].text)
+        assertEquals("C：F", messages[3].text)
+        assertTrue(messages[3].system)
+        assertEquals("D已加入一起听", messages[4].text)
+        assertEquals(1_700_000_500_500L, messages[4].sentAtMs)
+        assertEquals("flat", messages[5].text)
+        assertEquals("E", messages[5].nickname)
+
+        // 空/无效载荷不崩溃。
+        assertTrue(ListenTogetherProtocol.parseMessageList(null).isEmpty())
+        assertTrue(ListenTogetherProtocol.parseMessageList(JSONObject()).isEmpty())
+        assertTrue(ListenTogetherProtocol.parseMessageList("not json").isEmpty())
+        assertEquals(
+            "已开启聊天",
+            ListenTogetherProtocol.parseMessageList(
+                JSONObject("""{"list":[{"msgid":"s","addtime":1,"message":{"msgtype":821,"switch":"{\"chat\":1}"}}]}"""),
+            ).single().text,
+        )
+    }
 }

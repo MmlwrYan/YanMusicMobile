@@ -35,6 +35,10 @@ data class ListenTogetherUiState(
     val roomSongs: List<ListenTogetherSong> = emptyList(),
     val playlistLoading: Boolean = false,
     val playlistError: String? = null,
+    val messages: List<ListenTogetherMessage> = emptyList(),
+    val messagesLoading: Boolean = false,
+    val messagesError: String? = null,
+    val sendingMessage: Boolean = false,
     val followRoomPlayback: Boolean = true,
     val controlling: Boolean = false,
     val syncing: Boolean = false,
@@ -507,6 +511,120 @@ class ListenTogetherManager(
         _state.update { it.copy(roomsError = null, sessionError = null) }
     }
 
+    /**
+     * 发送房间聊天消息（最多 200 字）：成功后立即重拉历史把服务端消息与会话合并展示；
+     * 网络/业务失败保留输入由界面提示，不伪造已发送。
+     */
+    fun sendMessage(text: String) {
+        val session = auth.sessionSnapshot() ?: return
+        val room = _state.value.activeRoom ?: return
+        val trimmed = text.trim().take(ListenTogetherProtocol.MAX_CHAT_LENGTH)
+        if (trimmed.isEmpty()) return
+        if (_state.value.sendingMessage) return
+        if (!room.allowChat) {
+            _state.update { it.copy(sessionError = "当前房间已关闭聊天") }
+            return
+        }
+        val generation = sessionGeneration
+        _state.update { it.copy(sendingMessage = true, sessionError = null, message = null) }
+        scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                client.listenTogetherChatSend(
+                    device = device,
+                    session = session,
+                    roomId = room.id,
+                    message = trimmed,
+                    nickname = session.nickname,
+                    avatarUrl = session.avatarUrl,
+                )
+                if (generation != sessionGeneration) return@launch
+                _state.update { it.copy(sendingMessage = false, message = "消息已发送") }
+                loadMessagesInternal(device, session, generation, room.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (generation != sessionGeneration) return@launch
+                if (isRoomGone(error)) {
+                    clearLocalSession("房间已解散或不存在")
+                } else {
+                    _state.update {
+                        it.copy(
+                            sendingMessage = false,
+                            sessionError = error.message ?: "发送聊天消息失败，请稍后重试",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** 重新加载聊天/系统消息历史（需要登录与已进入房间）。 */
+    fun refreshMessages() {
+        val session = auth.sessionSnapshot() ?: return
+        val room = _state.value.activeRoom ?: return
+        val generation = sessionGeneration
+        _state.update { it.copy(messagesLoading = true, messagesError = null) }
+        scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                loadMessagesInternal(device, session, generation, room.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (generation == sessionGeneration) {
+                    _state.update {
+                        it.copy(messagesLoading = false, messagesError = error.message ?: "聊天消息加载失败")
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun loadMessagesInternal(
+        device: KugouDevice,
+        session: KugouSession,
+        generation: Long,
+        roomId: String,
+    ) {
+        if (generation != sessionGeneration) return
+        try {
+            val history = client.listenTogetherChatHistory(device, session, roomId)
+            if (generation != sessionGeneration) return
+            _state.update { state ->
+                val merged = (state.messages + history)
+                    .associateBy { it.id }
+                    .values
+                    .sortedBy { it.sentAtMs }
+                    .takeLast(MAX_ROOM_MESSAGES)
+                state.copy(messages = merged, messagesLoading = false, messagesError = null)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (expired: KugouAuthExpiredException) {
+            auth.onAuthExpired()
+            if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+        } catch (error: Throwable) {
+            if (generation != sessionGeneration) return
+            if (isRoomGone(error)) {
+                clearLocalSession("房间已解散或不存在")
+            } else {
+                _state.update {
+                    it.copy(
+                        messagesLoading = false,
+                        messagesError = error.message ?: "聊天消息加载失败",
+                    )
+                }
+            }
+        }
+    }
+
     /** 开启后本机播放器跟随房间远端播放/暂停/进度；关闭后允许手动本机播放且不自动改动。 */
     fun setFollowRoomPlayback(enabled: Boolean) {
         if (_state.value.followRoomPlayback == enabled) return
@@ -823,6 +941,10 @@ class ListenTogetherManager(
                 roomSongs = emptyList(),
                 playlistLoading = true,
                 playlistError = null,
+                messages = emptyList(),
+                messagesLoading = true,
+                messagesError = null,
+                sendingMessage = false,
                 followRoomPlayback = true,
                 controlling = false,
                 syncing = false,
@@ -953,6 +1075,7 @@ class ListenTogetherManager(
             } else {
                 applyRemotePlayback(generation)
             }
+            loadMessagesInternal(device, session, generation, room.id)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (expired: KugouAuthExpiredException) {
@@ -993,6 +1116,10 @@ class ListenTogetherManager(
                 roomSongs = emptyList(),
                 playlistLoading = false,
                 playlistError = null,
+                messages = emptyList(),
+                messagesLoading = false,
+                messagesError = null,
+                sendingMessage = false,
                 controlling = false,
                 syncing = false,
                 leaving = false,
@@ -1123,5 +1250,6 @@ class ListenTogetherManager(
 
         /** 本机控制回传后的保护窗口：略大于一次 5s 轮询周期，避免在途旧快照覆盖本机刚做的操作。 */
         const val LOCAL_GRACE_MS = 6_000L
+        const val MAX_ROOM_MESSAGES = 200
     }
 }
