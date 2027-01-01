@@ -2513,3 +2513,39 @@ ADR-039/040 已实现远端 → 本机自动跟随与房主会话页控制，但
   `music_add`（action=4）字段与权限未验证；非房主移除自己点歌、重复点歌去重、待唱列表分页/
   排序、最近队列、房间历史、发现/频道搜索、自习室、聊天开关 `update_chat` 未实现；WSA/真机
   UI 未验证（WSA 窗口仍被外部占用）。
+
+---
+
+## ADR-045：一起听房主聊天开关
+
+**日期**：2027-01-01
+**状态**：已实施（单测通过，未真机/真实账号验证）
+
+### 背景
+
+桌面端 `listen_together_room.js` 的 `update_chat` 调 `POST /rmservice/v1/group/update_info`，
+body 为 `{groupid, biz:1009, switch:{chat: 1|2}}`（1 开、2 关）；`setChatEnabled` 仅允许房主
+操作、同状态不重复请求、成功后乐观更新 `allowChat` 并追加一条 type=821 的本地系统消息。
+
+### 决定
+
+1. `ListenTogetherProtocol` 新增 `AUTH_UPDATE_CHAT`、`updateChatBody(session, roomId, allowChat)`
+   （复用 `groupOperationBody` 的 auth/biz/groupid 并附 `switch.chat`）与 `chatSwitchMessage`
+   （id `chat-switch:<roomId>:<1|2>:<nowMs>`，type=821，文案“已开启/已关闭聊天”）。
+2. `KugouClient.listenTogetherUpdateChat` 走 Android 签名 POST 网关与统一错误判定。
+3. `ListenTogetherUiState` 新增 `updatingChat`；`ListenTogetherManager.setChatEnabled(enabled)`
+   校验房主与状态差异、互斥请求，成功后更新 `activeRoom.allowChat`、合并本地系统消息并提示，
+   失败保留原状态并给出错误；进房/清理会话/离开时复位。
+4. `ListenTogetherScreen` “房间聊天”卡片标题栏对房主显示“关闭聊天/开启聊天”按钮（处理中显示
+   “处理中…”），其他成员看到的状态仍由房间信息同步决定。
+
+### 测试与结果
+
+- 新增 `ListenTogetherProtocolTest.updateChatBodyAndSwitchMessageFollowSwitchSemantics`。
+  完整单测 172 例通过、Debug 构建成功（`app-debug.apk` 19697456 字节）。
+
+### 结果与限制
+
+- **尚未完成/未验证**：真实账号与上游 `update_info` 权限（非房主、禁言、未成年人限制）未验证；
+  房间聊天开关变化依赖 5 秒轮询或 821 系统消息到达；最近队列、房间历史、发现/频道搜索、
+  自习室未实现；WSA/真机 UI 未验证（WSA 窗口仍被外部占用）。

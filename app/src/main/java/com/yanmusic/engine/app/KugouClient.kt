@@ -1613,6 +1613,24 @@ class KugouClient(
         ListenTogetherProtocol.parseMessageList(root)
     }
 
+    /** 房主修改房间聊天开关（switch.chat=1 开 / 2 关）。 */
+    suspend fun listenTogetherUpdateChat(
+        device: KugouDevice,
+        session: KugouSession,
+        roomId: String,
+        allowChat: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        val root = postAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.AUTH_UPDATE_CHAT,
+            body = ListenTogetherProtocol.updateChatBody(session, roomId, allowChat),
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+        ).let { JSONObject(it.body) }
+        ensureListenTogetherSuccess(root, if (allowChat) "开启聊天失败，请稍后重试" else "关闭聊天失败，请稍后重试")
+    }
+
     /** 向一起听房间点歌（标准曲目 hash + mixsongid），由房主在待唱列表处理。 */
     suspend fun listenTogetherOrderSong(
         device: KugouDevice,

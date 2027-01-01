@@ -148,6 +148,7 @@ object ListenTogetherProtocol {
     const val AUTH_LEAVE = "/rmservice/v1/group/leave"
     const val AUTH_DISMISS = "/rmservice/v1/group/dismiss"
     const val AUTH_STATUS = "/rmservice/v1/user/get_status"
+    const val AUTH_UPDATE_CHAT = "/rmservice/v1/group/update_info"
     const val CHAT_SEND = "/rmservice/v1/group/chat"
     const val CHAT_HISTORY = "/rmservice/v1/group/msg_history"
     const val MUSIC_ORDER_SONG = "/youth/v1/genting/order_song"
@@ -249,6 +250,12 @@ object ListenTogetherProtocol {
         put("groupid", roomId)
     }
 
+    /** 房主修改房间聊天开关（桌面 `update_chat`：POST /rmservice/v1/group/update_info，switch.chat=1/2）。 */
+    fun updateChatBody(session: KugouSession, roomId: String, allowChat: Boolean): JSONObject =
+        groupOperationBody(session, roomId).apply {
+            put("switch", JSONObject().put("chat", if (allowChat) 1 else 2))
+        }
+
     /** 发送聊天消息（与桌面 `listen_together_chat` send 一致：msgtype=801，alert 为正文，最多 200 字）。 */
     fun chatSendBody(
         session: KugouSession,
@@ -333,6 +340,18 @@ object ListenTogetherProtocol {
                 put("source", "1")
             }
         }
+
+    /** 房主切换聊天开关后本地追加的系统消息（与桌面一致：type=821，居中展示）。 */
+    fun chatSwitchMessage(roomId: String, userId: Long, nickname: String, allowChat: Boolean, nowMs: Long): ListenTogetherMessage =
+        ListenTogetherMessage(
+            id = "chat-switch:$roomId:${if (allowChat) 1 else 2}:$nowMs",
+            userId = userId.toString(),
+            nickname = nickname,
+            type = 821,
+            text = if (allowChat) "已开启聊天" else "已关闭聊天",
+            sentAtMs = nowMs,
+            system = true,
+        )
 
     /** 解析待唱点歌列表（song_info + user_info），缺歌曲或 hash 的条目跳过；id 为申请人+曲目 hash。 */
     fun parseSongOrders(payload: Any?, roomId: String): List<ListenTogetherSongOrder> {

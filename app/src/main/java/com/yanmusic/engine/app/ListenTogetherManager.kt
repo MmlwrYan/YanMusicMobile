@@ -39,6 +39,8 @@ data class ListenTogetherUiState(
     val messagesLoading: Boolean = false,
     val messagesError: String? = null,
     val sendingMessage: Boolean = false,
+    /** 房主正在切换聊天开关。 */
+    val updatingChat: Boolean = false,
     val songOrders: List<ListenTogetherSongOrder> = emptyList(),
     val songOrdersLoading: Boolean = false,
     val songOrdersError: String? = null,
@@ -588,6 +590,63 @@ class ListenTogetherManager(
                 if (generation == sessionGeneration) {
                     _state.update {
                         it.copy(messagesLoading = false, messagesError = error.message ?: "聊天消息加载失败")
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 房主切换房间聊天开关：仅房主、当前房间已有不同状态时调用；成功后乐观更新
+     * `allowChat` 并追加本地系统消息（与桌面一致），失败保留原状态并提示。
+     */
+    fun setChatEnabled(enabled: Boolean) {
+        val session = auth.sessionSnapshot() ?: return
+        val room = _state.value.activeRoom ?: return
+        if (_state.value.updatingChat) return
+        if (!ListenTogetherProtocol.isOwner(room, session.userId)) {
+            _state.update { it.copy(sessionError = "只有众乐房房主可以修改聊天设置") }
+            return
+        }
+        if (room.allowChat == enabled) return
+        val generation = sessionGeneration
+        _state.update { it.copy(updatingChat = true, sessionError = null, message = null) }
+        scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                client.listenTogetherUpdateChat(device, session, room.id, enabled)
+                if (generation != sessionGeneration) return@launch
+                val now = System.currentTimeMillis()
+                _state.update { state ->
+                    val current = state.activeRoom ?: return@update state
+                    state.copy(
+                        updatingChat = false,
+                        activeRoom = current.copy(allowChat = enabled),
+                        messages = (state.messages + ListenTogetherProtocol.chatSwitchMessage(
+                            roomId = room.id,
+                            userId = session.userId,
+                            nickname = session.nickname,
+                            allowChat = enabled,
+                            nowMs = now,
+                        )).distinctBy { it.id }.sortedBy { it.sentAtMs }.takeLast(MAX_ROOM_MESSAGES),
+                        message = if (enabled) "已开启聊天" else "已关闭聊天",
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == sessionGeneration) clearLocalSession("登录已失效，请重新登录")
+            } catch (error: Throwable) {
+                if (generation != sessionGeneration) return@launch
+                if (isRoomGone(error)) {
+                    clearLocalSession("房间已解散或不存在")
+                } else {
+                    _state.update {
+                        it.copy(
+                            updatingChat = false,
+                            sessionError = error.message ?: "修改聊天设置失败，请稍后重试",
+                        )
                     }
                 }
             }
@@ -1175,6 +1234,7 @@ class ListenTogetherManager(
                 messagesLoading = true,
                 messagesError = null,
                 sendingMessage = false,
+                updatingChat = false,
                 songOrders = emptyList(),
                 songOrdersLoading = ListenTogetherProtocol.isOwner(room, session.userId),
                 songOrdersError = null,
@@ -1358,6 +1418,7 @@ class ListenTogetherManager(
                 messagesLoading = false,
                 messagesError = null,
                 sendingMessage = false,
+                updatingChat = false,
                 songOrders = emptyList(),
                 songOrdersLoading = false,
                 songOrdersError = null,

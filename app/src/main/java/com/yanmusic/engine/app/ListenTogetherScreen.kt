@@ -1014,12 +1014,29 @@ private fun SessionContent(
                     .border(1.dp, palette.border.copy(alpha = 0.65f), shape)
                     .padding(14.dp),
             ) {
-                Text(
-                    text = "房间聊天",
-                    color = palette.textPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "房间聊天",
+                        color = palette.textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (ListenTogetherProtocol.isOwner(room, session.userId)) {
+                        if (state.updatingChat) {
+                            Text("处理中…", color = palette.textSecondary, fontSize = 11.5.sp)
+                        } else {
+                            YanPillButton(
+                                text = if (room.allowChat) "关闭聊天" else "开启聊天",
+                                filled = false,
+                                onClick = { listen.setChatEnabled(!room.allowChat) },
+                            )
+                        }
+                    }
+                }
                 if (!room.allowChat) {
                     Text(
                         text = "房主已关闭当前房间的聊天。",

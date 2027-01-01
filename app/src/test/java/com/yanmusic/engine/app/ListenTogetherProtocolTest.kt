@@ -863,4 +863,32 @@ class ListenTogetherProtocolTest {
             ).size,
         )
     }
+
+    @Test
+    fun updateChatBodyAndSwitchMessageFollowSwitchSemantics() {
+        val session = KugouSession(token = "T", userId = 42L, nickname = "房主")
+        val open = ListenTogetherProtocol.updateChatBody(session, "room-9", allowChat = true)
+        assertEquals(42L, open.getLong("userid"))
+        assertEquals("T", open.getString("token"))
+        assertEquals("1009", open.getString("biz"))
+        assertEquals("room-9", open.getString("groupid"))
+        assertEquals(1, open.getJSONObject("switch").getInt("chat"))
+
+        val close = ListenTogetherProtocol.updateChatBody(session, "room-9", allowChat = false)
+        assertEquals(2, close.getJSONObject("switch").getInt("chat"))
+        assertEquals("room-9", close.getString("groupid"))
+
+        val message = ListenTogetherProtocol.chatSwitchMessage("room-9", 42L, "房主", false, 1_700_000_000_000L)
+        assertEquals("chat-switch:room-9:2:1700000000000", message.id)
+        assertEquals("42", message.userId)
+        assertEquals("房主", message.nickname)
+        assertEquals(821, message.type)
+        assertEquals("已关闭聊天", message.text)
+        assertEquals(1_700_000_000_000L, message.sentAtMs)
+        assertTrue(message.system)
+        assertEquals(
+            "已开启聊天",
+            ListenTogetherProtocol.chatSwitchMessage("room-9", 42L, "房主", true, 1L).text,
+        )
+    }
 }
