@@ -82,6 +82,8 @@ data class AuthUiState(
     val albumDetail: AlbumDetailUiState = AlbumDetailUiState(),
     val profileLoading: Boolean = false,
     val profileError: String? = null,
+    /** 最近一次 `/v3/get_my_info` 的完整资料（统计与账号档案）；不落盘，登出/失效清空。 */
+    val profile: KugouProfile? = null,
 )
 
 /**
@@ -612,6 +614,7 @@ class AuthManager(
                             session = updated,
                             profileLoading = false,
                             profileError = null,
+                            profile = profile,
                         )
                     }
                 } else {
@@ -1227,6 +1230,7 @@ class AuthManager(
                     albumDetail = AlbumDetailUiState(),
                     profileError = null,
                     profileLoading = false,
+                    profile = null,
                 )
             }
             return

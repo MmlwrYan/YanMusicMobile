@@ -2,6 +2,7 @@ package com.yanmusic.engine.app
 
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -266,21 +267,29 @@ fun CoverArt(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        val image = bitmap
-        if (image != null) {
-            Image(
-                bitmap = image,
-                contentDescription = "《${title}》封面",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-            )
-        } else if (showPlaceholderIcon) {
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.90f),
-                modifier = Modifier.fillMaxSize(0.42f),
-            )
+        val reduce = LocalReduceMotion.current
+        // 封面加载完成时交叉淡入（桌面端封面过渡同语义），减少动画时直接切换。
+        Crossfade(
+            targetState = bitmap,
+            modifier = Modifier.matchParentSize(),
+            animationSpec = tween(if (reduce) 0 else 220, easing = YanMotion.Easing),
+            label = "coverCrossfade",
+        ) { image ->
+            if (image != null) {
+                Image(
+                    bitmap = image,
+                    contentDescription = "《${title}》封面",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            } else if (showPlaceholderIcon) {
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.90f),
+                    modifier = Modifier.fillMaxSize(0.42f),
+                )
+            }
         }
     }
 }

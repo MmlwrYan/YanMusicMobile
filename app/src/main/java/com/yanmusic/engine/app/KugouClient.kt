@@ -2160,6 +2160,16 @@ class KugouClient(
                 nickname = data.optString("nickname").ifBlank { session.nickname },
                 avatarUrl = cleanCoverUrl(data.optString("pic")).ifBlank { session.avatarUrl },
                 vipType = data.optInt("vip_type", session.vipType),
+                level = data.optInt("p_grade", 0),
+                follows = data.optInt("follows", 0),
+                fans = data.optInt("fans", 0),
+                visitors = data.optInt("hvisitors", 0),
+                gender = data.optInt("gender", -1),
+                rtime = data.optLong("rtime", 0L),
+                listenMinutes = data.optLong("duration", 0L),
+                province = data.optString("province").orEmpty(),
+                city = data.optString("city").orEmpty(),
+                signature = data.optString("descri").orEmpty(),
             )
         }
 

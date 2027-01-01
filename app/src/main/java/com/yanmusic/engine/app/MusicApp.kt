@@ -13,12 +13,16 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -379,6 +383,9 @@ private fun RegularShell(
     onOpenLibraryPage: (String) -> Unit,
 ) {
     val reducedMotion = LocalReduceMotion.current
+    val pageOffsetPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        YanMotion.PAGE_OFFSET_DP.dp.roundToPx()
+    }
     Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val expanded = maxWidth >= 840.dp
@@ -420,9 +427,15 @@ private fun RegularShell(
                                 onCloseAlbum = onCloseAlbum,
                                 onLoadMoreAlbumSongs = onLoadMoreAlbumSongs,
                             )
-                        } else Crossfade(
+                        } else AnimatedContent(
                             targetState = tab,
-                            animationSpec = tween(if (reducedMotion) 0 else 260),
+                            transitionSpec = {
+                                // 桌面 --page-transition：0.45s ease-out，淡入 + 上移 6dp
+                                val d = if (reducedMotion) 0 else YanMotion.PAGE_MS
+                                (fadeIn(tween(d, easing = YanMotion.Easing)) +
+                                    slideInVertically(tween(d, easing = YanMotion.Easing)) { pageOffsetPx }) togetherWith
+                                    fadeOut(tween(if (reducedMotion) 0 else 180, easing = YanMotion.Easing))
+                            },
                             label = "tabContent",
                         ) { currentTab ->
                             when (currentTab) {
@@ -703,26 +716,30 @@ private fun SidebarSectionLabel(text: String) {
 private fun SidebarNavItem(tab: MusicTab, selected: MusicTab, onSelect: (MusicTab) -> Unit) {
     val palette = YanTheme.palette
     val active = tab == selected
+    val reduce = LocalReduceMotion.current
+    val spec = tween<Color>(if (reduce) 0 else YanMotion.THEME_MS, easing = YanMotion.Easing)
+    val bg by animateColorAsState(if (active) palette.accentSoft else Color.Transparent, spec, label = "navBg")
+    val fg by animateColorAsState(if (active) palette.accent else palette.textSecondary, spec, label = "navFg")
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (active) palette.accentSoft else Color.Transparent)
-            .clickable { onSelect(tab) }
+            .background(bg)
+            .yanClickable(pressedScale = YanMotion.PRESS_SCALE_BUTTON) { onSelect(tab) }
             .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = tab.icon,
             contentDescription = tab.label,
-            tint = if (active) palette.accent else palette.textSecondary,
+            tint = fg,
             modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.width(12.dp))
         Text(
             text = tab.label,
-            color = if (active) palette.accent else palette.textSecondary,
+            color = fg,
             fontSize = 14.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
         )
@@ -796,7 +813,7 @@ private fun YanBottomDock(
             .fillMaxWidth()
             .shadow(if (palette.isDark) 12.dp else 8.dp, shape, clip = false)
             .clip(shape)
-            .background(palette.chrome.copy(alpha = 0.96f))
+            .background(palette.chrome)
             .border(1.dp, palette.border.copy(alpha = 0.72f), shape)
             .padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -852,7 +869,7 @@ private fun YanMiniPlayerBar(
             .fillMaxWidth()
             .shadow(if (palette.isDark) 14.dp else 10.dp, shape, clip = false)
             .clip(shape)
-            .background(palette.chrome.copy(alpha = 0.97f))
+            .background(palette.chrome)
             .border(1.dp, palette.border.copy(alpha = 0.78f), shape)
             .clickable(onClick = onOpen),
     ) {
@@ -1015,7 +1032,7 @@ internal fun YanPillButton(
                 color = if (filled) Color.Transparent else palette.border,
                 shape = shape,
             )
-            .clickable(onClick = onClick)
+            .yanClickable(pressedScale = YanMotion.PRESS_SCALE_BUTTON, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1062,24 +1079,34 @@ internal fun YanSegmentedTabs(
     ) {
         labels.forEachIndexed { index, label ->
             val selected = index == selectedIndex
+            val reduce = LocalReduceMotion.current
+            val spec = tween<Color>(if (reduce) 0 else YanMotion.THEME_MS, easing = YanMotion.Easing)
+            val bg by animateColorAsState(
+                targetValue = when {
+                    selected && palette.isDark -> palette.elevated
+                    selected -> Color.White
+                    else -> Color.Transparent
+                },
+                animationSpec = spec,
+                label = "segBg",
+            )
+            val fg by animateColorAsState(
+                targetValue = if (selected) palette.accent else palette.textSecondary,
+                animationSpec = spec,
+                label = "segFg",
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .clip(itemShape)
-                    .background(
-                        when {
-                            selected && palette.isDark -> palette.elevated
-                            selected -> androidx.compose.ui.graphics.Color.White
-                            else -> androidx.compose.ui.graphics.Color.Transparent
-                        },
-                    )
-                    .clickable { onSelect(index) }
+                    .background(bg)
+                    .yanClickable(pressedScale = YanMotion.PRESS_SCALE_BUTTON) { onSelect(index) }
                     .padding(vertical = 9.dp, horizontal = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
-                    color = if (selected) palette.accent else palette.textSecondary,
+                    color = fg,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
@@ -1099,16 +1126,24 @@ internal fun YanChip(
 ) {
     val palette = YanTheme.palette
     val shape = RoundedCornerShape(999.dp)
+    val reduce = LocalReduceMotion.current
+    val spec = tween<Color>(if (reduce) 0 else YanMotion.THEME_MS, easing = YanMotion.Easing)
+    val bg by animateColorAsState(
+        if (selected) palette.accent else palette.card.copy(alpha = 0.76f), spec, label = "chipBg",
+    )
+    val fg by animateColorAsState(
+        if (selected) Color.White else palette.textSecondary, spec, label = "chipFg",
+    )
     Text(
         text = text,
-        color = if (selected) Color.White else palette.textSecondary,
+        color = fg,
         fontSize = 12.5.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         modifier = modifier
             .clip(shape)
-            .background(if (selected) palette.accent else palette.card.copy(alpha = 0.76f))
+            .background(bg)
             .border(1.dp, if (selected) Color.Transparent else palette.border.copy(alpha = 0.9f), shape)
-            .clickable(onClick = onClick)
+            .yanClickable(pressedScale = YanMotion.PRESS_SCALE_BUTTON, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
 }
@@ -1156,12 +1191,18 @@ internal fun YanSongRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = YanTheme.palette
+    val reduce = LocalReduceMotion.current
+    val rowBg by animateColorAsState(
+        if (current) palette.accentSoft else Color.Transparent,
+        tween(if (reduce) 0 else YanMotion.THEME_MS, easing = YanMotion.Easing),
+        label = "songRowBg",
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (current) palette.accentSoft else Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(rowBg)
+            .yanClickable(pressedScale = 0.985f, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1246,16 +1287,18 @@ internal fun YanSongCard(
     onMore: (() -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enterIndex: Int = 0,
 ) {
     val palette = YanTheme.palette
     val shape = RoundedCornerShape(16.dp)
     Column(
         modifier = modifier
+            .yanEnter(enterIndex)
             .shadow(if (palette.isDark) 10.dp else 6.dp, shape, clip = false)
             .clip(shape)
-            .background(palette.card.copy(alpha = if (palette.isDark) 0.92f else 0.96f))
+            .background(palette.card)
             .border(1.dp, palette.border.copy(alpha = 0.62f), shape)
-            .clickable(onClick = onClick)
+            .yanClickable(pressedScale = YanMotion.PRESS_SCALE_CARD, onClick = onClick)
             .padding(10.dp),
     ) {
         Box {
@@ -1355,6 +1398,7 @@ internal fun YanSongGrid(
                         onMore = onMore?.let { more -> { more(track) } },
                         onClick = { onPlay(index) },
                         modifier = Modifier.weight(1f),
+                        enterIndex = index,
                     )
                 }
                 repeat(columns - rowTracks.size) { Spacer(Modifier.weight(1f)) }

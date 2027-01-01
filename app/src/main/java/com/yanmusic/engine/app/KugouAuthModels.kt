@@ -28,6 +28,20 @@ data class KugouProfile(
     val nickname: String,
     val avatarUrl: String,
     val vipType: Int,
+    /** 桌面 Profile.vue 的统计与账号档案字段，均来自同一 `/v3/get_my_info` 响应。 */
+    val level: Int = 0,
+    val follows: Int = 0,
+    val fans: Int = 0,
+    val visitors: Int = 0,
+    /** 1 男 / 0 女 / 其他 保密（桌面同语义）。 */
+    val gender: Int = -1,
+    /** 注册时间（秒），用于“乐龄”。 */
+    val rtime: Long = 0L,
+    /** 累计听歌时长（分钟）。 */
+    val listenMinutes: Long = 0L,
+    val province: String = "",
+    val city: String = "",
+    val signature: String = "",
 )
 
 enum class SongUrlFailure {

@@ -334,9 +334,9 @@ private fun YanPlaylistCard(
             .width(width)
             .shadow(if (palette.isDark) 10.dp else 6.dp, shape, clip = false)
             .clip(shape)
-            .background(palette.card.copy(alpha = 0.94f))
+            .background(palette.card)
             .border(1.dp, palette.border.copy(alpha = 0.64f), shape)
-            .clickable(onClick = onClick)
+            .yanClickable(pressedScale = YanMotion.PRESS_SCALE_CARD, onClick = onClick)
             .padding(10.dp),
     ) {
         Box {
@@ -531,15 +531,7 @@ private fun PlaylistHeroCard(playlist: PublicPlaylist) {
             .fillMaxWidth()
             .shadow(if (palette.isDark) 12.dp else 6.dp, shape, clip = false)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        palette.accent.copy(alpha = 0.24f),
-                        palette.card.copy(alpha = 0.94f),
-                        palette.secondary.copy(alpha = 0.14f),
-                    ),
-                ),
-            )
+            .background(yanTintedCardBrush(palette))
             .border(1.dp, palette.border.copy(alpha = 0.72f), shape)
             .padding(14.dp),
     ) {
@@ -630,9 +622,9 @@ private fun YanFeatureCard(
         modifier = modifier
             .shadow(if (palette.isDark) 10.dp else 5.dp, shape, clip = false)
             .clip(shape)
-            .background(palette.card.copy(alpha = 0.93f))
+            .background(palette.card)
             .border(1.dp, palette.border.copy(alpha = 0.68f), shape)
-            .clickable(onClick = onClick)
+            .yanClickable(pressedScale = YanMotion.PRESS_SCALE_CARD, onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -902,7 +894,7 @@ private fun SearchBar(
             .fillMaxWidth()
             .shadow(if (palette.isDark) 8.dp else 4.dp, shape, clip = false)
             .clip(shape)
-            .background(palette.card.copy(alpha = 0.95f))
+            .background(palette.card)
             .border(1.dp, palette.border.copy(alpha = 0.85f), shape)
             .padding(start = 13.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1129,6 +1121,55 @@ fun MeScreen(
                     onUpgrade = onUpgradeVip,
                     onRetry = onRefreshProfile,
                 )
+            }
+            item(key = "profileArchive") {
+                val profile = authState.profile
+                val archiveShape = RoundedCornerShape(18.dp)
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "账号档案",
+                            color = palette.textPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .clip(archiveShape)
+                            .background(palette.elevated)
+                            .border(1.dp, palette.border.copy(alpha = 0.72f), archiveShape)
+                            .padding(vertical = 2.dp),
+                    ) {
+                        ArchiveRow("用户 ID", (profile?.userId ?: session.userId).toString())
+                        ArchiveRow(
+                            "性别",
+                            when (profile?.gender) {
+                                1 -> "男"
+                                0 -> "女"
+                                else -> "保密"
+                            },
+                        )
+                        ArchiveRow("乐龄", formatListenAge(profile?.rtime ?: 0L))
+                        ArchiveRow("累计听歌", formatListenMinutes(profile?.listenMinutes ?: 0L))
+                        ArchiveRow(
+                            "所在地区",
+                            listOf(profile?.province.orEmpty(), profile?.city.orEmpty())
+                                .filter { it.isNotBlank() }
+                                .joinToString(" - ")
+                                .ifBlank { "-" },
+                        )
+                    }
+                }
             }
         }
         item(key = "libraryTitle") {
@@ -1499,7 +1540,7 @@ private fun VipBenefitCard(
             .clip(shape)
             .background(if (active) accent.copy(alpha = 0.10f) else palette.track)
             .border(1.dp, if (active) accent.copy(alpha = 0.20f) else Color.Transparent, shape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .yanClickable(pressedScale = YanMotion.PRESS_SCALE_CARD, enabled = enabled, onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1581,15 +1622,7 @@ private fun ProfileHeroCard(
             .fillMaxWidth()
             .shadow(if (palette.isDark) 12.dp else 6.dp, shape, clip = false)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        palette.accent.copy(alpha = 0.24f),
-                        palette.card.copy(alpha = 0.94f),
-                        palette.secondary.copy(alpha = 0.16f),
-                    ),
-                ),
-            )
+            .background(yanTintedCardBrush(palette))
             .border(1.dp, palette.border.copy(alpha = 0.72f), shape)
             .padding(18.dp),
     ) {
@@ -1666,6 +1699,22 @@ private fun ProfileHeroCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 4.dp),
                     )
+                }
+            }
+            if (session != null) {
+                // 桌面 Profile.vue 的统计行：Lv.等级 / 关注 / 粉丝 / 访客，数据来自 /v3/get_my_info。
+                val profile = authState.profile
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ProfileStat(value = "Lv.${profile?.level ?: 0}", label = "等级", modifier = Modifier.weight(1f))
+                    ProfileStatDivider()
+                    ProfileStat(value = "${profile?.follows ?: 0}", label = "关注", modifier = Modifier.weight(1f))
+                    ProfileStatDivider()
+                    ProfileStat(value = "${profile?.fans ?: 0}", label = "粉丝", modifier = Modifier.weight(1f))
+                    ProfileStatDivider()
+                    ProfileStat(value = "${profile?.visitors ?: 0}", label = "访客", modifier = Modifier.weight(1f))
                 }
             }
             if (authState.profileError != null || authState.profileLoading) {
@@ -1750,7 +1799,7 @@ private fun MeActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.yanClickable(pressedScale = 0.985f, onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1794,6 +1843,66 @@ private fun MeActionRow(
             )
         }
     }
+}
+
+
+@Composable
+private fun ProfileStat(value: String, label: String, modifier: Modifier = Modifier) {
+    val palette = YanTheme.palette
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(text = value, color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text = label,
+            color = palette.textTertiary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.6.sp,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun ProfileStatDivider() {
+    val palette = YanTheme.palette
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(16.dp)
+            .background(palette.border.copy(alpha = 0.72f)),
+    )
+}
+
+@Composable
+private fun ArchiveRow(label: String, value: String) {
+    val palette = YanTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(text = label, color = palette.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(text = value, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** 桌面 `formatLeLing`：按注册秒数换算 年 / 月 / 天。 */
+internal fun formatListenAge(rtimeSeconds: Long): String {
+    if (rtimeSeconds <= 0L) return "未知"
+    val days = (System.currentTimeMillis() / 1000L - rtimeSeconds).coerceAtLeast(0L) / 86400L
+    return when {
+        days > 365 -> "${days / 365} 年"
+        days > 30 -> "${days / 30} 个月"
+        else -> "$days 天"
+    }
+}
+
+/** 桌面 `formatDuration`：累计听歌分钟 → 小时/分钟。 */
+internal fun formatListenMinutes(minutes: Long): String {
+    if (minutes <= 0L) return "0 小时"
+    return if (minutes > 60L) "${minutes / 60} 小时 ${minutes % 60} 分钟" else "$minutes 分钟"
 }
 
 @Composable

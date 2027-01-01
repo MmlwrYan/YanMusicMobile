@@ -2,6 +2,32 @@
 
 本项目从 `v0.1.0` 起按语义化版本记录。v0.x 是预发布阶段，minor 版本可以调整内部结构；patch 版本不破坏已保存的本机数据。
 
+## [0.8.0-alpha.4] - 2027-01-01
+
+v0.8 第四个预览版：修复账号卡片“色差矩形”观感问题，建立与桌面端对齐的动效体系并铺开到主要交互组件，个人中心补齐统计行与账号档案卡。
+
+GitHub Release：[v0.8.0-alpha.4](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.4)（prerelease；APK 资产 digest `sha256:dd4f4aa5b89781a839b13cddfd4c77108d75bd7835a464edd6f3d6053da98814`）
+
+### 修复
+
+- **账号卡片“矩形色差”**：带阴影的卡片原先使用半透明背景（`card.copy(alpha = 0.92~0.97)` 或带 alpha 的渐变），阴影从半透明背景透出，在卡片边缘形成一圈更深的色带，看起来像卡片里套了一个颜色不同的矩形。现统一改为不透明背景：普通卡片直接用 `palette.card`，账号卡与歌单头图卡改用不透明混合渐变 `yanTintedCardBrush`（主色/次色与卡片底色混合，保留桌面粉色氛围）。
+- 同步修正同类半透明+阴影的组件：YanSongCard、YanFeatureCard、搜索框、侧栏/导航条、发现页歌单卡、我的乐库卡等。
+
+### 新增
+
+- **动效体系 `YanMotion`**（对齐桌面 `style.css`）：页面切换 450ms `ease-out` + 上移 6dp 淡入（`AnimatedContent` 取代 `Crossfade`）；主题/选中态换色 300ms（侧栏导航、分段页签、胶囊、歌曲行当前态）；按压回弹（按钮 0.92、卡片 0.97、列表行 0.985）；列表/卡片错峰入场 `yanEnter`（35ms 步进，最多 8 项）；封面加载交叉淡入 220ms。全部在系统“减少动画”开启时归零。
+- **个人中心统计与账号档案**：`KugouProfile` 扩展解析 `/v3/get_my_info` 的 `p_grade/follows/fans/hvisitors/gender/rtime/duration/province/city/descri`；账号卡片新增 `Lv.等级 / 关注 / 粉丝 / 访客` 统计行；新增“账号档案”卡（用户 ID / 性别 / 乐龄 / 累计听歌 / 所在地区），格式与桌面 `Profile.vue` 一致。
+
+### 验证
+
+- 单元测试 188 例通过（新增 `ProfileArchiveFormatTest` 3 例），0 失败；`lintVitalRelease`、`assembleRelease` 通过。
+- WSA 覆盖安装 alpha.4：版本 `0.8.0-alpha.4`/11；账号卡片不再出现色差矩形，统计行显示 `Lv.4 / 关注 3 / 粉丝 3 / 访客 21`，账号档案显示用户 ID `2152672181`（截图为 `docs/screenshots/v0.8-ui-profile-alpha4.png`；该次截图时 WSA 外网不可用，头像/封面为占位底色）。
+- 产物：`artifacts/YanMusicMobile-v0.8.0-alpha.4.apk`（12,779,022 字节，SHA-256 `dd4f4aa5b89781a839b13cddfd4c77108d75bd7835a464edd6f3d6053da98814`）；签名证书不变，`zipalign -c -P 16 4` 通过。
+
+### 已知限制
+
+- 正式版前置仍未全部完成：搜索分类页签（歌单/专辑/歌手/歌词/MV）、登录后首页“推荐歌单”、独立设置页与侧栏账号/齿轮入口、侧栏歌单区；微信授权真机验证（待 AppID/AppSecret/中转部署/实体手机）、短信与密码真实上游、v0.7.0 退出门余项、实体机/竖屏验证。详见 [v0.8.0-alpha.4 验证记录](docs/VERIFICATION-v0.8.0-alpha.4.md)。
+
 ## [0.8.0-alpha.3] - 2027-01-01
 
 v0.8 第三个预览版：开始 **UI 逐页对照桌面端** 的第一轮，修复两处明确偏差并形成对照记录。**对照尚未整体通过**，剩余差异见对照记录。
