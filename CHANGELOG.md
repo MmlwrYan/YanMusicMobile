@@ -6,7 +6,7 @@
 
 v0.8 第七个预览版：补齐侧栏歌单写操作（新建歌单、删除歌单、歌曲“添加到歌单”、歌单内“从歌单删除”）与搜索补全（历史搜索本地持久化、热门搜索分类与词条、输入联想 300ms 防抖），并修复清空搜索框后仍停留在上一次结果的问题。
 
-GitHub Release：[v0.8.0-alpha.7](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.7)（prerelease；APK 资产 digest `sha256:70ff13582e1f1cc18d8eef27e4907a969136067d75d9a6397255546f196a4088`）
+GitHub Release：[v0.8.0-alpha.7](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.7)（Release ID `506600621`，prerelease；APK 资产 digest `sha256:70ff13582e1f1cc18d8eef27e4907a969136067d75d9a6397255546f196a4088`）
 
 ### 新增
 
