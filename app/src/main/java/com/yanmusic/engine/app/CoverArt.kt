@@ -2,10 +2,10 @@ package com.yanmusic.engine.app
 
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -20,6 +20,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -268,28 +272,34 @@ fun CoverArt(
         contentAlignment = Alignment.Center,
     ) {
         val reduce = LocalReduceMotion.current
-        // 封面加载完成时交叉淡入（桌面端封面过渡同语义），减少动画时直接切换。
-        Crossfade(
-            targetState = bitmap,
-            modifier = Modifier.matchParentSize(),
+        val image = bitmap
+        if (image == null && showPlaceholderIcon) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.fillMaxSize(0.42f),
+            )
+        }
+        // 封面加载完成后淡入（桌面端封面过渡同语义），减少动画时直接显示。
+        var shown by remember(url) { mutableStateOf(false) }
+        LaunchedEffect(image) {
+            if (image != null) shown = true
+        }
+        val alpha by animateFloatAsState(
+            targetValue = if (shown && image != null) 1f else 0f,
             animationSpec = tween(if (reduce) 0 else 220, easing = YanMotion.Easing),
-            label = "coverCrossfade",
-        ) { image ->
-            if (image != null) {
-                Image(
-                    bitmap = image,
-                    contentDescription = "《${title}》封面",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                )
-            } else if (showPlaceholderIcon) {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.90f),
-                    modifier = Modifier.fillMaxSize(0.42f),
-                )
-            }
+            label = "coverAlpha",
+        )
+        if (image != null) {
+            Image(
+                bitmap = image,
+                contentDescription = "《${title}》封面",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { this.alpha = alpha },
+            )
         }
     }
 }

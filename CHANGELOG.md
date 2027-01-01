@@ -6,7 +6,7 @@
 
 v0.8 第四个预览版：修复账号卡片“色差矩形”观感问题，建立与桌面端对齐的动效体系并铺开到主要交互组件，个人中心补齐统计行与账号档案卡。
 
-GitHub Release：[v0.8.0-alpha.4](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.4)（prerelease；APK 资产 digest `sha256:dd4f4aa5b89781a839b13cddfd4c77108d75bd7835a464edd6f3d6053da98814`）
+GitHub Release：[v0.8.0-alpha.4](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.4)（Release ID `506301987`，prerelease；APK 资产 digest `sha256:1f8597cb65328956dbab7653863938529f0fc1c4b03b61190f999421c94624ca`）
 
 ### 修复
 
@@ -22,7 +22,7 @@ GitHub Release：[v0.8.0-alpha.4](https://github.com/MmlwrYan/YanMusicMobile/rel
 
 - 单元测试 188 例通过（新增 `ProfileArchiveFormatTest` 3 例），0 失败；`lintVitalRelease`、`assembleRelease` 通过。
 - WSA 覆盖安装 alpha.4：版本 `0.8.0-alpha.4`/11；账号卡片不再出现色差矩形，统计行显示 `Lv.4 / 关注 3 / 粉丝 3 / 访客 21`，账号档案显示用户 ID `2152672181`（截图为 `docs/screenshots/v0.8-ui-profile-alpha4.png`；该次截图时 WSA 外网不可用，头像/封面为占位底色）。
-- 产物：`artifacts/YanMusicMobile-v0.8.0-alpha.4.apk`（12,779,022 字节，SHA-256 `dd4f4aa5b89781a839b13cddfd4c77108d75bd7835a464edd6f3d6053da98814`）；签名证书不变，`zipalign -c -P 16 4` 通过。
+- 产物：`artifacts/YanMusicMobile-v0.8.0-alpha.4.apk`（12,779,022 字节，SHA-256 `1f8597cb65328956dbab7653863938529f0fc1c4b03b61190f999421c94624ca`）；签名证书不变，`zipalign -c -P 16 4` 通过。
 
 ### 已知限制
 

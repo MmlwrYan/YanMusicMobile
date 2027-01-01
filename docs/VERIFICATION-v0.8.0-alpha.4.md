@@ -4,7 +4,7 @@
 > 对齐的动效体系、个人中心补齐统计行与账号档案卡。
 > **正式版前置任务尚未全部完成**，未完成/受阻项见第 4 节。
 >
-> GitHub Release：[v0.8.0-alpha.4](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.4)（prerelease；APK 资产 digest `sha256:dd4f4aa5b89781a839b13cddfd4c77108d75bd7835a464edd6f3d6053da98814`）
+> GitHub Release：[v0.8.0-alpha.4](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.4)（Release ID `506301987`，prerelease；APK 资产 digest `sha256:1f8597cb65328956dbab7653863938529f0fc1c4b03b61190f999421c94624ca`）
 
 ## 1. 本轮变更
 
@@ -51,15 +51,14 @@
 | 版本 | `0.8.0-alpha.4` / `versionCode = 11` |
 | 签名 | 证书 SHA-256 `c4f751fe…1d3a`（不变） |
 | 16KB 对齐 | `zipalign -c -P 16 4` 通过 |
-| APK | `artifacts/YanMusicMobile-v0.8.0-alpha.4.apk`，12,779,022 字节，SHA-256 `dd4f4aa5b89781a839b13cddfd4c77108d75bd7835a464edd6f3d6053da98814` |
+| APK | `artifacts/YanMusicMobile-v0.8.0-alpha.4.apk`，12,779,022 字节，SHA-256 `1f8597cb65328956dbab7653863938529f0fc1c4b03b61190f999421c94624ca` |
 
 ## 3. WSA 验证
 
 - 覆盖安装 alpha.4（保留登录态与队列），版本显示 `0.8.0-alpha.4`。
 - “我的”页：账号卡片不再出现色差矩形，背景为均匀的白色微渐变；统计行显示
   `Lv.4 / 关注 3 / 粉丝 3 / 访客 21`；“账号档案”显示用户 ID `2152672181`。
-- 截图：`docs/screenshots/v0.8-ui-profile-alpha4.png`。说明：截图时 WSA 外网不可用
-  （`ping 114.114.114.114` 100% 丢包），头像与底部封面显示占位底色；不影响卡片/统计/档案验证。
+- 截图：`docs/screenshots/v0.8-ui-profile-alpha4.png`（头像与底部封面正常加载，卡片为均匀白色微渐变）。
 - 动效为代码层实现与编译验证；WSA 截图为静态画面，未录制动画，**未做逐项目视动效验收**。
 
 ## 4. 未完成 / 受阻（正式版前置）
