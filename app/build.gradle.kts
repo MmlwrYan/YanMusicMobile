@@ -18,6 +18,25 @@ val releaseStorePassword = providers.environmentVariable("YAN_RELEASE_STORE_PASS
 val releaseKeyAlias = providers.environmentVariable("YAN_RELEASE_KEY_ALIAS").orNull
 val releaseKeyPassword = providers.environmentVariable("YAN_RELEASE_KEY_PASSWORD").orNull
 
+// 微信开放平台“移动应用”登录配置（不写入仓库）：
+//   WECHAT_APP_ID    移动应用 AppID（公开标识，注入 BuildConfig 与 WXEntryActivity 回调 scheme）
+//   WECHAT_RELAY_URL 中转服务基址（HTTPS，例如 https://relay.example.com），负责 code→openid；
+//                    AppSecret 只存在中转服务，不进入 APK。
+// 可用环境变量或 `-PWECHAT_APP_ID=... -PWECHAT_RELAY_URL=...` 注入；未配置时登录页显示明确的未配置提示。
+val weChatAppId: String = (
+    providers.environmentVariable("WECHAT_APP_ID").orNull
+        ?: providers.gradleProperty("WECHAT_APP_ID").orNull
+    )?.trim().orEmpty()
+val weChatRelayUrl: String = (
+    providers.environmentVariable("WECHAT_RELAY_URL").orNull
+        ?: providers.gradleProperty("WECHAT_RELAY_URL").orNull
+    )?.trim().orEmpty()
+val weChatScheme = when {
+    weChatAppId.isBlank() -> "wx"
+    weChatAppId.startsWith("wx", ignoreCase = true) -> weChatAppId
+    else -> "wx$weChatAppId"
+}
+
 android {
     namespace = "com.yanmusic.engine.demo"
     compileSdk = 35
@@ -38,9 +57,12 @@ android {
         applicationId = "com.yanmusic.mobile"
         minSdk = 26          // AAudio 需要 26+；libmpv 的 AAudio 输出也要求 26+
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.8.0-alpha.1"
+        versionCode = 9
+        versionName = "0.8.0-alpha.2"
 
+        buildConfigField("String", "WECHAT_APP_ID", "\"$weChatAppId\"")
+        buildConfigField("String", "WECHAT_RELAY_URL", "\"$weChatRelayUrl\"")
+        manifestPlaceholders["wechatScheme"] = weChatScheme
     }
 
     signingConfigs {
@@ -124,6 +146,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // 微信开放平台 OpenSDK：仅用于“拉起微信 App 授权登录”（SendAuth），不使用分享/支付。
+    implementation("com.tencent.mm.opensdk:wechat-sdk-android:6.8.44")
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")

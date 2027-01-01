@@ -420,12 +420,16 @@ YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫
    旧二维码弹窗已移除。微信在决定前不显示为可用入口。手机验证码/账号密码/token 登录
    返回 `ssa-code` 时复用受限 `KugouVerificationDialog`；取消会清空待重放动作，用户
    完成后只重放一次原登录动作，再次要求同一验证则进入终态，不循环弹页或重放。
-4. **微信登录暂缓直接移植。** 桌面 `login_wx_create.js`/`login_openplat.js` 在服务端使用
-   WeChat Open Platform 的 appid/secret 去换 access_token、ticket/二维码，再换 code 调
-   `/v6/login_by_openplat`。Android 无服务端时，直接实现需要把第三方 secret 放进 APK，或
-   引入最小后端/中转。**不擅自复制第三方 secret，也不降低为假微信入口**；需要用户确认采用
-   “同源打包（接受 secret 进 APK）”“提供后端/中转”还是“明确不做微信登录”。在决定和
-   真实验证前，微信登录在 v0.8 门槛中记为未完成，不显示可用入口。
+4. **微信登录：移动应用 OpenSDK 直接打开微信 + 最小中转（2027-01-01 更新）。** 用户确认采用
+   “移动应用凭据 + 中转服务”，且要求**直接打开微信 App 授权而不是扫码**，凭据稍后提供、由用户
+   在实体安卓手机验证。Android 端用 `wechat-sdk-android:6.8.44` 的 `SendAuth` 拉起微信
+   （`WXEntryActivity` 回调 code/state），App 只把 code 发给中转服务 `POST /wechat/exchange`
+   换 `openid/access_token`，再按桌面 `login_openplat.js` 的 lite 语义调酷狗
+   `/v6/login_by_openplat`（AES-CBC-hex `params`、RSA `pk`、`t1/t2/t3`、`openid`、`partnerid=36`、
+   `force_login=1`）。**AppSecret 只存在中转服务，不进入 APK/仓库**；AppID 与中转地址通过
+   构建环境变量 `WECHAT_APP_ID`/`WECHAT_RELAY_URL` 注入，未配置时登录页明确显示“未配置微信登录”，
+   不伪造入口。中转参考实现见 `tools/wechat-relay/`。用户提供凭据并部署中转前，微信授权/登录
+   记为未验证，不计作 v0.8 门槛通过。
 5. **测试分两层。** 纯协议层用桌面 CryptoJS/node-forge 的固定向量做单测（全是假手机号/
    假 token）；真实环境验证需要真实手机号验证码、账号密码、微信扫码和有效 token。没有
    凭据时不得用模拟响应冒充真实登录成功。二维码/验证码/密码/token 的取消、过期、限流、
@@ -452,6 +456,14 @@ YanMusic 桌面 2.0.1 的 `Login.vue` 实际暴露四种登录方式：酷狗扫
   用户提供可用方式或有效凭据。
 - WSA 窗口本轮被外部最小化，v0.7 的长播/长离线等真机验证继续被阻塞；v0.8 的未发布书面
   实现不改变 v0.7 仍未通过退出门的状态。
+- **2027-01-01 更新**：微信直接打开微信登录、中转参考实现与 openplat 协议已落地（185 例单测
+  通过）；用真实账号鉴权头完成 token 登录、VIP/收藏/私人 FM/云盘/一起听/已购/登录态播放的
+  WSA 上游验证（详见 [v0.8.0-alpha.2 验证记录](VERIFICATION-v0.8.0-alpha.2.md)）。同轮修复：
+  `login.user.kugou.com` 证书不匹配两级子域导致 token/短信登录 TLS 失败（改走 gateway +
+  x-router，避免明文 HTTP）；“我的”页账号卡片误用旧 `vip_type` 显示“未开通会员”（改以 VIP
+  详情 `busi_vip` 的 tvip/svip 为准并显示桌面同款“畅听/概念”徽标）；已购音乐请求体缺
+  `appid`（数值）/`clientver` 导致上游报错。**微信授权/中转/openplat 真实登录仍待凭据与实体
+  手机验证**；短信/密码登录无真实凭据未验证。
 
 ## ADR-007：每日权益（畅听/概念 VIP）的服务器日期与独立领取（2026-12-31，实施中）
 

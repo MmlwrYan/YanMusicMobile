@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
@@ -83,9 +84,10 @@ import androidx.compose.material3.HorizontalDivider
  * 渐变背景、左上返回圆钮、首次使用提示胶囊、420dp 高圆角卡片，
  * 卡片正文 + 底部“其他登录方式”圆形图标切换。
  *
- * 当前已接入酷狗扫码、手机验证码、账号密码和手动 token 登录。
- * 微信登录依赖桌面服务端的 WeChat Open Platform 配置，后端方案确定前不显示可用入口，
- * 以免出现假二维码或假登录状态。
+ * 当前已接入酷狗扫码、手机验证码、账号密码、手动 token 和微信登录。
+ * 微信登录沿用桌面端微信页签的视觉语言（绿色 #07C160、白卡片圆角图标、状态字与底部按钮），
+ * 交互改为通过微信 OpenSDK 直接拉起微信 App 授权（不扫码）；未配置凭据或未安装微信时
+ * 显示明确提示，不伪造二维码或登录状态。
  */
 @Composable
 internal fun YanLoginScreen(
@@ -98,10 +100,16 @@ internal fun YanLoginScreen(
     BackHandler { onDismiss() }
 
     LaunchedEffect(method) {
-        if (method == LoginMethod.KUGOU_QR) {
-            if (authState.qr.phase == QrLoginPhase.IDLE) auth.startQrLogin()
-        } else {
-            auth.cancelQrLogin()
+        when (method) {
+            LoginMethod.KUGOU_QR -> {
+                auth.cancelWeChatLogin()
+                if (authState.qr.phase == QrLoginPhase.IDLE) auth.startQrLogin()
+            }
+            LoginMethod.WECHAT -> auth.cancelQrLogin()
+            else -> {
+                auth.cancelQrLogin()
+                auth.cancelWeChatLogin()
+            }
         }
     }
 
@@ -256,7 +264,7 @@ private fun LoginCard(
                 LoginMethod.SMS -> SmsLoginContent(auth, authState.loginForm)
                 LoginMethod.PASSWORD -> PasswordLoginContent(auth, authState.loginForm)
                 LoginMethod.TOKEN -> TokenLoginContent(auth, authState.loginForm)
-                LoginMethod.WECHAT -> WeChatLoginPendingContent()
+                LoginMethod.WECHAT -> WeChatLoginContent(auth, authState.weChat, authState.loginForm)
             }
         }
         OtherLoginMethods(current = method, onSelect = onSelectMethod)
@@ -270,6 +278,7 @@ private fun OtherLoginMethods(current: LoginMethod, onSelect: (LoginMethod) -> U
         LoginMethod.KUGOU_QR to "扫码登录",
         LoginMethod.SMS to "验证码登录",
         LoginMethod.PASSWORD to "账号登录",
+        LoginMethod.WECHAT to "微信登录",
         LoginMethod.TOKEN to "Token 登录",
     )
     Column(
@@ -316,7 +325,7 @@ private fun OtherLoginMethodIcon(
         LoginMethod.SMS -> Icons.Rounded.Smartphone
         LoginMethod.PASSWORD -> Icons.Rounded.Person
         LoginMethod.TOKEN -> Icons.Rounded.Key
-        LoginMethod.WECHAT -> Icons.Rounded.Person
+        LoginMethod.WECHAT -> Icons.Rounded.ChatBubble
     }
     val tint = if (method == LoginMethod.WECHAT) {
         Color(0xFF07C160).copy(alpha = 0.6f)
@@ -690,29 +699,147 @@ private fun TokenLoginContent(auth: AuthManager, form: LoginFormUiState) {
 }
 
 @Composable
-private fun WeChatLoginPendingContent() {
+private fun WeChatLoginContent(auth: AuthManager, state: WeChatLoginUiState, form: LoginFormUiState) {
     val palette = YanTheme.palette
+    val weChatGreen = Color(0xFF07C160)
+    val notConfigured = !auth.weChatConfigured || state.phase == WeChatLoginPhase.NOT_CONFIGURED
+    val formIsWeChat = form.method == LoginMethod.WECHAT
+    val exchanging = formIsWeChat && form.loading
+    val phase = when {
+        exchanging -> WeChatLoginPhase.EXCHANGING
+        formIsWeChat && form.error != null -> WeChatLoginPhase.ERROR
+        formIsWeChat && form.message == "登录成功" -> WeChatLoginPhase.SUCCESS
+        else -> state.phase
+    }
+    val message = if (formIsWeChat && form.error != null) form.error.orEmpty() else state.message
+    val waiting = phase == WeChatLoginPhase.WAITING
+    val busy = waiting || exchanging
+    val statusLabel = if (notConfigured) {
+        "未配置微信登录"
+    } else {
+        when (phase) {
+            WeChatLoginPhase.IDLE, WeChatLoginPhase.WAITING -> "等待微信确认"
+            WeChatLoginPhase.EXCHANGING -> "正在验证授权"
+            WeChatLoginPhase.SUCCESS -> "登录成功"
+            WeChatLoginPhase.CANCELLED -> "已取消微信登录"
+            WeChatLoginPhase.ERROR -> "微信登录未完成"
+            WeChatLoginPhase.NOT_CONFIGURED -> "未配置微信登录"
+            WeChatLoginPhase.NOT_INSTALLED -> "未安装微信客户端"
+        }
+    }
+    val cardHint = when {
+        notConfigured -> "此安装包未配置微信登录"
+        phase == WeChatLoginPhase.NOT_INSTALLED -> "未检测到微信客户端"
+        phase == WeChatLoginPhase.WAITING -> "请在微信内确认"
+        phase == WeChatLoginPhase.EXCHANGING -> "正在验证授权"
+        phase == WeChatLoginPhase.CANCELLED -> "已取消微信登录"
+        phase == WeChatLoginPhase.ERROR -> "微信登录未完成"
+        phase == WeChatLoginPhase.SUCCESS -> "登录成功"
+        else -> "点击下方按钮打开微信"
+    }
+    val buttonText = when {
+        exchanging -> "正在登录…"
+        waiting -> "等待微信确认…"
+        phase == WeChatLoginPhase.NOT_INSTALLED -> "重新检测"
+        phase == WeChatLoginPhase.IDLE -> "打开微信登录"
+        else -> "重新打开微信"
+    }
+    val showError = !notConfigured && phase in setOf(WeChatLoginPhase.ERROR, WeChatLoginPhase.NOT_INSTALLED)
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        LoginHeader("微信登录", "请使用微信扫描二维码")
-        Spacer(Modifier.height(24.dp))
+        LoginHeader("微信登录", "打开微信，在微信内确认登录")
+        Spacer(Modifier.height(16.dp))
         Box(
             modifier = Modifier
                 .size(192.dp)
+                .shadow(12.dp, RoundedCornerShape(28.dp), clip = false)
                 .clip(RoundedCornerShape(28.dp))
-                .background(palette.track)
-                .border(1.dp, palette.border, RoundedCornerShape(28.dp)),
+                .background(Color.White)
+                .border(1.dp, Color.Black.copy(alpha = 0.04f), RoundedCornerShape(28.dp)),
             contentAlignment = Alignment.Center,
         ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(weChatGreen),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 3.dp,
+                            color = Color.White,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.ChatBubble,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = cardHint,
+                    color = Color(0xFF4D4D55),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(modifier = Modifier.fillMaxWidth().height(36.dp)) {
             Text(
-                text = "微信登录尚未启用\n依赖桌面服务端的微信开放平台配置，待确认接入方式。",
-                color = palette.textSecondary,
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp,
+                text = statusLabel,
+                color = if (waiting) weChatGreen else palette.textPrimary.copy(alpha = 0.40f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 3.sp,
+                modifier = Modifier.align(Alignment.Center),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = !notConfigured && !exchanging) { auth.startWeChatLogin() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "重新打开微信",
+                    tint = palette.textPrimary.copy(alpha = if (notConfigured || exchanging) 0.20f else 0.40f),
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        if (notConfigured) {
+            Text(
+                text = "当前安装包未配置微信登录，请使用其他方式登录。",
+                color = palette.textTertiary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+        } else {
+            LoginFeedback(error = if (showError) message else null)
+            Spacer(Modifier.height(4.dp))
+            LoginPrimaryButton(
+                text = buttonText,
+                loading = busy,
+                enabled = !busy,
+                containerColor = weChatGreen,
+                onClick = { auth.startWeChatLogin() },
             )
         }
     }
@@ -804,8 +931,8 @@ private fun LoginPrimaryButton(
     loading: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    containerColor: Color = YanTheme.palette.accent,
 ) {
-    val palette = YanTheme.palette
     val shape = RoundedCornerShape(16.dp)
     val active = enabled && !loading
     Box(
@@ -813,7 +940,7 @@ private fun LoginPrimaryButton(
             .fillMaxWidth()
             .height(56.dp)
             .clip(shape)
-            .background(palette.accent.copy(alpha = if (active) 1f else 0.60f))
+            .background(containerColor.copy(alpha = if (active) 1f else 0.60f))
             .clickable(enabled = active, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

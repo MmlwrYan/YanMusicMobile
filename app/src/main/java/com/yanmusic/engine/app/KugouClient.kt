@@ -373,13 +373,15 @@ class KugouClient(
             throw KugouException("请输入正确的手机号")
         }
         val nowMs = System.currentTimeMillis()
+        // 同 loginByToken：login.user.kugou.com 的证书不匹配两级子域，改走 gateway + x-router。
         val response = postAndroidJson(
-            baseUrl = "https://login.user.kugou.com",
+            baseUrl = "https://gateway.kugou.com",
             path = "/v7/send_mobile_code",
             body = KugouProtocol.sendSmsCodeBody(mobile),
             device = device,
             session = null,
             nowMs = nowMs,
+            extraHeaders = mapOf("x-router" to "login.user.kugou.com"),
         )
         if (response.ssaCode.isNotBlank()) {
             throw KugouLoginVerificationException(response.ssaCode)
@@ -459,18 +461,80 @@ class KugouClient(
         if (token.isBlank()) throw KugouException("请输入账号 token")
         if (userId <= 0L) throw KugouException("请输入账号 userid")
         val payload = KugouProtocol.tokenLoginBody(device, token.trim(), userId, nowMs)
+        // login.user.kugou.com 的 TLS 证书是 *.kugou.com，无法匹配两级子域 login.user.kugou.com；
+        // 桌面端对此接口直接用 http。这里改走证书匹配的 gateway.kugou.com 并用 x-router
+        // 指定同一后端，避免把 token 明文发到 HTTP。
         val response = postAndroidJson(
-            baseUrl = "https://login.user.kugou.com",
+            baseUrl = "https://gateway.kugou.com",
             path = "/v5/login_by_token",
             body = payload.body,
             device = device,
             session = null,
             nowMs = nowMs,
+            extraHeaders = mapOf("x-router" to "login.user.kugou.com"),
         )
         if (response.ssaCode.isNotBlank()) {
             throw KugouLoginVerificationException(response.ssaCode)
         }
         parseLoginSession(JSONObject(response.body), payload.aesKey)
+    }
+
+    /**
+     * 微信开放平台登录：桌面 server/module/login_openplat.js 对应 /v6/login_by_openplat。
+     * 只接受中转服务换取的真实 openid/access_token；响应仍按通用登录会话解析（secu_params 用本次 aesKey 解密）。
+     */
+    suspend fun loginByOpenPlat(
+        device: KugouDevice,
+        openId: String,
+        accessToken: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): KugouSession = withContext(Dispatchers.IO) {
+        if (openId.isBlank() || accessToken.isBlank()) {
+            throw KugouException("微信授权信息不完整，请重新登录")
+        }
+        val payload = KugouProtocol.openPlatLoginBody(device, openId, accessToken, nowMs)
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v6/login_by_openplat",
+            body = payload.body,
+            device = device,
+            session = null,
+            nowMs = nowMs,
+            extraHeaders = mapOf("x-router" to "login.user.kugou.com"),
+        )
+        if (response.ssaCode.isNotBlank()) {
+            throw KugouLoginVerificationException(response.ssaCode)
+        }
+        parseLoginSession(JSONObject(response.body), payload.aesKey)
+    }
+
+    /**
+     * 把微信授权 code 发给中转服务换 openid/access_token。
+     * AppSecret 只在中转服务；这里不记录 code、请求体或响应正文。
+     */
+    suspend fun exchangeWeChatCode(relayUrl: String, code: String): WeChatOAuthTokens = withContext(Dispatchers.IO) {
+        if (code.isBlank()) throw KugouException("微信授权已取消或未返回授权码")
+        val url = WeChatLoginProtocol.exchangeUrl(relayUrl).toHttpUrl()
+        val bodyText = WeChatLoginProtocol.exchangeRequestBody(code).toString()
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json,text/plain,*/*")
+            .header("User-Agent", USER_AGENT)
+            .post(bodyText.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        val response = try {
+            client.newCall(request).execute()
+        } catch (error: IOException) {
+            throw ioException(request, error)
+        }
+        response.use { result ->
+            val text = try {
+                result.body?.string().orEmpty()
+            } catch (error: IOException) {
+                throw ioException(request, error)
+            }
+            WeChatLoginProtocol.parseRelayResponse(result.code, text)
+        }
     }
 
     /**
@@ -577,10 +641,12 @@ class KugouClient(
         pageSize: Int = 30,
     ): PurchasedSongsPage = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
+            put("appid", KugouProtocol.APP_ID.toInt())
             put("userid", session.userId)
             put("token", session.token)
             put("page", page.coerceAtLeast(1))
             put("pagesize", pageSize.coerceIn(1, 100))
+            put("clientver", KugouProtocol.CLIENT_VER)
             put("deleted", 0)
             put("need_audio_info", 1)
             put("area_code", "1")
@@ -606,10 +672,12 @@ class KugouClient(
         pageSize: Int = 30,
     ): PurchasedAlbumsPage = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
+            put("appid", KugouProtocol.APP_ID.toInt())
             put("userid", session.userId)
             put("token", session.token)
             put("page", page.coerceAtLeast(1))
             put("pagesize", pageSize.coerceIn(1, 100))
+            put("clientver", KugouProtocol.CLIENT_VER)
             put("deleted", 0)
         }
         val response = postAndroidJson(

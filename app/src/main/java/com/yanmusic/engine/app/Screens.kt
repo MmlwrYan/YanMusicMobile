@@ -1557,6 +1557,20 @@ private fun ProfileHeroCard(
     val palette = YanTheme.palette
     val current = state.current
     val session = authState.session
+    // 会员身份以 /user/vip/detail（busi_vip 的 tvip/svip active）为准，与桌面 Profile.vue 一致；
+    // 登录响应里的旧 vip_type 对概念版账号可能为 0，不能单独用来判断“未开通会员”。
+    val vip = authState.vip
+    val tvipActive = vip.tvip?.active == true
+    val svipActive = vip.svip?.active == true
+    val vipLoaded = vip.tvip != null || vip.svip != null || vip.today.isNotBlank()
+    val membershipLabel = when {
+        tvipActive && svipActive -> "畅听会员 · 概念会员"
+        svipActive -> "概念会员"
+        tvipActive -> "畅听会员"
+        !vipLoaded && vip.error != null -> "会员状态暂不可用"
+        !vipLoaded -> "会员状态同步中"
+        else -> "未开通会员"
+    }
     val shape = RoundedCornerShape(20.dp)
     Box(
         modifier = Modifier
@@ -1612,21 +1626,29 @@ private fun ProfileHeroCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        Spacer(Modifier.width(8.dp))
                         if (session == null) {
+                            Spacer(Modifier.width(8.dp))
                             YanBadge("未登录", palette.secondary)
+                        } else if (tvipActive || svipActive) {
+                            // 桌面 Profile.vue：昵称旁分别显示绿色“畅听”和橙色“概念”徽标。
+                            if (tvipActive) {
+                                Spacer(Modifier.width(8.dp))
+                                YanBadge("畅听", Color(0xFF07C160), filled = true)
+                            }
+                            if (svipActive) {
+                                Spacer(Modifier.width(6.dp))
+                                YanBadge("概念", Color(0xFFF97316), filled = true)
+                            }
                         } else {
-                            YanBadge(
-                                if (session.vipType > 0) "会员" else "已登录",
-                                if (session.vipType > 0) palette.accent else palette.secondary,
-                            )
+                            Spacer(Modifier.width(8.dp))
+                            YanBadge("已登录", palette.secondary)
                         }
                     }
                     Text(
                         text = if (session == null) {
                             "登录可选 · 匿名可播免费曲目"
                         } else {
-                            "酷狗账号 · ${if (session.vipType > 0) "会员" else "未开通会员"} · 权益以酷狗返回为准"
+                            "酷狗账号 · $membershipLabel · 权益以酷狗返回为准"
                         },
                         color = palette.textSecondary,
                         fontSize = 12.5.sp,

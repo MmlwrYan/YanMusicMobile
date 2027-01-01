@@ -2,6 +2,38 @@
 
 本项目从 `v0.1.0` 起按语义化版本记录。v0.x 是预发布阶段，minor 版本可以调整内部结构；patch 版本不破坏已保存的本机数据。
 
+## [0.8.0-alpha.2] - 2027-01-01
+
+v0.8 第二个预览版：实现**微信登录直接打开微信 App 授权**（移动应用 OpenSDK + 最小中转 + 酷狗 openplat），并用真实账号完成 token 登录与主要账号上游链路的 WSA 验证，同时修复验证中发现的三处缺陷。**微信授权/登录本身仍需真实 AppID/AppSecret、已部署中转与实体手机验证**，不计作 v0.8 门槛通过；未完成项见下。
+
+GitHub Release：[v0.8.0-alpha.2](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.2)（prerelease；APK 资产 digest `sha256:bae0507b013230b8484aa6f9fa19d01fc23c57aaad486dd0aa7121bed058374d`）
+
+### 新增
+
+- **微信登录（直接打开微信，不扫码）**：接入 `wechat-sdk-android:6.8.44`，通过 `SendAuth` 拉起微信 App 授权；`WXEntryActivity` 回调 code/state 后，经中转服务 `POST /wechat/exchange` 换 `openid/access_token`，再按桌面 `login_openplat.js` 的 lite 语义调酷狗 `/v6/login_by_openplat`（AES-CBC-hex `params`、RSA `pk`、`t1/t2/t3`、`openid`、`partnerid=36`、`force_login=1`）。AppSecret 不进入 APK，`WECHAT_APP_ID`/`WECHAT_RELAY_URL` 构建期注入；未配置或未安装微信时显示明确提示，不伪造授权。登录页微信页签按桌面 `Login.vue` 微信页签设计语言实现（绿色 `#07C160`、白卡片、状态字、刷新入口、主按钮），并加入“其他登录方式”图标。
+- **中转参考实现**：`tools/wechat-relay/server.mjs`（零依赖 Node 18+，`POST /wechat/exchange`，不记录 code/secret/token）与说明文档。
+- Manifest 注册 `com.yanmusic.mobile.wxapi.WXEntryActivity`（exported/singleTask/taskAffinity/translucent）并声明 Android 11+ `<queries><package android:name="com.tencent.mm"/></queries>`。
+
+### 修复
+
+- **token / 短信验证码登录 TLS 失败**：`login.user.kugou.com` 证书为 `*.kugou.com`，不匹配两级子域导致 `SSLPeerUnverifiedException`；改为走证书匹配的 `gateway.kugou.com` 并加 `x-router: login.user.kugou.com`，避免 token/手机号明文走 HTTP。
+- **账号卡片误显示“未开通会员”**：原逻辑只看登录/资料响应里的旧 `vip_type`（概念版账号为 0），已有畅听/概念权益却显示未开通；改为与桌面 `Profile.vue` 一致，以 VIP 详情 `busi_vip` 的 `tvip`/`svip` active 为准，昵称旁显示绿色“畅听”/橙色“概念”徽标，副标题显示“畅听会员 · 概念会员”，同步中/失败有明确文案。
+- **已购音乐上游报错**：请求体补齐桌面同款 `appid`（数值 3116）与 `clientver`（字符串 11440）；修正后真实账号正常返回空列表并显示“暂无已购单曲/专辑”。
+
+### 验证
+
+- 单元测试 **185 例通过，0 失败**（alpha.1 为 176 例；新增 openplat 固定向量 1 例与 `WeChatLoginProtocolTest` 8 例）。
+- WSA（Android 13/API 33）release alpha.2：未配置微信构建显示“此安装包未配置微信登录”；占位配置构建点击按钮在无微信环境显示“未检测到微信客户端”；外部 VIEW intent 拉起 `WXEntryActivity` 无崩溃并立即结束；合并清单 scheme 与 `<queries>` 正确。
+- 真实账号（用户提供的 token/userid，不记录凭据）：token 登录成功；账号卡片显示“畅听”“概念”徽标与“畅听会员 · 概念会员”，每日权益卡显示到期时间与“已领取今日畅听会员”；我最喜爱 1 首、私人 FM 真实推荐、云盘 `0 B / 60.0 GB`、一起听 12 个房间、已购单曲/专辑空态均来自真实上游；登录态免费曲《千与千寻》无损 378 kbps 播放、概念会员有效时 VIP 曲《晴天》无损播放成功。详见 [v0.8.0-alpha.2 验证记录](docs/VERIFICATION-v0.8.0-alpha.2.md)。
+- 构建与产物：`artifacts/YanMusicMobile-v0.8.0-alpha.2.apk`（12,762,642 字节，SHA-256 `bae0507b013230b8484aa6f9fa19d01fc23c57aaad486dd0aa7121bed058374d`）；`lintVitalRelease`、`apksigner verify --print-certs`（证书 SHA-256 `c4f751fe…1d3a`，不变）、`zipalign -c -P 16 4` 通过；版本 `0.8.0-alpha.2` / `versionCode = 9`。
+
+### 已知限制
+
+- **微信授权/登录真实链路未验证**：仓库与发布包不含 AppID/AppSecret/中转地址；需用户提供移动应用 AppID/AppSecret、部署中转（可用 `tools/wechat-relay/`）并注入 `WECHAT_APP_ID`/`WECHAT_RELAY_URL` 重新构建，在已安装微信的实体安卓手机完成授权与登录验收。WSA 无微信客户端。
+- 手机验证码发送/登录、账号密码登录无真实手机号/密码，未做真实上游验证；写操作（云盘上传/删除、创建房间、关注/收藏写入等）未用真实账号执行。
+- 真实账号为畅听+概念会员、已购与云盘为空；不代表付费/已购曲目全场景通过。
+- 继承 alpha.1 未完成项：UI 逐页对照桌面、v0.7.0 退出门余项（>120s 长离线、真实网络切换、实机存储写满、后台/息屏/重建、完整自动跳过链路）、实体机/竖屏验证。
+
 ## [0.8.0-alpha.1] - 2027-01-01
 
 v0.8 首个预览版（桌面功能与外观对齐，alpha）。在 v0.7.0 的弱网与可诊断基础上，补齐登录方式、每日权益、探索发现、我最喜爱分类、私人 FM、已购音乐、播放历史、听歌档案、我的云盘（含 SAF 上传与播放）、一起听（众乐房）、主题/主题色/字体/歌词外观与系统减少动画，并换用 YanMusic 官方应用图标。**这是 alpha 预览，不是 v0.8.0 正式门槛通过**；未完成与未验证项见下。

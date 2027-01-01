@@ -54,10 +54,28 @@ data class LoginFormUiState(
     val verificationEventId: String? = null,
 )
 
+enum class WeChatLoginPhase {
+    IDLE,
+    WAITING,
+    EXCHANGING,
+    SUCCESS,
+    CANCELLED,
+    ERROR,
+    NOT_CONFIGURED,
+    NOT_INSTALLED,
+}
+
+/** 微信“移动应用”授权登录的界面状态；WAITING 表示已拉起微信、等待微信内确认。 */
+data class WeChatLoginUiState(
+    val phase: WeChatLoginPhase = WeChatLoginPhase.IDLE,
+    val message: String = "",
+)
+
 data class AuthUiState(
     val session: KugouSession? = null,
     val qr: QrLoginUiState = QrLoginUiState(),
     val loginForm: LoginFormUiState = LoginFormUiState(),
+    val weChat: WeChatLoginUiState = WeChatLoginUiState(),
     val vip: VipUiState = VipUiState(),
     val autoReceiveVip: Boolean = false,
     val purchased: PurchasedUiState = PurchasedUiState(),
@@ -72,7 +90,14 @@ data class AuthUiState(
  * 账号与设备标识只交给 [AuthStore] 加密落盘；二维码 key、token 不写日志。
  * 会话切换、退出或失效时通过 [onSessionChanged] 让播放层释放旧权益下的预解析与当前流。
  */
-class AuthManager(context: Context) {
+class AuthManager(
+    context: Context,
+    private val weChatConfig: WeChatConfig = WeChatConfig.fromBuild(
+        com.yanmusic.engine.demo.BuildConfig.WECHAT_APP_ID,
+        com.yanmusic.engine.demo.BuildConfig.WECHAT_RELAY_URL,
+    ),
+    private val weChatLauncher: WeChatAuthLauncher = AndroidWeChatAuthLauncher(context, weChatConfig.appId),
+) {
     private val appContext = context.applicationContext
     private val store = AuthStore(appContext)
     private val client = KugouClient()
@@ -95,6 +120,7 @@ class AuthManager(context: Context) {
     private var loginJob: Job? = null
     private var smsCodeJob: Job? = null
     private var smsCountdownJob: Job? = null
+    private var weChatJob: Job? = null
     private var profileJob: Job? = null
     private var vipJob: Job? = null
     private var purchasedSongsJob: Job? = null
@@ -102,6 +128,8 @@ class AuthManager(context: Context) {
     private var albumJob: Job? = null
     private var qrGeneration = 0L
     private var loginGeneration = 0L
+    private var weChatGeneration = 0L
+    private var weChatState: String? = null
     private var pendingLoginRetry: (suspend () -> KugouSession)? = null
     private var verificationRetryEventId: String? = null
     private var autoVipAttemptedKey: String? = null
@@ -110,6 +138,9 @@ class AuthManager(context: Context) {
     var onSessionChanged: (() -> Unit)? = null
 
     init {
+        scope.launch {
+            WeChatAuthBus.results.collect { result -> handleWeChatAuthResult(result) }
+        }
         scope.launch {
             val settings = runCatching { settingsStore.load() }.getOrNull() ?: return@launch
             _state.update { it.copy(autoReceiveVip = settings.autoReceiveVip) }
@@ -121,6 +152,9 @@ class AuthManager(context: Context) {
     }
 
     fun sessionSnapshot(): KugouSession? = _state.value.session
+
+    /** 构建期是否同时注入了微信移动应用 AppID 与中转服务地址。 */
+    val weChatConfigured: Boolean get() = weChatConfig.configured
 
     fun currentDevice(): KugouDevice = device
 
@@ -150,6 +184,7 @@ class AuthManager(context: Context) {
         loginJob?.cancel()
         smsCodeJob?.cancel()
         smsCountdownJob?.cancel()
+        cancelWeChatLogin()
         loginJob = null
         smsCodeJob = null
         smsCountdownJob = null
@@ -393,12 +428,140 @@ class AuthManager(context: Context) {
         loginJob?.cancel()
         smsCodeJob?.cancel()
         smsCountdownJob?.cancel()
+        cancelWeChatLogin()
         loginJob = null
         smsCodeJob = null
         smsCountdownJob = null
         pendingLoginRetry = null
         verificationRetryEventId = null
         _state.update { it.copy(loginForm = LoginFormUiState()) }
+    }
+
+    /**
+     * 微信“移动应用”授权登录：构建期已配置 AppID/中转地址且已安装微信时，
+     * 通过 OpenSDK `SendAuth` 直接拉起微信 App（不扫码），等待 WXEntryActivity 回调 code。
+     */
+    fun startWeChatLogin() {
+        loginGeneration++
+        loginJob?.cancel()
+        smsCodeJob?.cancel()
+        smsCountdownJob?.cancel()
+        loginJob = null
+        smsCodeJob = null
+        smsCountdownJob = null
+        pendingLoginRetry = null
+        verificationRetryEventId = null
+        weChatJob?.cancel()
+        weChatJob = null
+        weChatState = null
+        val generation = ++weChatGeneration
+        if (!weChatConfig.configured) {
+            _state.update {
+                it.copy(
+                    loginForm = LoginFormUiState(),
+                    weChat = WeChatLoginUiState(WeChatLoginPhase.NOT_CONFIGURED, "当前安装包未配置微信登录"),
+                )
+            }
+            return
+        }
+        val installed = runCatching { weChatLauncher.isWeChatInstalled() }.getOrDefault(false)
+        if (!installed) {
+            _state.update {
+                it.copy(
+                    loginForm = LoginFormUiState(),
+                    weChat = WeChatLoginUiState(WeChatLoginPhase.NOT_INSTALLED, "未检测到微信客户端，请先安装微信"),
+                )
+            }
+            return
+        }
+        val state = WeChatLoginProtocol.newState()
+        weChatState = state
+        _state.update {
+            it.copy(
+                loginForm = LoginFormUiState(),
+                weChat = WeChatLoginUiState(WeChatLoginPhase.WAITING, "正在打开微信，请在微信内确认登录"),
+            )
+        }
+        val launched = runCatching { weChatLauncher.launchAuth(state) }.getOrDefault(false)
+        if (!launched && generation == weChatGeneration) {
+            weChatState = null
+            _state.update {
+                it.copy(weChat = WeChatLoginUiState(WeChatLoginPhase.ERROR, "无法打开微信，请确认已安装微信后重试"))
+            }
+        }
+    }
+
+    /** 取消微信授权等待或换取会话；迟到回调因 state 已清空而被忽略。 */
+    fun cancelWeChatLogin() {
+        weChatGeneration++
+        weChatState = null
+        weChatJob?.cancel()
+        weChatJob = null
+        if (_state.value.weChat.phase != WeChatLoginPhase.IDLE) {
+            _state.update { it.copy(weChat = WeChatLoginUiState()) }
+        }
+    }
+
+    private fun handleWeChatAuthResult(result: WeChatAuthResult) {
+        val expected = weChatState ?: return
+        if (!WeChatLoginProtocol.stateMatches(expected, result.state)) return
+        weChatState = null
+        val generation = weChatGeneration
+        val sdkError = WeChatLoginProtocol.sdkErrorText(result.errCode)
+        if (sdkError != null) {
+            _state.update {
+                it.copy(
+                    weChat = WeChatLoginUiState(
+                        phase = if (result.errCode == WeChatLoginProtocol.ERR_USER_CANCEL) {
+                            WeChatLoginPhase.CANCELLED
+                        } else {
+                            WeChatLoginPhase.ERROR
+                        },
+                        message = sdkError,
+                    ),
+                )
+            }
+            return
+        }
+        val code = result.code?.trim().orEmpty()
+        if (code.isBlank()) {
+            _state.update {
+                it.copy(weChat = WeChatLoginUiState(WeChatLoginPhase.ERROR, "微信未返回授权码，请重试"))
+            }
+            return
+        }
+        startWeChatExchange(code, generation)
+    }
+
+    private fun startWeChatExchange(code: String, generation: Long) {
+        _state.update {
+            it.copy(weChat = WeChatLoginUiState(WeChatLoginPhase.EXCHANGING, "正在验证微信授权…"))
+        }
+        weChatJob?.cancel()
+        weChatJob = scope.launch {
+            val tokens = try {
+                client.exchangeWeChatCode(weChatConfig.relayUrl, code)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (generation != weChatGeneration) return@launch
+                _state.update {
+                    it.copy(
+                        weChat = WeChatLoginUiState(
+                            WeChatLoginPhase.ERROR,
+                            error.message ?: "微信授权验证失败，请稍后重试",
+                        ),
+                    )
+                }
+                return@launch
+            }
+            if (generation != weChatGeneration) return@launch
+            // 只有 openplat 登录放进可重放的 loginJob：若要求酷狗安全验证，重试复用同一份微信凭据，
+            // 不重复使用一次性的微信 code。
+            launchLogin(LoginMethod.WECHAT) {
+                client.loginByOpenPlat(ensureDeviceRegistered(), tokens.openId, tokens.accessToken)
+            }
+        }
     }
 
     /** 用户关闭安全验证容器：不重放登录，回到错误态。 */
@@ -1036,6 +1199,7 @@ class AuthManager(context: Context) {
         loginJob?.cancel()
         smsCodeJob?.cancel()
         smsCountdownJob?.cancel()
+        cancelWeChatLogin()
         profileJob?.cancel()
         vipJob?.cancel()
         purchasedSongsJob?.cancel()
@@ -1057,6 +1221,7 @@ class AuthManager(context: Context) {
                 it.copy(
                     qr = QrLoginUiState(),
                     loginForm = LoginFormUiState(),
+                    weChat = WeChatLoginUiState(),
                     vip = VipUiState(),
                     purchased = PurchasedUiState(),
                     albumDetail = AlbumDetailUiState(),
@@ -1087,6 +1252,7 @@ class AuthManager(context: Context) {
     }
 
     private fun invalidateSession(message: String) {
+        cancelWeChatLogin()
         vipJob?.cancel()
         vipJob = null
         purchasedSongsJob?.cancel()

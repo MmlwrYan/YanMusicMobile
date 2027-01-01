@@ -30,3 +30,6 @@ _backup-android-*/
 
 # 本地过程文档（与 YanMusic 主仓同约定：dev-notes 不入库）
 dev-notes/
+
+# WSA 验证过程截图（临时，不入库）
+artifacts/wsa/

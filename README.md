@@ -1,10 +1,20 @@
 # YanMusicMobile
 
-YanMusic 的 Android 原生移动端。当前发布 **v0.8.0-alpha.1 预览版**（v0.8 首个 alpha，桌面功能与外观对齐）：在线内容只接酷狗单音源；在 v0.7.0 的错误分类/有限重试/离线恢复/脱敏诊断之上，补齐登录页与验证码/密码/手动 token 协议、每日畅听/概念 VIP 权益、探索发现、我最喜爱分类、私人 FM、已购音乐、播放历史与统计、听歌档案、我的云盘（含 SAF 上传与取链）、一起听（众乐房）、主题/主题色/字体/歌词外观/系统减少动画，并换用 YanMusic 官方图标与“为您推荐 / 探索发现 / 搜索 / 我的乐库 / 我的”导航。安装包与 SHA-256 见 [GitHub Release v0.8.0-alpha.1](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.1)。**这是 alpha 预览，不代表 v0.8.0 门槛通过**：微信扫码登录入口未实现（方案待定）、真实账号上游链路未验证、v0.7.0 退出门余项未补齐，详见 [v0.8.0-alpha.1 验证记录](docs/VERIFICATION-v0.8.0-alpha.1.md)；v0.9 完成正式发布门槛。
+YanMusic 的 Android 原生移动端。当前发布 **v0.8.0-alpha.2 预览版**（桌面功能与外观对齐）：在线内容只接酷狗单音源；在 v0.7.0 的错误分类/有限重试/离线恢复/脱敏诊断之上，补齐全部登录方式（酷狗扫码、手机验证码、账号密码、手动 token、**微信直接打开微信 App 授权**）、每日畅听/概念 VIP 权益、探索发现、我最喜爱分类、私人 FM、已购音乐、播放历史与统计、听歌档案、我的云盘（含 SAF 上传与取链）、一起听（众乐房）、主题/主题色/字体/歌词外观/系统减少动画，并换用 YanMusic 官方图标与“为您推荐 / 探索发现 / 搜索 / 我的乐库 / 我的”导航。安装包与 SHA-256 见 [GitHub Release v0.8.0-alpha.2](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.2)。**这是 alpha 预览，不代表 v0.8.0 门槛通过**：微信授权/登录需真实 AppID/AppSecret、中转部署与实体手机验证（发布包未含凭据），短信/密码登录真实上游、UI 逐页对照桌面、v0.7.0 退出门余项尚未完成，详见 [v0.8.0-alpha.2 验证记录](docs/VERIFICATION-v0.8.0-alpha.2.md)；v0.9 完成正式发布门槛。
 
-> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补2026-12-31-加入登录全局-ui正式版前置)）；最新 WSA 真实验证记录见 [v0.8.0-alpha.1 验证记录](docs/VERIFICATION-v0.8.0-alpha.1.md)，v0.8 各功能取舍见 [ADR-006 起](docs/DECISIONS.md)（旧版验证：[v0.7.0](docs/VERIFICATION-v0.7.0.md)、[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
+> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补2026-12-31-加入登录全局-ui正式版前置)）；最新 WSA 真实验证记录见 [v0.8.0-alpha.2 验证记录](docs/VERIFICATION-v0.8.0-alpha.2.md)（微信实现与真实账号验收）、[v0.8.0-alpha.1 验证记录](docs/VERIFICATION-v0.8.0-alpha.1.md)，v0.8 各功能取舍见 [ADR-006 起](docs/DECISIONS.md)（旧版验证：[v0.7.0](docs/VERIFICATION-v0.7.0.md)、[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
 
 ![平板横屏首页（v0.8.0-alpha.1 release）](docs/screenshots/v0.8-home.png)
+
+## v0.8.0-alpha.2 新增（预览）
+
+- **微信登录（直接打开微信，不扫码）**：移动应用 OpenSDK `SendAuth` 拉起微信 App，`WXEntryActivity` 回调 code/state 后经最小中转 `POST /wechat/exchange` 换 `openid/access_token`，再按桌面 `login_openplat.js` 语义调酷狗 `/v6/login_by_openplat`。AppSecret 不进 APK；`WECHAT_APP_ID`/`WECHAT_RELAY_URL` 构建期注入，未配置或未安装微信时显示明确提示；登录页微信页签沿用桌面 `Login.vue` 设计语言（绿色 `#07C160`、白卡片、状态字、刷新入口、主按钮）。中转参考实现见 [tools/wechat-relay](tools/wechat-relay/README.md)。
+- **真实账号验收与修复**：用真实账号完成 token 登录与资料/VIP/收藏/私人 FM/云盘/一起听/已购/登录态播放的 WSA 上游验证；修复 token/短信登录主机证书不匹配（改走 gateway + x-router，避免明文 HTTP）、账号卡片误用旧 `vip_type` 显示“未开通会员”（改以 VIP 详情 tvip/svip 为准并显示桌面同款“畅听/概念”徽标）、已购音乐请求体缺 `appid`/`clientver`。
+- **验证与边界**：185 项单元测试、`lintVitalRelease`、签名与 16KB 对齐通过；版本 `0.8.0-alpha.2`/9，产物 `artifacts/YanMusicMobile-v0.8.0-alpha.2.apk`（SHA-256 `bae0507b…374d`）。**仍未完成**：微信授权/openplat 真实登录（待凭据、中转部署与实体手机）、短信/密码真实上游、UI 逐页对照桌面、实体机/竖屏、v0.7.0 退出门余项。
+
+![真实账号登录后的“我的”页（畅听/概念徽标与每日权益）](docs/screenshots/v0.8-token-me.png)
+
+![微信登录未配置提示](docs/screenshots/v0.8-wechat-unconfigured.png)
 
 ## v0.8.0-alpha.1 新增（预览）
 
@@ -145,9 +155,9 @@ YanMusic 的 Android 原生移动端。当前发布 **v0.8.0-alpha.1 预览版**
 
 ## 尚未完成 / 已知限制
 
-- **v0.8 预览未完成项（alpha 边界）**：微信扫码登录没有入口（依赖桌面服务端 WeChat Open Platform 凭证，ADR-006）；手机验证码、账号密码、手动 token、安全验证容器、VIP 领取/升级、已购音乐、云盘列表/上传/取链、一起听房间/聊天/点歌/控制/历史筛选/邀请链接、关注与收藏写入均只有合成夹具单测，没有真实账号全流程验收；包括登录页在内的 UI 未逐页与桌面端截图对照；v0.7.0 退出门余项（>120s 长离线、真实网络切换、实机存储写满、后台/息屏/重建、完整自动跳过链路）未补齐。
+- **v0.8 预览未完成项（alpha 边界）**：微信登录已实现“直接打开微信 App 授权”与 openplat 协议，但仓库/发布包不含 AppID/AppSecret/中转地址，需用户提供凭据、部署中转（参考 `tools/wechat-relay/`）并在实体手机完成授权与登录验证；手机验证码与账号密码登录无真实凭据，未做真实上游验证；真实账号已通过 token 登录验收资料/VIP/收藏/私人 FM/云盘读取/一起听/已购空态/免费与 VIP 曲目播放，但云盘上传删除、创建房间、关注与收藏写入等写操作未用真实账号执行；包括登录页在内的 UI 未逐页与桌面端截图对照；v0.7.0 退出门余项（>120s 长离线、真实网络切换、实机存储写满、后台/息屏/重建、完整自动跳过链路）未补齐。
 - 登录协议来自桌面端参考实现与实测，属于第三方未公开接口，上游变更可能导致登录或取链失效。
-- **已登录且有付费权益的场景未验证**。测试账号 `vip_type=0`、已购歌曲/专辑均为 0，只能验证匿名、登录但无会员、免费曲目 128/320/FLAC 与 VIP/付费曲目拒绝；不能据此宣称付费会员或已购曲目一定可播。未领取会员、未购买歌曲。
+- **真实账号已验证畅听+概念会员有效与登录态播放，但未做全量矩阵**：用用户提供的真实账号确认“我的”页显示畅听/概念徽标、每日权益到期与今日已领取，免费曲无损 378 kbps 与 VIP 曲《晴天》无损播放成功；该账号已购单曲/专辑与云盘为空，不能据此宣称付费已购内容、上传/删除等写操作已验收。
 - **真实试听片段未在设备上验收**。实现会在完整取链失败后请求上游试听入口，但只接受明确标记为非完整音频或时长确实短于曲目的结果；未明确标记的完整文件不会当试听播放。本轮抽样的付费曲目没有返回真实 30 秒片段，因此试听徽标和播放只做了单元测试，未做真机播放记录。
 - **真实 `20028` 安全验证成功路径未触发**。验证容器在 Debug 预览中验证了打开、超时关闭并回到原界面、以及拦截非酷狗域名的行为；用预览 eventid 打开的官方页尝试跳到 `a.app.qq.com` 时被按域名策略拦截。没有可复现的真实 `20028` 事件，无法确认真实验证页完成后重试是否生效；这一步不能算已通过真机验收。
 - Debug 构建保留两个仅用于验收的 Intent 入口（`verification_preview` / `expire_session_preview`），Release 构建会在运行时禁用；它们不会出现在普通界面或正式发布包的可触发路径中。

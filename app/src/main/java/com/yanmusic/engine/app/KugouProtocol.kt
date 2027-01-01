@@ -248,6 +248,38 @@ internal object KugouProtocol {
         return EncryptedLoginPayload(body, aesKey)
     }
 
+    /**
+     * 微信开放平台登录（桌面 server/module/login_openplat.js 的 lite 分支）：
+     * access_token 用随机 aesKey 做 AES-CBC-hex 放入 params，pk 加密 {clienttime_ms, key}，
+     * t1/t2 复用概念版登录向量，t3 为固定常量。openid 与加密参数交给 /v6/login_by_openplat。
+     * access_token 明文不进入请求体。
+     */
+    internal fun openPlatLoginBody(
+        device: KugouDevice,
+        openId: String,
+        accessToken: String,
+        nowMs: Long,
+        aesKey: String = randomAesKey(),
+    ): EncryptedLoginPayload {
+        val encrypted = aesCbcEncryptHex(
+            jsonObjectString("access_token" to accessToken),
+            aesKey,
+        )
+        val body = JSONObject().apply {
+            put("dev", device.dev)
+            put("force_login", 1)
+            put("partnerid", 36)
+            put("clienttime_ms", nowMs)
+            put("t1", loginRandomT1(nowMs))
+            put("t2", loginRandomT2(device, nowMs))
+            put("t3", LOGIN_T3)
+            put("openid", openId)
+            put("params", encrypted)
+            put("pk", loginPk(nowMs, aesKey, uppercase = true))
+        }
+        return EncryptedLoginPayload(body, aesKey)
+    }
+
     private fun jsonObjectString(vararg pairs: Pair<String, Any?>): String =
         pairs.joinToString(prefix = "{", postfix = "}", separator = ",") { (key, value) ->
             JSONObject.quote(key) + ":" + jsonValue(value)

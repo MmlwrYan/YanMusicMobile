@@ -134,6 +134,36 @@ class KugouLoginProtocolTest {
     }
 
     @Test
+    fun openPlatPayloadMatchesDesktopVector() {
+        val payload = KugouProtocol.openPlatLoginBody(
+            device, "openid-test", "test-access-token", now, aesKey,
+        )
+        val body = payload.body
+        assertEquals(
+            "8ec49a1d97b48195c2d400caa575291abac8b81f7ff73fc9e8503dfd0a4caddbabb821c8c676e2e9c36c440f04cd1021",
+            body.getString("params"),
+        )
+        assertEquals(pkUpper, body.getString("pk"))
+        assertEquals("7586bc68c78aa9b94609abd54a220dbe", body.getString("t1"))
+        assertEquals(
+            "1c7553c99e74dcdf94cd2c36e02c24f5264a604c1369ae7ae7d4890b5cb966742046dc8ff789d6a7614ae50e6cf8aa9727afcad9c7e1a07b41bc62de5e0e0ed108d7e79ab6ca555a97f84757fdefd823e2a4c7c072248480769314aae74ac2eb",
+            body.getString("t2"),
+        )
+        assertEquals("MCwwLDAsMCwwLDAsMCwwLDA=", body.getString("t3"))
+        assertEquals("openid-test", body.getString("openid"))
+        assertEquals("DEVICE01", body.getString("dev"))
+        assertEquals(1, body.getInt("force_login"))
+        assertEquals(36, body.getInt("partnerid"))
+        assertEquals(now, body.getLong("clienttime_ms"))
+        assertFalse(body.toString().contains("test-access-token"))
+        assertEquals(
+            """{"access_token":"test-access-token"}""",
+            KugouProtocol.aesCbcDecryptHex(body.getString("params"), aesKey),
+        )
+        assertEquals(aesKey, payload.aesKey)
+    }
+
+    @Test
     fun parseLoginSessionDecryptsSecuParamsAndRequiresCredentials() {
         val secuParams =
             "73007dcdd6fca10bef2e49689d491f86f5bf14b132c151c2c52d4f5a41ceb8ec65deecd19ef781e05fd4554a7dbc2bd7"
