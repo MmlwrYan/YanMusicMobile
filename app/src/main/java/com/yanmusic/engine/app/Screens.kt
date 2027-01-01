@@ -488,7 +488,25 @@ internal fun PlaylistDetailScreen(
     val palette = YanTheme.palette
     var actionTrack by remember { mutableStateOf<Track?>(null) }
     val tracks = catalog.playlistTracks
-    TrackActionDialog(track = actionTrack, manager = manager, onDismiss = { actionTrack = null })
+    val playlistActions = LocalPlaylistActions.current
+    val session = playlistActions?.authState?.session
+    val canRemoveSongs = playlist.listId.isNotBlank() && playlist.ownedByMe &&
+        playlistActions != null && session != null
+    TrackActionDialog(
+        track = actionTrack,
+        manager = manager,
+        onDismiss = { actionTrack = null },
+        onRemoveFromPlaylist = if (canRemoveSongs) {
+            {
+                val target = actionTrack
+                if (target != null) {
+                    playlistActions.userPlaylists.removeSongFromPlaylist(playlist.listId, target) { ok ->
+                        if (ok) catalog.removePlaylistTrack(target.id)
+                    }
+                }
+            }
+        } else null,
+    )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(

@@ -2,6 +2,45 @@
 
 本项目从 `v0.1.0` 起按语义化版本记录。v0.x 是预发布阶段，minor 版本可以调整内部结构；patch 版本不破坏已保存的本机数据。
 
+## [0.8.0-alpha.7] - 2027-01-01
+
+v0.8 第七个预览版：补齐侧栏歌单写操作（新建歌单、删除歌单、歌曲“添加到歌单”、歌单内“从歌单删除”）与搜索补全（历史搜索本地持久化、热门搜索分类与词条、输入联想 300ms 防抖），并修复清空搜索框后仍停留在上一次结果的问题。
+
+GitHub Release：[v0.8.0-alpha.7](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.7)（prerelease；APK 资产 digest `sha256:70ff13582e1f1cc18d8eef27e4907a969136067d75d9a6397255546f196a4088`）
+
+### 新增
+
+- **侧栏歌单写操作（对齐桌面 `Sidebar.vue`、`AddToPlaylistDialog.vue`、`SongList.vue` 与 `server/module/playlist_*.js`）**：
+  - 新建歌单：`PlaylistDialogs.kt` 的 `CreatePlaylistDialog`（标题“新建歌单”、说明“输入歌单名称，可选设为隐私歌单。”、输入框 placeholder“请输入歌单名称”、开关“设为隐私歌单 / 仅自己可见”、按钮“取消 / 创建”；空名称禁用创建，提交中显示“创建中…”）；`KugouClient.createPlaylist` 走 `gateway.kugou.com/cloudlist.service/v5/add_list`（Android 签名，`type=0` 额外带 `last_time/last_area/userid/token`），成功解析 `data.info.list_create_listid`，提示“创建歌单成功”，失败“创建歌单失败，请稍后重试”。侧栏“我的歌单”标题行新增“新建歌单”图标（仅登录且位于“自建歌单”页签显示）。
+  - 删除歌单 / 取消收藏：`RemovePlaylistDialog`（自建标题“删除歌单”、确认按钮“删除”；收藏标题“取消收藏”、确认按钮“取消收藏”；描述 `确定要${action}「${name}」吗？`；危险色确认按钮；提交中显示“处理中…”）；`KugouClient.deletePlaylist` 走 `gateway.kugou.com/v2/delete_list`（`x-router: cloudlist.service.kugou.com`；请求体为 `{listid, total_ver:0, type:1}` 经 AES-CBC-PKCS7 加密后的 Base64 字符串，`p` 为 `rsaEncrypt2({aes, uid, token})` 大写十六进制，`key=signParamsKey(clienttime)`，`signature=signatureAndroid(params, body)`；响应按同一 key 解密为 JSON）；成功提示“已删除歌单”/“已取消收藏”，失败“删除歌单失败，请稍后重试”/“取消收藏失败，请稍后重试”。默认歌单（默认收藏 `is_def=1` / 我喜欢 `is_def=2`）按桌面 `canRemovePlaylist` 不显示删除按钮；删除当前打开的歌单后自动关闭详情。
+  - 添加到歌单：`TrackActionDialog` 在登录态新增“添加到歌单 保存到我的自建歌单”，进入 `AddToPlaylistPicker`（返回 + “添加到歌单” + `《歌名》`，加载中/错误重试/空态“暂无可用歌单”，每行封面 + 名称 + `N 首`）；`KugouClient.addPlaylistSongs` 走 `gateway.kugou.com/cloudlist.service/v6/add_song`（`data[]` 含 `name/hash/album_id/mixsongid`，`mixsongid` 取搜索结果的 `album_audio_id`），成功提示“添加成功”，失败“添加到歌单失败，请稍后重试”。
+  - 从歌单删除：`PlaylistDetailScreen` 对自建歌单的歌曲在操作弹窗新增“从歌单删除 仅从当前歌单移除，不影响收藏”；`KugouClient.removePlaylistSongs` 走 `gateway.kugou.com/v4/delete_songs`（`x-router: cloudlist.service.kugou.com`，`data:[{fileid}]`）；`Track` 新增 `playlistFileId`（`get_list_all_file` 条目的 `fileid`，是歌单内序号而非 `mixsongid`），成功后本地立即移除该行并递减计数，提示“已从歌单删除”。
+  - 写操作一致性：上游 `get_all_list` 对刚发生的写操作有约 1.5~2.5 秒最终一致性延迟，`UserPlaylistManager` 在写操作成功后以变更前的列表为基准轮询刷新（最多 5 次、间隔 700ms），保证新歌单/删除结果及时反映到侧栏；所有写操作结果经 `UserPlaylistManager.messages`（`SharedFlow`）由 `MusicActivity` 统一弹出 Toast；登录失效触发 `auth.onAuthExpired()` 并提示“登录状态异常，请重新登录后重试”，未登录提示“请先登录后再操作”。
+  - 侧栏文案对齐桌面：未登录“登录同步云端歌单”，自建空态“暂无自建歌单”，收藏空态“暂无收藏内容”；列表行右侧新增删除/取消收藏图标按钮。
+- **搜索补全（对齐桌面 `SearchDiscovery.vue`、`SearchHeader.vue`、`setting.ts`、`server/module/search_hot.js`、`search_suggest.js`）**：
+  - 历史搜索：新增 `SearchHistory`（trim 后去重前置、最多 20 条）与 `SettingsStore` 的 DataStore 持久化（`search_history`），重启与覆盖安装后保留；“历史搜索”标题 + 右侧垃圾桶清空全部，每条 chip 带时钟图标与单条删除 X。
+  - 热门搜索：`KugouClient.searchHot` 走 `gateway.kugou.com/api/v3/search/hot_tab`（`navid=1&plat=2`，`x-router: msearch.kugou.com`），解析 `data.list[].{name, keywords[].{keyword, reason}}` 为分类 tabs + 关键词 chips（`关键词 • reason`，reason 为空或与关键词相同时只显示关键词）；上游不可用时回退 `mobilecdn /api/v3/search/hot`，再回退本地默认词条。
+  - 输入联想：`KugouClient.searchSuggest` 走 `gateway.kugou.com/v2/getSearchTip`（`x-router: searchtip.kugou.com`，`AlbumTipCount/CorrectTipCount/MVTipCount/MusicTipCount=10&radiotip=1`），解析 `data[].{LableName, RecordDatas[].HintInfo}` 并过滤 MV 分组；`SearchManager.suggest` 300ms 防抖、按输入词丢弃过期响应，下拉按分组展示（加载中“正在获取建议…”/空态“暂无建议”），点击联想词直接搜索。
+  - 清空搜索框（X）后回到发现页（历史搜索 / 热门搜索），不再保留上一次搜索结果。
+
+### 修复
+
+- 清空搜索框后仍停留在上一次搜索结果：搜索页内容分支改为以输入框文本判空，清空即回到历史/热门发现页。
+
+### 验证
+
+- 单元测试 **220 例通过、0 失败**（新增 `PlaylistWriteProtocolTest` 12 例：歌单归属/`canRemove`/`ownedByMe`、`playlistFileId` 与 `albumAudioId` 分离、新建/加歌/删歌/删歌单请求体、创建结果解析、热词分类与回退解析、联想分组过滤 MV、搜索历史增删与 20 条上限及编解码）；`:app:lintVitalRelease`、`:app:assembleRelease` 通过。
+- WSA 实机（Android 13 / API 33，1920×1080，真实账号登录）走通：新建歌单（对话框 → 创建 → 侧栏自动刷新出现）；歌曲“更多操作 → 添加到歌单 → YanTestA7”→ 侧栏计数 0→1 首、歌单详情见歌；歌单内“更多操作 → 从歌单删除”→ 行消失、计数归 0；侧栏垃圾桶 → 确认框 → 删除 → 详情自动关闭、列表刷新；接口核对账号歌单由 13 个恢复为原 10 个；搜索页热门搜索分类 tabs 切换（热搜榜 / 情歌热搜等）、热词点击即搜、输入 `love` / `jay` 约 300ms 后出现联想分组、点击联想词搜索、历史搜索 chips / 单条删除 / 清空全部、`am force-stop` 重启后历史保留。WSA 将 Toast 重定向为 Windows 通知（日志 `WsaToastUI: ShowToast for package: com.yanmusic.mobile`），因此截图不含 Toast。
+- 产物：`artifacts/YanMusicMobile-v0.8.0-alpha.7.apk`（12,992,018 字节，SHA-256 `70ff13582e1f1cc18d8eef27e4907a969136067d75d9a6397255546f196a4088`）；`zipalign -c -P 16 4` 通过，签名证书不变。
+- 截图：`docs/screenshots/v0.8-ui-sidebar-write-alpha7.png`、`v0.8-ui-playlist-create-dialog-alpha7.png`、`v0.8-ui-track-dialog-add-alpha7.png`、`v0.8-ui-add-to-playlist-picker-alpha7.png`、`v0.8-ui-playlist-detail-owned-alpha7.png`、`v0.8-ui-track-remove-from-playlist-alpha7.png`、`v0.8-ui-playlist-delete-dialog-alpha7.png`、`v0.8-ui-playlist-after-remove-alpha7.png`、`v0.8-ui-search-history-hot-alpha7.png`、`v0.8-ui-search-hot-tab-alpha7.png`、`v0.8-ui-search-suggest-alpha7.png`、`v0.8-ui-sidebar-favorited-empty-alpha7.png`。
+
+### 已知限制
+
+- 取消收藏（收藏歌单）未在真机走通：当前账号无收藏歌单，接口构造收藏返回 `30202`；该路径与删除自建歌单共用 `/v2/delete_list`，`canRemove` 与文案由单测覆盖。
+- 侧栏歌单排序、导入未实现；搜索结果无收藏按钮与批量操作。
+- 搜索联想首组上游 `LableName` 为空串，与桌面一致按空标题处理。
+- 正式版前置仍未全部完成：MV 页补全（收藏/清晰度切换/全屏控制）、设置页桌面独有项、播放页余项（空间音效 IR、副歌词逐字染色、高潮刻度/音量/分享/桌面歌词）、微信授权真机验证、短信/密码真实上游、v0.7.0 退出门余项、实体机/竖屏验证。
+
 ## [0.8.0-alpha.6] - 2027-01-01
 
 v0.8 第六个预览版：补齐正式版前置的四项桌面端功能——搜索六分类页签（单曲/歌单/专辑/歌手/歌词/MV）及对应详情与 MV 播放页、登录后首页“推荐歌单（推荐 / Hi-Res）+ 编辑精选”、独立设置页与侧栏账号卡/齿轮入口、侧栏歌单区（自建/收藏歌单）。

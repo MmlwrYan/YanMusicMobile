@@ -57,8 +57,8 @@ android {
         applicationId = "com.yanmusic.mobile"
         minSdk = 26          // AAudio 需要 26+；libmpv 的 AAudio 输出也要求 26+
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.8.0-alpha.6"
+        versionCode = 14
+        versionName = "0.8.0-alpha.7"
 
         buildConfigField("String", "WECHAT_APP_ID", "\"$weChatAppId\"")
         buildConfigField("String", "WECHAT_RELAY_URL", "\"$weChatRelayUrl\"")

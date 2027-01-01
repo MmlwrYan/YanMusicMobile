@@ -83,6 +83,8 @@ data class Track(
     val freeHint: Boolean = false,
     val albumId: String = "",
     val albumAudioId: String = "",
+    /** 歌单条目里的 `fileid`（歌单内序号），仅 `/v4/get_list_all_file` 返回时非空，用于从歌单删除歌曲。 */
+    val playlistFileId: String = "",
     /** 运行时 SAF/文件可用性；不落盘，重启后重新探测。 */
     val localAvailable: Boolean = true,
 ) {
@@ -131,6 +133,8 @@ data class PublicPlaylist(
     val playCount: Long = 0L,
     /** 非空表示这是账号下的歌单（自建/收藏），详情歌曲走 `/v4/get_list_all_file`（按 listid）。 */
     val listId: String = "",
+    /** 账号歌单是否由当前账号创建；只有自建歌单允许在详情内移除歌曲。 */
+    val ownedByMe: Boolean = false,
 )
 
 data class PlaylistSongsPage(

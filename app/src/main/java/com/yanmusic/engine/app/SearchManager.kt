@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +34,26 @@ data class SearchTabState<T>(
     val total: Int = 0,
 )
 
+/** 空查询页的热搜状态：分类来自 `/api/v3/search/hot_tab`，失败时由界面回退本地词条。 */
+data class HotSearchState(
+    val categories: List<HotSearchCategory> = emptyList(),
+    val selectedIndex: Int = 0,
+    val loading: Boolean = false,
+    val loaded: Boolean = false,
+    val error: String? = null,
+) {
+    val currentKeywords: List<HotSearchKeyword>
+        get() = categories.getOrNull(selectedIndex)?.keywords.orEmpty()
+}
+
+/** 输入联想状态：`query` 为发起请求时的输入词，用于丢弃过期响应。 */
+data class SuggestState(
+    val query: String = "",
+    val categories: List<SuggestCategory> = emptyList(),
+    val loading: Boolean = false,
+    val loaded: Boolean = false,
+)
+
 data class SearchState(
     val query: String = "",
     val category: SearchCategory = SearchCategory.Song,
@@ -42,14 +63,23 @@ data class SearchState(
     val artists: SearchTabState<SearchArtist> = SearchTabState(),
     val lyrics: SearchTabState<LyricSearchItem> = SearchTabState(),
     val mvs: SearchTabState<SearchMv> = SearchTabState(),
+    val history: List<String> = emptyList(),
+    val hot: HotSearchState = HotSearchState(),
+    val suggestions: SuggestState = SuggestState(),
 )
 
 /**
  * 搜索六页签的数据加载器：单曲走原有 `/api/v3/search/song`，其余分类走
  * `complexsearch.kugou.com`（与桌面 `server/module/search.js` 相同接口）。
  * 切换分类时懒加载；同一关键词下各分类结果缓存，重新搜索会取消旧请求并清空缓存。
+ *
+ * 同时负责空查询页的搜索历史（DataStore 持久化，语义对齐桌面 `settingStore`）、
+ * 热搜分类（`hot_tab`）与 300ms 防抖的输入联想（`getSearchTip`）。
  */
-class SearchManager(private val auth: AuthManager) {
+class SearchManager(
+    private val auth: AuthManager,
+    private val settingsStore: SettingsStore? = null,
+) {
     private val client = KugouClient()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -58,6 +88,17 @@ class SearchManager(private val auth: AuthManager) {
 
     private val jobs = mutableMapOf<SearchCategory, Job>()
     private val generations = mutableMapOf<SearchCategory, Long>()
+    private var hotJob: Job? = null
+    private var suggestJob: Job? = null
+    private var historyJob: Job? = null
+
+    init {
+        scope.launch {
+            val stored = runCatching { settingsStore?.loadSearchHistory() }.getOrNull().orEmpty()
+            if (stored.isEmpty()) return@launch
+            _state.update { if (it.history.isEmpty()) it.copy(history = stored) else it }
+        }
+    }
 
     fun submit(keyword: String) {
         val query = keyword.trim()
@@ -65,9 +106,150 @@ class SearchManager(private val auth: AuthManager) {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         SearchCategory.entries.forEach { generations[it] = (generations[it] ?: 0L) + 1 }
-        val category = _state.value.category
-        _state.value = SearchState(query = query, category = category)
-        load(category, page = 1, append = false)
+        suggestJob?.cancel()
+        val prev = _state.value
+        _state.value = SearchState(
+            query = query,
+            category = prev.category,
+            history = prev.history,
+            hot = prev.hot,
+            suggestions = SuggestState(),
+        )
+        recordHistory(query)
+        load(category = prev.category, page = 1, append = false)
+    }
+
+    /** 记录搜索历史：去重前置、最多 20 条，并异步写入 DataStore。 */
+    fun recordHistory(keyword: String) {
+        val normalized = SearchHistory.normalize(keyword)
+        if (normalized.isBlank()) return
+        val updated = SearchHistory.add(_state.value.history, normalized)
+        _state.update { it.copy(history = updated) }
+        persistHistory(updated)
+    }
+
+    fun removeHistory(keyword: String) {
+        val updated = SearchHistory.remove(_state.value.history, keyword)
+        if (updated == _state.value.history) return
+        _state.update { it.copy(history = updated) }
+        persistHistory(updated)
+    }
+
+    fun clearHistory() {
+        if (_state.value.history.isEmpty()) return
+        _state.update { it.copy(history = emptyList()) }
+        persistHistory(emptyList())
+    }
+
+    private fun persistHistory(history: List<String>) {
+        val store = settingsStore ?: return
+        historyJob?.cancel()
+        historyJob = scope.launch {
+            runCatching { store.saveSearchHistory(history) }
+        }
+    }
+
+    /** 加载热搜分类；`force` 为 true 时忽略已加载缓存重新请求。 */
+    fun loadHot(force: Boolean = false) {
+        val hot = _state.value.hot
+        if (hot.loading || (hot.loaded && !force)) return
+        hotJob?.cancel()
+        _state.update { it.copy(hot = it.hot.copy(loading = true, error = null)) }
+        hotJob = scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                val categories = client.searchHot(device, auth.sessionSnapshot())
+                _state.update { state ->
+                    val selected = if (categories.isEmpty()) {
+                        0
+                    } else {
+                        state.hot.selectedIndex.coerceIn(0, categories.lastIndex)
+                    }
+                    state.copy(
+                        hot = state.hot.copy(
+                            categories = categories,
+                            selectedIndex = selected,
+                            loading = false,
+                            loaded = true,
+                            error = null,
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                if (auth.sessionSnapshot() != null) auth.onAuthExpired()
+                _state.update {
+                    it.copy(hot = it.hot.copy(loading = false, loaded = true, error = null))
+                }
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        hot = it.hot.copy(
+                            loading = false,
+                            loaded = true,
+                            error = error.message ?: "热门搜索暂时不可用",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectHotCategory(index: Int) {
+        val hot = _state.value.hot
+        if (hot.categories.isEmpty()) return
+        val safe = index.coerceIn(0, hot.categories.lastIndex)
+        if (safe == hot.selectedIndex) return
+        _state.update { it.copy(hot = it.hot.copy(selectedIndex = safe)) }
+    }
+
+    /** 输入联想：300ms 防抖，过期响应按 `suggestions.query` 丢弃。 */
+    fun suggest(keyword: String) {
+        val trimmed = keyword.trim()
+        suggestJob?.cancel()
+        if (trimmed.isBlank()) {
+            _state.update { it.copy(suggestions = SuggestState()) }
+            return
+        }
+        val current = _state.value.suggestions
+        if (current.query == trimmed && current.loaded) return
+        _state.update { it.copy(suggestions = SuggestState(query = trimmed, loading = true)) }
+        suggestJob = scope.launch {
+            delay(SUGGEST_DEBOUNCE_MS)
+            val categories = try {
+                val device = auth.ensureDeviceRegistered()
+                client.searchSuggest(device, auth.sessionSnapshot(), trimmed)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                if (auth.sessionSnapshot() != null) auth.onAuthExpired()
+                emptyList()
+            } catch (error: Throwable) {
+                emptyList()
+            }
+            _state.update { state ->
+                if (state.suggestions.query != trimmed) {
+                    state
+                } else {
+                    state.copy(
+                        suggestions = SuggestState(
+                            query = trimmed,
+                            categories = categories,
+                            loading = false,
+                            loaded = true,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearSuggestions() {
+        suggestJob?.cancel()
+        if (_state.value.suggestions != SuggestState()) {
+            _state.update { it.copy(suggestions = SuggestState()) }
+        }
     }
 
     fun selectCategory(category: SearchCategory) {
@@ -249,5 +431,6 @@ class SearchManager(private val auth: AuthManager) {
 
     companion object {
         const val PAGE_SIZE = 30
+        const val SUGGEST_DEBOUNCE_MS = 300L
     }
 }

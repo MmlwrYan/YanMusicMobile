@@ -73,6 +73,14 @@ import com.yanmusic.engine.ui.theme.YanTheme
 
 internal val DefaultAccent = Color(0xFF0071E3)
 
+/** 歌单写操作上下文：由 [MusicApp] 根部注入，供各处歌曲操作弹窗与歌单详情复用。 */
+internal data class PlaylistActionContext(
+    val userPlaylists: UserPlaylistManager,
+    val authState: AuthUiState,
+)
+
+internal val LocalPlaylistActions = compositionLocalOf<PlaylistActionContext?> { null }
+
 internal enum class MusicTab(val label: String, val icon: ImageVector) {
     Home("为您推荐", Icons.Rounded.AutoAwesome),
     Explore("探索发现", Icons.Rounded.Explore),
@@ -164,6 +172,9 @@ fun MusicApp(
 
     YanMusicTheme(darkTheme = darkTheme, accent = accent, fontFamily = appFontFamily) {
         val palette = YanTheme.palette
+        CompositionLocalProvider(
+            LocalPlaylistActions provides PlaylistActionContext(userPlaylists, authState),
+        ) {
         BackHandler(
             enabled = !showLogin && (
                 showPlayer || showPurchased || tab != MusicTab.Home || catalog.openedPlaylist != null ||
@@ -372,6 +383,7 @@ fun MusicApp(
                     onExport = onExportDiagnostics,
                 )
             }
+        }
         }
     }
 }
@@ -736,6 +748,8 @@ private fun YanSidebar(
     val session = authState.session
     val playlistState by userPlaylists.state.collectAsState()
     var playlistTab by rememberSaveable { mutableStateOf(0) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var pendingRemove by remember { mutableStateOf<UserPlaylistEntry?>(null) }
     LaunchedEffect(session?.userId) {
         val userId = session?.userId ?: 0L
         if (userId > 0L) userPlaylists.load(userId)
@@ -789,6 +803,22 @@ private fun YanSidebar(
                 modifier = Modifier.weight(1f),
             )
             if (session != null) {
+                if (playlistTab == 0) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable { showCreateDialog = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "新建歌单",
+                            tint = palette.textTertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .size(24.dp)
@@ -807,7 +837,7 @@ private fun YanSidebar(
         }
         if (session == null) {
             Text(
-                text = "登录后在这里显示自建与收藏歌单",
+                text = "登录同步云端歌单",
                 color = palette.textTertiary,
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp,
@@ -864,7 +894,7 @@ private fun YanSidebar(
                         )
                     }
                     entries.isEmpty() -> Text(
-                        text = if (playlistTab == 0) "还没有自建歌单" else "还没有收藏歌单",
+                        text = if (playlistTab == 0) "暂无自建歌单" else "暂无收藏内容",
                         color = palette.textTertiary,
                         fontSize = 11.5.sp,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -879,6 +909,7 @@ private fun YanSidebar(
                                     onSelect(MusicTab.Home)
                                     catalog.openPlaylist(entry.toPublicPlaylist())
                                 },
+                                onRemove = if (entry.canRemove) ({ pendingRemove = entry }) else null,
                             )
                         }
                     }
@@ -900,6 +931,24 @@ private fun YanSidebar(
                 color = palette.textTertiary,
                 fontSize = 10.5.sp,
                 modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+    if (showCreateDialog && session != null) {
+        CreatePlaylistDialog(
+            userPlaylists = userPlaylists,
+            onDismiss = { showCreateDialog = false },
+        )
+    }
+    pendingRemove?.let { entry ->
+        if (session != null) {
+            RemovePlaylistDialog(
+                entry = entry,
+                userPlaylists = userPlaylists,
+                onDismiss = { pendingRemove = null },
+                onRemoved = {
+                    if (catalog.openedPlaylist?.listId == entry.listId) catalog.closePlaylist()
+                },
             )
         }
     }
@@ -986,6 +1035,7 @@ private fun SidebarAccountCard(
 private fun SidebarPlaylistRow(
     entry: UserPlaylistEntry,
     onClick: () -> Unit,
+    onRemove: (() -> Unit)? = null,
 ) {
     val palette = YanTheme.palette
     Row(
@@ -1019,6 +1069,22 @@ private fun SidebarPlaylistRow(
                     color = palette.textTertiary,
                     fontSize = 10.sp,
                     maxLines = 1,
+                )
+            }
+        }
+        if (onRemove != null) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = TablerIcons.Trash,
+                    contentDescription = if (entry.isOwner) "删除歌单" else "取消收藏",
+                    tint = palette.textTertiary,
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }
@@ -1353,19 +1419,29 @@ internal fun YanPillButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     filled: Boolean = true,
+    enabled: Boolean = true,
+    danger: Boolean = false,
 ) {
     val palette = YanTheme.palette
     val shape = RoundedCornerShape(11.dp)
+    val background = when {
+        !enabled -> palette.card.copy(alpha = 0.55f)
+        danger -> palette.danger
+        filled -> palette.accent
+        else -> palette.card.copy(alpha = 0.82f)
+    }
+    val borderColor = if (enabled && filled) Color.Transparent else palette.border
+    val contentColor = when {
+        !enabled -> palette.textTertiary
+        filled -> Color.White
+        else -> palette.textPrimary
+    }
     Row(
         modifier = modifier
             .clip(shape)
-            .background(if (filled) palette.accent else palette.card.copy(alpha = 0.82f))
-            .border(
-                width = 1.dp,
-                color = if (filled) Color.Transparent else palette.border,
-                shape = shape,
-            )
-            .yanClickable(pressedScale = YanMotion.PRESS_SCALE_BUTTON, onClick = onClick)
+            .background(background)
+            .border(width = 1.dp, color = borderColor, shape = shape)
+            .yanClickable(pressedScale = YanMotion.PRESS_SCALE_BUTTON, enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1373,14 +1449,14 @@ internal fun YanPillButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (filled) Color.White else palette.textPrimary,
+                tint = contentColor,
                 modifier = Modifier.size(15.dp),
             )
             Spacer(Modifier.width(5.dp))
         }
         Text(
             text = text,
-            color = if (filled) Color.White else palette.textPrimary,
+            color = contentColor,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
         )
@@ -1917,10 +1993,14 @@ internal fun TrackActionDialog(
     track: Track?,
     manager: PlaybackManager,
     onDismiss: () -> Unit,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
 ) {
     if (track == null) return
     val palette = YanTheme.palette
     val favorite = manager.library.value.favorites.any { it.id == track.id }
+    val playlistActions = LocalPlaylistActions.current
+    val session = playlistActions?.authState?.session
+    var pickerOpen by remember(track.id) { mutableStateOf(false) }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -1939,6 +2019,19 @@ internal fun TrackActionDialog(
                     .border(1.dp, palette.border, RoundedCornerShape(22.dp))
                     .padding(horizontal = 14.dp, vertical = 14.dp),
             ) {
+                if (pickerOpen && playlistActions != null && session != null) {
+                    AddToPlaylistPicker(
+                        track = track,
+                        userPlaylists = playlistActions.userPlaylists,
+                        session = session,
+                        onPick = { listId ->
+                            playlistActions.userPlaylists.addSongToPlaylist(listId, track)
+                            onDismiss()
+                        },
+                        onBack = { pickerOpen = false },
+                    )
+                    return@Column
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CoverArt(
                         url = track.coverUrl,
@@ -1993,6 +2086,25 @@ internal fun TrackActionDialog(
                         onDismiss()
                     },
                 )
+                if (session != null) {
+                    TrackMenuAction(
+                        icon = TablerIcons.Playlist,
+                        title = "添加到歌单",
+                        subtitle = "保存到我的自建歌单",
+                        onClick = { pickerOpen = true },
+                    )
+                }
+                if (onRemoveFromPlaylist != null) {
+                    TrackMenuAction(
+                        icon = TablerIcons.Trash,
+                        title = "从歌单删除",
+                        subtitle = "仅从当前歌单移除，不影响收藏",
+                        onClick = {
+                            onRemoveFromPlaylist()
+                            onDismiss()
+                        },
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

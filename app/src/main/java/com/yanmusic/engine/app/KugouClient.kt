@@ -239,6 +239,208 @@ class KugouClient(
         UserPlaylistProtocol.parseSongs(root)
     }
 
+    /** 新建歌单：桌面 `/playlist/add`（type=0 自建）对应的 `/cloudlist.service/v5/add_list`。 */
+    suspend fun createPlaylist(
+        device: KugouDevice,
+        session: KugouSession,
+        name: String,
+        isPrivate: Boolean,
+    ): String? = withContext(Dispatchers.IO) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) throw KugouException("歌单名称不能为空")
+        val nowSeconds = nowSeconds()
+        val body = UserPlaylistProtocol.buildAddListBody(
+            userId = session.userId,
+            token = session.token,
+            name = trimmed,
+            isPrivate = isPrivate,
+        )
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/cloudlist.service/v5/add_list",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = mapOf(
+                "last_time" to nowSeconds.toString(),
+                "last_area" to "gztx",
+                "userid" to session.userId.toString(),
+                "token" to session.token,
+            ),
+        )
+        val root = JSONObject(response.body)
+        ensureFavoritesSuccess(root, "创建歌单失败，请稍后重试")
+        UserPlaylistProtocol.parseCreatedListId(root)
+    }
+
+    /**
+     * 删除自建歌单 / 取消收藏歌单：桌面 `/playlist/del` 对应的 `/v2/delete_list`。
+     * 与云盘加密请求同族的协议：临时 6 位小写 key → AES-CBC-PKCS7 明文 JSON → Base64 字符串作为请求体；
+     * RSA(PKCS1 v1.5) 加密 {aes, uid, token} 放进 query 的 `p`；响应是同一 key 加密的二进制。
+     */
+    suspend fun deletePlaylist(
+        device: KugouDevice,
+        session: KugouSession,
+        listId: String,
+    ): Unit = withContext(Dispatchers.IO) {
+        val numericId = listId.trim().toLongOrNull() ?: throw KugouException("歌单编号无效")
+        val nowSeconds = nowSeconds()
+        val tempKey = KugouProtocol.randomAesKey().take(6)
+        val bodyText = KugouProtocol.aesCbcEncrypt(
+            UserPlaylistProtocol.buildDeleteListPayload(numericId).toString(),
+            tempKey,
+        )
+        val p = KugouProtocol.rsaEncrypt2(
+            JSONObject().apply {
+                put("aes", tempKey)
+                put("uid", session.userId)
+                put("token", session.token)
+            }.toString(),
+        ).uppercase()
+        val params = KugouProtocol.defaultParams(device, session, nowSeconds).apply {
+            put("clienttime", nowSeconds.toString())
+            put("key", KugouProtocol.signParamsKey(nowSeconds.toString()))
+            put("last_area", "gztx")
+            put("last_time", nowSeconds.toString())
+            put("p", p)
+            put("signature", KugouProtocol.signatureAndroid(this, bodyText))
+        }
+        val builder = Request.Builder()
+            .url(buildUrl("https://gateway.kugou.com/v2/delete_list", params))
+            .header("Content-Type", "application/json; charset=utf-8")
+            .header("Accept", "application/json,text/plain,*/*")
+            .header("x-router", "cloudlist.service.kugou.com")
+            .post(bodyText.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        protocolHeaders(device, nowSeconds).forEach { (key, value) -> builder.header(key, value) }
+        val bytes = executeBytes(builder.build())
+        val text = runCatching { KugouProtocol.aesCbcDecrypt(bytes, tempKey) }
+            .getOrElse { bytes.toString(Charsets.UTF_8) }
+        val root = runCatching { JSONObject(text) }.getOrElse {
+            throw KugouException("删除歌单失败，请稍后重试")
+        }
+        ensureFavoritesSuccess(root, "删除歌单失败，请稍后重试")
+    }
+
+    /** 向歌单添加歌曲：桌面 `/playlist/track/add` 对应的 `/cloudlist.service/v6/add_song`。 */
+    suspend fun addPlaylistSongs(
+        device: KugouDevice,
+        session: KugouSession,
+        listId: String,
+        tracks: List<Track>,
+    ): Unit = withContext(Dispatchers.IO) {
+        if (tracks.isEmpty()) return@withContext
+        val numericId = listId.trim().toLongOrNull() ?: throw KugouException("歌单编号无效")
+        val nowSeconds = nowSeconds()
+        val body = UserPlaylistProtocol.buildAddSongsBody(
+            userId = session.userId,
+            token = session.token,
+            listId = numericId,
+            tracks = tracks,
+        )
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/cloudlist.service/v6/add_song",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraParams = mapOf(
+                "last_time" to nowSeconds.toString(),
+                "last_area" to "gztx",
+                "userid" to session.userId.toString(),
+                "token" to session.token,
+            ),
+        )
+        val root = JSONObject(response.body)
+        ensureFavoritesSuccess(root, "添加到歌单失败，请稍后重试")
+        val data = root.optJSONObject("data")
+        if (data != null && data.has("status") && data.optInt("status", 1) != 1) {
+            throw KugouException("添加到歌单失败，请稍后重试")
+        }
+    }
+
+    /** 从歌单移除歌曲：桌面 `/playlist/track/del` 对应的 `/v4/delete_songs`（`fileid` 为歌单条目序号）。 */
+    suspend fun removePlaylistSongs(
+        device: KugouDevice,
+        session: KugouSession,
+        listId: String,
+        fileIds: List<String>,
+    ): Unit = withContext(Dispatchers.IO) {
+        val ids = fileIds.mapNotNull { it.trim().toLongOrNull() }.distinct()
+        if (ids.isEmpty()) throw KugouException("歌曲编号无效，无法从歌单移除")
+        val body = UserPlaylistProtocol.buildDeleteSongsBody(
+            userId = session.userId,
+            token = session.token,
+            listId = listId.trim(),
+            fileIds = ids,
+        )
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v4/delete_songs",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf("x-router" to "cloudlist.service.kugou.com"),
+        )
+        val root = JSONObject(response.body)
+        ensureFavoritesSuccess(root, "从歌单删除失败，请稍后重试")
+    }
+
+    /**
+     * 热搜分类与关键词：桌面 `/search/hot` 对应的 `/api/v3/search/hot_tab`（x-router msearch）。
+     * 上游失败或为空时回退到 mobilecdn 活动热词；两者都不可用返回空列表，由界面回退本地词条。
+     */
+    suspend fun searchHot(
+        device: KugouDevice,
+        session: KugouSession?,
+    ): List<HotSearchCategory> = withContext(Dispatchers.IO) {
+        val categories = runCatching {
+            val root = getAndroidJson(
+                baseUrl = "https://gateway.kugou.com",
+                path = "/api/v3/search/hot_tab",
+                query = linkedMapOf("navid" to "1", "plat" to "2"),
+                device = device,
+                session = session,
+                extraHeaders = mapOf("x-router" to "msearch.kugou.com"),
+            )
+            if (root.optInt("status", 0) == 1) SearchProtocol.parseHotCategories(root) else emptyList()
+        }.getOrDefault(emptyList())
+        if (categories.isNotEmpty()) return@withContext categories
+        runCatching {
+            val root = JSONObject(getText("http://mobilecdn.kugou.com/api/v3/search/hot?format=json&plat=0"))
+            if (root.optInt("status", 0) == 1) SearchProtocol.parseFallbackHot(root) else emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    /** 搜索联想：桌面 `/search/suggest` 对应的 `/v2/getSearchTip`（x-router searchtip）。 */
+    suspend fun searchSuggest(
+        device: KugouDevice,
+        session: KugouSession?,
+        keyword: String,
+    ): List<SuggestCategory> = withContext(Dispatchers.IO) {
+        val trimmed = keyword.trim()
+        if (trimmed.isBlank()) return@withContext emptyList()
+        val root = getAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v2/getSearchTip",
+            query = linkedMapOf(
+                "keyword" to trimmed,
+                "AlbumTipCount" to "10",
+                "CorrectTipCount" to "10",
+                "MVTipCount" to "10",
+                "MusicTipCount" to "10",
+                "radiotip" to "1",
+            ),
+            device = device,
+            session = session,
+            extraHeaders = mapOf("x-router" to "searchtip.kugou.com"),
+        )
+        if (root.optInt("status", 0) != 1) return@withContext emptyList()
+        SearchProtocol.parseSuggestCategories(root)
+    }
+
     /** 编辑精选：桌面 `/top/ip` 对应的 `musicadservice.kugou.com/v1/daily_recommend`。 */
     suspend fun topIp(
         device: KugouDevice,

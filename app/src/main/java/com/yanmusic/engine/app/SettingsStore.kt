@@ -245,6 +245,17 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /** 搜索历史：与桌面 `settingStore.searchHistory` 同语义，最多 20 条、新词前置。 */
+    suspend fun loadSearchHistory(): List<String> =
+        SearchHistory.decode(store.data.first()[KEY_SEARCH_HISTORY])
+
+    suspend fun saveSearchHistory(history: List<String>) {
+        store.edit {
+            it[KEY_SEARCH_HISTORY] = SearchHistory.encode(history.take(SearchHistory.MAX_ITEMS))
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
     companion object {
         const val SCHEMA_VERSION = 1
         private val KEY_QUALITY = stringPreferencesKey("quality")
@@ -270,6 +281,7 @@ class SettingsStore(context: Context) {
         private val KEY_LYRIC_UNPLAYED_COLOR = stringPreferencesKey("lyric_unplayed_color")
         private val KEY_LYRIC_FILTER_ENABLED = booleanPreferencesKey("lyric_filter_enabled")
         private val KEY_LYRIC_FILTER_PATTERN = stringPreferencesKey("lyric_filter_pattern")
+        private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history")
         private val KEY_SCHEMA_VERSION = intPreferencesKey("schema_version")
         private val settingsCorrupted = AtomicBoolean(false)
 

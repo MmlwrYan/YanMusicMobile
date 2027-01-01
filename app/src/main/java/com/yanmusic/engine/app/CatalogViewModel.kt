@@ -221,6 +221,16 @@ class CatalogViewModel(private val auth: AuthManager? = null) : ViewModel() {
         loadPlaylistPage(playlist, if (playlistPage == 0) 1 else playlistPage + 1)
     }
 
+    /** 从歌单删除成功后本地移除该行并同步数量，避免整页重载闪动。 */
+    fun removePlaylistTrack(trackId: String) {
+        val before = playlistTracks.size
+        playlistTracks = playlistTracks.filterNot { it.id == trackId }
+        if (playlistTracks.size == before) return
+        openedPlaylist = openedPlaylist?.let { playlist ->
+            if (playlist.songCount > 0) playlist.copy(songCount = (playlist.songCount - 1).coerceAtLeast(0)) else playlist
+        }
+    }
+
     private fun loadPlaylistPage(playlist: PublicPlaylist, page: Int) {
         playlistJob?.cancel()
         playlistLoading = true

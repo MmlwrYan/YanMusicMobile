@@ -2769,3 +2769,22 @@ body 为 `{groupid, biz:1009, switch:{chat: 1|2}}`（1 开、2 关）；`setChat
 - MV 播放依赖系统 `VideoView` 与上游返回的 mp4/mkv 直链，兼容性与全屏控制有限；如需清晰度切换/字幕/全屏手势，后续可评估 ExoPlayer。
 - 设置页未新增桌面独有设置项；侧栏歌单暂无新建/删除/排序/导入。
 - 新增 `SearchProtocolTest` 10 例（共 208 例单测通过）；WSA 真机验收见 `VERIFICATION-v0.8.0-alpha.6.md`。
+
+## ADR-051：侧栏歌单写操作与搜索补全（v0.8.0-alpha.7，2027-01-01）
+
+**背景**：alpha.6 的侧栏歌单区只支持浏览/刷新/打开，搜索页的热词为本地固定词条且无历史与联想。桌面端分别由 `Sidebar.vue` + `AddToPlaylistDialog.vue` + `SongList.vue` + `PlaylistDetail.vue` + `server/module/playlist_{add,del,tracks_add,tracks_del}.js`、`SearchDiscovery.vue` + `SearchHeader.vue` + `setting.ts` + `server/module/{search_hot,search_suggest}.js` 实现。
+
+**决策**：
+
+1. **歌单写操作协议**：新建走 `gateway.kugou.com/cloudlist.service/v5/add_list`（Android 签名，`type=0` 带 `last_time/last_area=gztx/userid/token`，`is_pri` 取用户开关）；删除/取消收藏走 `gateway.kugou.com/v2/delete_list`（`x-router: cloudlist.service.kugou.com`），请求体为 `{listid, total_ver:0, type:1}` 经 AES-CBC-PKCS7 加密后的 Base64 字符串，`p = rsaEncrypt2({aes:key, uid, token}).uppercase()`，`key=signParamsKey(clienttime)`，响应按同 key 解密；加歌走 `/cloudlist.service/v6/add_song`（`mixsongid` 取搜索结果的 `album_audio_id`，`name` 为“歌手 - 歌名”）；删歌走 `/v4/delete_songs`，`fileid` **必须**用 `get_list_all_file` 返回的歌单内序号（`Track.playlistFileId`），传 `mixsongid` 上游返回成功但歌曲不会删除（实测）。
+2. **最终一致性轮询**：实测 `add_list`/`delete_list` 后 `get_all_list` 约 1.5~2.5 秒才反映变化，因此 `UserPlaylistManager` 在写操作成功后以“变更前列表”为基准轮询刷新（最多 5 次、间隔 700ms，列表变化即停），而非固定延迟后单次刷新；写操作互斥（同一时刻仅一个 mutation），结果经 `SharedFlow` 由 `MusicActivity` 统一弹 Toast，登录失效触发 `onAuthExpired()`。
+3. **可删除判定**：沿用桌面 `canRemovePlaylist = !(source !== 2 && type === 0 && isDefault)`（`isDefault = is_def 1/2 || is_default === 1`），默认收藏/我喜欢不显示删除按钮；`PublicPlaylist.ownedByMe` 由 `list_create_userid == userId && source != 2` 得出，决定歌单详情是否提供“从歌单删除”。
+4. **搜索历史**：纯函数 `SearchHistory`（trim、去重前置、最多 20 条、JSON 编解码容错）+ `SettingsStore` DataStore 键 `search_history`，与桌面 `setting.ts` 语义一致；不做账号同步。
+5. **热词与联想回退链**：热词优先 `/api/v3/search/hot_tab`（`navid=1&plat=2`，`x-router: msearch.kugou.com`），失败/为空回退 `mobilecdn /api/v3/search/hot`（归为单一分类“热门搜索”），再为空回退本地默认词条；联想走 `/v2/getSearchTip`（`x-router: searchtip.kugou.com`），300ms 防抖并按输入词丢弃过期响应，过滤 `LableName == "MV"` 分组（与桌面 `extractSuggestionCategories` 一致；上游首组标签为空串，与桌面一样按空标题处理）。
+6. **搜索页空态判定**：内容分支以输入框文本判空（而非已提交的 `ui.query`），清空输入即回到历史/热门发现页——验收时发现原实现清空后仍停留在上次结果，已修复。
+
+**后果**：
+
+- 侧栏歌单可完成新建、删除、加歌、删歌的完整闭环，与桌面共用同一上游与文案；取消收藏复用同一删除接口，但当前测试账号无收藏歌单（接口构造收藏返回 30202），真机只走通自建歌单路径。
+- 上游最终一致性延迟由轮询掩盖，写操作到侧栏更新最多约 4 秒；若上游继续变慢需要调整重试次数/间隔。
+- 新增 `PlaylistWriteProtocolTest` 12 例（共 220 例单测通过）；WSA 验收见 `VERIFICATION-v0.8.0-alpha.7.md`。

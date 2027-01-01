@@ -45,6 +45,24 @@ data class SearchPage<out T>(
     val total: Int,
 )
 
+/** 热词条目：`keyword` 为搜索词，`reason` 为上游给出的上榜说明（可为空）。 */
+data class HotSearchKeyword(
+    val keyword: String,
+    val reason: String = "",
+)
+
+/** 热搜分类（桌面 `hot_tab` 的 `data.list[]`，如“热搜榜 / 飙升榜 / DJ榜”）。 */
+data class HotSearchCategory(
+    val name: String,
+    val keywords: List<HotSearchKeyword> = emptyList(),
+)
+
+/** 搜索联想分组（桌面 `getSearchTip` 的 `data[]`，已过滤 MV 分组）。 */
+data class SuggestCategory(
+    val label: String,
+    val suggestions: List<String> = emptyList(),
+)
+
 /**
  * 酷狗分类搜索（`complexsearch.kugou.com`，桌面端 `server/module/search.js` 对应接口）与 MV 取链响应解析。
  *
@@ -222,6 +240,69 @@ object SearchProtocol {
             }
         }
         return SearchPage(items = items, total = total(root, items.size))
+    }
+
+    /** 热搜分类：`/api/v3/search/hot_tab` 的 `data.list[].{name, keywords[].{keyword, reason}}`。 */
+    fun parseHotCategories(root: JSONObject): List<HotSearchCategory> {
+        val list = root.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
+        val result = ArrayList<HotSearchCategory>()
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            val name = item.optString("name").trim()
+            if (name.isBlank()) continue
+            val rawKeywords = item.optJSONArray("keywords") ?: continue
+            val keywords = ArrayList<HotSearchKeyword>()
+            for (j in 0 until rawKeywords.length()) {
+                val entry = rawKeywords.optJSONObject(j) ?: continue
+                val keyword = entry.optString("keyword").trim()
+                if (keyword.isBlank()) continue
+                if (keywords.any { it.keyword == keyword }) continue
+                keywords += HotSearchKeyword(keyword = keyword, reason = entry.optString("reason").trim())
+            }
+            if (keywords.isEmpty()) continue
+            result += HotSearchCategory(name = name, keywords = keywords)
+        }
+        return result
+    }
+
+    /** 备用热词：`mobilecdn /api/v3/search/hot` 的 `data.info[].keyword`，归为单一“热门搜索”分类。 */
+    fun parseFallbackHot(root: JSONObject): List<HotSearchCategory> {
+        val info = root.optJSONObject("data")?.optJSONArray("info") ?: return emptyList()
+        val keywords = ArrayList<HotSearchKeyword>()
+        for (i in 0 until info.length()) {
+            val item = info.optJSONObject(i) ?: continue
+            val keyword = firstNonBlank(
+                item.optString("keyword"),
+                item.optString("word"),
+                item.optString("name"),
+            )
+            if (keyword.isBlank()) continue
+            if (keywords.any { it.keyword == keyword }) continue
+            keywords += HotSearchKeyword(keyword = keyword)
+        }
+        return if (keywords.isEmpty()) emptyList() else listOf(HotSearchCategory("热门搜索", keywords))
+    }
+
+    /** 搜索联想：`/v2/getSearchTip` 的 `data[].{LableName, RecordDatas[].HintInfo}`，过滤 MV 分组。 */
+    fun parseSuggestCategories(root: JSONObject): List<SuggestCategory> {
+        val data = root.optJSONArray("data") ?: return emptyList()
+        val result = ArrayList<SuggestCategory>()
+        for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i) ?: continue
+            val label = item.optString("LableName").trim()
+            if (label.equals("MV", ignoreCase = true)) continue
+            val records = item.optJSONArray("RecordDatas") ?: continue
+            val suggestions = ArrayList<String>()
+            for (j in 0 until records.length()) {
+                val text = records.optJSONObject(j)?.optString("HintInfo").orEmpty().trim()
+                if (text.isBlank()) continue
+                if (suggestions.contains(text)) continue
+                suggestions += text
+            }
+            if (suggestions.isEmpty()) continue
+            result += SuggestCategory(label = label, suggestions = suggestions)
+        }
+        return result
     }
 
     /** MV 取链：`data[hash].downurl` 优先，其次 `backupdownurl` 第一条；没有可用地址返回 null。 */

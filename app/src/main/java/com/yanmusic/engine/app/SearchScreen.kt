@@ -2,10 +2,13 @@ package com.yanmusic.engine.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,8 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -38,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -86,9 +93,18 @@ fun SearchScreen(
     val ui by search.state.collectAsState()
     var query by rememberSaveable { mutableStateOf(ui.query) }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
+    val trimmedQuery = query.trim()
+    val typing = query.isNotBlank() && trimmedQuery != ui.query
     val runSearch: () -> Unit = {
         focusManager.clearFocus()
-        search.submit(query)
+        val keyword = query.trim()
+        query = keyword
+        search.submit(keyword)
+    }
+    val pickKeyword: (String) -> Unit = { keyword ->
+        query = keyword
+        focusManager.clearFocus()
+        search.submit(keyword)
     }
 
     val openedAlbum = authState.albumDetail.album
@@ -141,78 +157,344 @@ fun SearchScreen(
         )
         SearchBar(
             query = query,
-            onQueryChange = { query = it },
+            onQueryChange = { value ->
+                query = value
+                search.suggest(value)
+            },
             onSearch = runSearch,
-            onClear = { query = "" },
+            onClear = {
+                query = ""
+                search.clearSuggestions()
+            },
         )
-        if (ui.query.isBlank()) {
-            Spacer(Modifier.height(22.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.LocalFireDepartment,
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(19.dp),
-                )
-                Text(
-                    text = "热门搜索",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 7.dp),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf("纯音乐", "周杰伦", "轻音乐", "电音", "经典老歌").forEach { keyword ->
-                    YanChip(
-                        text = keyword,
-                        selected = false,
-                        onClick = {
-                            query = keyword
-                            focusManager.clearFocus()
-                            search.submit(keyword)
-                        },
+        when {
+            typing -> {
+                Spacer(Modifier.height(12.dp))
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    SearchSuggestionsPanel(
+                        suggestions = ui.suggestions,
+                        query = trimmedQuery,
+                        onPick = pickKeyword,
                     )
                 }
             }
-            Spacer(Modifier.height(22.dp))
-            SearchHintCard()
-        } else {
-            Spacer(Modifier.height(12.dp))
-            YanSegmentedTabs(
-                labels = SearchCategory.entries.map { it.label },
-                selectedIndex = ui.category.ordinal,
-                onSelect = { search.selectCategory(SearchCategory.entries[it]) },
-            )
-            Spacer(Modifier.height(12.dp))
-            SearchResultsHeader(
-                ui = ui,
-                state = state,
-                manager = manager,
-                onOpenPlayer = onOpenPlayer,
-                onRetry = { search.retry() },
-            )
-            Spacer(Modifier.height(6.dp))
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                SearchResults(
+            // 输入框被清空时回到发现页（历史搜索 / 热门搜索），而不是继续展示上一次的搜索结果
+            query.isBlank() -> {
+                Spacer(Modifier.height(14.dp))
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    SearchDiscovery(search = search, ui = ui, onPick = pickKeyword)
+                }
+            }
+            else -> {
+                Spacer(Modifier.height(12.dp))
+                YanSegmentedTabs(
+                    labels = SearchCategory.entries.map { it.label },
+                    selectedIndex = ui.category.ordinal,
+                    onSelect = { search.selectCategory(SearchCategory.entries[it]) },
+                )
+                Spacer(Modifier.height(12.dp))
+                SearchResultsHeader(
                     ui = ui,
                     state = state,
                     manager = manager,
-                    columns = columns,
-                    search = search,
                     onOpenPlayer = onOpenPlayer,
-                    onMore = { actionTrack = it },
-                    onOpenPlaylist = { catalog.openPlaylist(it) },
-                    onOpenAlbum = onOpenAlbum,
-                    onOpenArtist = onOpenArtist,
-                    onOpenMv = onOpenMv,
+                    onRetry = { search.retry() },
                 )
+                Spacer(Modifier.height(6.dp))
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    SearchResults(
+                        ui = ui,
+                        state = state,
+                        manager = manager,
+                        columns = columns,
+                        search = search,
+                        onOpenPlayer = onOpenPlayer,
+                        onMore = { actionTrack = it },
+                        onOpenPlaylist = { catalog.openPlaylist(it) },
+                        onOpenAlbum = onOpenAlbum,
+                        onOpenArtist = onOpenArtist,
+                        onOpenMv = onOpenMv,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val DefaultHotKeywords = listOf(
+    HotSearchKeyword("纯音乐"),
+    HotSearchKeyword("周杰伦"),
+    HotSearchKeyword("轻音乐"),
+    HotSearchKeyword("电音"),
+    HotSearchKeyword("经典老歌"),
+)
+
+/**
+ * 空查询页：对照桌面 `SearchDiscovery.vue` 的“历史搜索”与“热门搜索”。
+ * 历史来自本地 DataStore；热门搜索来自 `/api/v3/search/hot_tab` 的分类与关键词，
+ * 上游不可用时回退到默认词条。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchDiscovery(
+    search: SearchManager,
+    ui: SearchState,
+    onPick: (String) -> Unit,
+) {
+    val palette = YanTheme.palette
+    LaunchedEffect(Unit) { search.loadHot() }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 24.dp),
+    ) {
+        if (ui.history.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "历史搜索",
+                    color = palette.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable { search.clearHistory() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = TablerIcons.Trash,
+                        contentDescription = "清除搜索历史",
+                        tint = palette.textTertiary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ui.history.forEach { keyword ->
+                    HistoryChip(
+                        keyword = keyword,
+                        onClick = { onPick(keyword) },
+                        onRemove = { search.removeHistory(keyword) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.LocalFireDepartment,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(19.dp),
+            )
+            Text(
+                text = "热门搜索",
+                color = palette.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 7.dp),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        val hot = ui.hot
+        if (hot.loading && hot.categories.isEmpty()) {
+            Text(
+                text = "加载中…",
+                color = palette.textSecondary,
+                fontSize = 12.5.sp,
+                modifier = Modifier.padding(vertical = 6.dp),
+            )
+        } else {
+            if (hot.categories.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    hot.categories.forEachIndexed { index, category ->
+                        val active = index == hot.selectedIndex
+                        Text(
+                            text = category.name,
+                            color = if (active) palette.accent else palette.textSecondary,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (active) palette.accentSoft else Color.Transparent)
+                                .clickable { search.selectHotCategory(index) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            val keywords = if (hot.categories.isNotEmpty()) hot.currentKeywords else DefaultHotKeywords
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                keywords.forEach { item ->
+                    val label = if (item.reason.isNotBlank() && item.reason != item.keyword) {
+                        "${item.keyword} • ${item.reason}"
+                    } else {
+                        item.keyword
+                    }
+                    YanChip(
+                        text = label,
+                        selected = false,
+                        onClick = { onPick(item.keyword) },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(22.dp))
+        SearchHintCard()
+    }
+}
+
+@Composable
+private fun HistoryChip(
+    keyword: String,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val palette = YanTheme.palette
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(palette.card.copy(alpha = 0.76f))
+            .border(1.dp, palette.border.copy(alpha = 0.9f), shape)
+            .yanClickable(pressedScale = YanMotion.PRESS_SCALE_BUTTON, onClick = onClick)
+            .padding(start = 11.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.History,
+            contentDescription = null,
+            tint = palette.textTertiary,
+            modifier = Modifier.size(13.dp),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = keyword,
+            color = palette.textSecondary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "删除历史记录 $keyword",
+                tint = palette.textTertiary,
+                modifier = Modifier.size(12.dp),
+            )
+        }
+    }
+}
+
+/** 输入联想下拉：分组展示 `getSearchTip` 的建议，点击即搜索；过期响应按 query 丢弃。 */
+@Composable
+private fun SearchSuggestionsPanel(
+    suggestions: SuggestState,
+    query: String,
+    onPick: (String) -> Unit,
+) {
+    val palette = YanTheme.palette
+    val stale = suggestions.query != query
+    val loading = stale || suggestions.loading
+    val categories = if (stale) emptyList() else suggestions.categories
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 16.dp),
+    ) {
+        if (loading && categories.isEmpty()) {
+            item(key = "suggestLoading") {
+                Text(
+                    text = "正在获取建议…",
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
+                )
+            }
+        } else if (categories.isEmpty()) {
+            item(key = "suggestEmpty") {
+                Text(
+                    text = "暂无建议",
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
+                )
+            }
+        } else {
+            categories.forEach { category ->
+                item(key = "suggestGroup:${category.label}") {
+                    Text(
+                        text = category.label,
+                        color = palette.textTertiary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp,
+                        modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp),
+                    )
+                }
+                items(
+                    count = category.suggestions.size,
+                    key = { index -> "suggest:${category.label}:${category.suggestions[index]}" },
+                ) { index ->
+                    val text = category.suggestions[index]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onPick(text) }
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = palette.textTertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = text,
+                            color = palette.textPrimary,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = palette.textTertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
         }
     }

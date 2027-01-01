@@ -16,7 +16,12 @@ data class UserPlaylistEntry(
     val isDefault: Boolean = false,
     val isPrivate: Boolean = false,
     val createTime: Long = 0L,
+    val source: Int = 1,
+    val type: Int = 0,
 ) {
+    /** 桌面 `canRemovePlaylist`：默认歌单（默认收藏 / 我喜欢）不可删除或取消收藏。 */
+    val canRemove: Boolean get() = !(source != 2 && type == 0 && isDefault)
+
     fun toPublicPlaylist(): PublicPlaylist = PublicPlaylist(
         specialId = listId.ifBlank { gid },
         name = name,
@@ -25,6 +30,7 @@ data class UserPlaylistEntry(
         songCount = songCount,
         playCount = playCount,
         listId = listId,
+        ownedByMe = isOwner,
     )
 }
 
@@ -84,6 +90,8 @@ object UserPlaylistProtocol {
                     item.optInt("is_def", 0) == 2,
                 isPrivate = item.optInt("is_pri", 0) == 1 || item.optInt("is_private", 0) == 1,
                 createTime = item.optLong("create_time", item.optLong("addtime", 0L)),
+                source = source,
+                type = item.optInt("type", 0),
             )
         }
         return result
@@ -178,7 +186,94 @@ object UserPlaylistProtocol {
                 item.optString("album_audio_id"),
                 item.optString("audio_id"),
             ),
+            playlistFileId = firstNonBlank(item.optString("fileid"), item.optString("file_id")),
         )
+    }
+
+    /** `/cloudlist.service/v5/add_list` 新建歌单请求体（桌面 `playlist_add.js` 的 type=0 自建分支）。 */
+    fun buildAddListBody(userId: Long, token: String, name: String, isPrivate: Boolean): JSONObject =
+        JSONObject().apply {
+            put("userid", userId)
+            put("token", token)
+            put("total_ver", 0)
+            put("name", name)
+            put("type", 0)
+            put("source", 1)
+            put("is_pri", if (isPrivate) 1 else 0)
+            put("list_create_userid", userId)
+            put("list_create_listid", 0)
+            put("list_create_gid", "")
+            put("from_shupinmv", 0)
+        }
+
+    /** 从 `add_list` 响应读取新建歌单的 listid；缺失返回 null。 */
+    fun parseCreatedListId(root: JSONObject): String? {
+        val data = root.optJSONObject("data") ?: return null
+        val info = data.optJSONObject("info") ?: data
+        return firstNonBlank(info.optString("listid"), info.optString("list_create_listid"))
+            .takeIf { it.isNotBlank() && it != "0" }
+    }
+
+    /** 歌单内条目名称：桌面 `buildPlaylistTrackPayload` 的 `song.name`，即“歌手 - 歌名”。 */
+    fun trackDisplayName(track: Track): String {
+        val artist = track.artist.trim()
+        val title = track.title.trim()
+        return if (artist.isBlank() || artist == "未知歌手") title else "$artist - $title"
+    }
+
+    /** `/cloudlist.service/v6/add_song` 请求体，逐曲对应桌面 `buildPlaylistTrackPayload`。 */
+    fun buildAddSongsBody(userId: Long, token: String, listId: Long, tracks: List<Track>): JSONObject =
+        JSONObject().apply {
+            put("userid", userId)
+            put("token", token)
+            put("listid", listId)
+            put("list_ver", 0)
+            put("type", 0)
+            put("slow_upload", 1)
+            put("scene", "false;null")
+            put(
+                "data",
+                JSONArray().apply {
+                    tracks.forEach { track ->
+                        put(
+                            JSONObject().apply {
+                                put("number", 1)
+                                put("name", trackDisplayName(track))
+                                put("hash", track.hash)
+                                put("size", 0)
+                                put("sort", 0)
+                                put("timelen", 0)
+                                put("bitrate", 0)
+                                put("album_id", track.albumId.trim().toLongOrNull() ?: 0L)
+                                put("mixsongid", track.albumAudioId.trim().toLongOrNull() ?: 0L)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+
+    /** `/v4/delete_songs` 请求体；`fileid` 取歌单条目里的 `fileid`（不是 mixsongid）。 */
+    fun buildDeleteSongsBody(userId: Long, token: String, listId: String, fileIds: List<Long>): JSONObject =
+        JSONObject().apply {
+            put("listid", listId)
+            put("userid", userId)
+            put(
+                "data",
+                JSONArray().apply {
+                    fileIds.forEach { fileId -> put(JSONObject().put("fileid", fileId)) }
+                },
+            )
+            put("type", 0)
+            put("token", token)
+            put("list_ver", 0)
+        }
+
+    /** `/v2/delete_list` 加密前的明文（桌面 `playlist_del.js`：listid / total_ver / type=1）。 */
+    fun buildDeleteListPayload(listId: Long): JSONObject = JSONObject().apply {
+        put("listid", listId)
+        put("total_ver", 0)
+        put("type", 1)
     }
 
     private fun stripAudioExtension(raw: String): String {

@@ -37,7 +37,7 @@ class YanApplication : Application() {
         cloud = CloudManager(auth)
         listenTogether = ListenTogetherManager(auth, playback = manager)
         home = HomeManager(auth)
-        search = SearchManager(auth)
+        search = SearchManager(auth, SettingsStore(this))
         userPlaylists = UserPlaylistManager(auth)
         auth.onSessionChanged = {
             manager.onAccountChanged()

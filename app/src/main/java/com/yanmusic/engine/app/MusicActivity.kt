@@ -172,6 +172,11 @@ class MusicActivity : ComponentActivity() {
                     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                 }
             }
+            LaunchedEffect(userPlaylists) {
+                userPlaylists.messages.collect { message ->
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                }
+            }
             CompositionLocalProvider(LocalReduceMotion provides reducedMotion) {
                 MusicApp(
                     manager = manager,
