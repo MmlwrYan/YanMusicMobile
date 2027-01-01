@@ -2687,3 +2687,53 @@ body 为 `{groupid, biz:1009, switch:{chat: 1|2}}`（1 开、2 关）；`setChat
 - **未验证**：真实手机/平板启动器覆盖安装新包后的图标截屏（含旧图标缓存刷新）；部分把图标
   栅格化到不透明黑底的系统界面可能显示四角暗弧（WSA Settings 已复现，SplashScreen 无）；
   monochrome 主题图标着色未在 Android 13+ 设备验证。
+
+---
+
+## ADR-049：一起听“发现房间 / 我的房间”、已加载筛选与邀请链接（对齐桌面）
+
+**日期**：2027-01-01
+**状态**：已实施（协议/状态机/界面 + 合成夹具单测；真实账号与 WSA 交互未验证）
+
+### 背景
+
+桌面 `views/listenTogether/index.vue` 的房间浏览区提供“发现房间 / 我的房间”范围切换、对已加载
+房间的搜索与标签筛选（`filteredRooms`/`roomTags`，标签键 `${id}:${name}`，合并 `tags` 与
+`musicStyles`），以及复制房间邀请链接（`shareRoom` → `createShareTarget('listen-together', …)`
+→ `buildShareText`）。Android 端此前只有推荐列表分页与按房间号加入。
+
+### 决定
+
+1. **协议**：`MUSIC_HISTORY = "/youth/v1/genting/history"`（GET，仅 `last_id`）；`musicRoomListQuery`
+   支持 `tagId`（写入 `tags`）；`musicRoomHistoryQuery(lastId)`。`ListenTogetherRoom` 新增
+   `musicStyles`：优先解析 `music_style_list`，为空时把 `music_style` 按逗号拆 id，用桌面
+   `STUDY_MUSIC_STYLE_NAMES`（5 杂食 / 10 轻音乐 / 29 治愈 / 32 安静 / 37 元气）与已解析标签名映射。
+2. **筛选（客户端）**：`allTags` 合并 `tags + musicStyles` 并按 `${id}:${name}` 去重；
+   `roomTagCounts` 统计出现次数并按次数降序、同次数按名称排序；`filterRooms` 标签精确匹配键，
+   搜索忽略大小写匹配房间名、房主、频道、当前歌曲/歌手与标签名。与桌面一致，**不请求上游筛选**，
+   仅对已加载数据生效；`tagId` 只保留在协议/客户端参数层，界面默认传空。
+3. **我的房间**：`selectRoomScope(MINE)` 触发 `loadOwnedRooms`：读取房间历史、按房间 id 去重取前
+   20 间，以 5 路并发拉取详情校验仍有效（已关闭或“房间不存在/已解散/20005/55006”剔除，其他错误
+   保留历史条目待重试），仅保留 `isOwner(room, session.userId)` 的房间。`dismissOwnedRoom` 调用
+   既有解散接口，成功后从 `ownedRooms` 与 `rooms` 移除并提示；若解散的是当前会话房间则复用
+   `clearLocalSession`。切换范围不重置搜索词/标签（由界面状态持有），进入页面时清理分享提示。
+4. **邀请链接**：`roomShareUrl` 复刻桌面 `buildShareUrl` + `buildShareWebUrl`：内层
+   `yanmusic://listen-together/<id>?roomType=<n>&roomName=<name>`（query 值按 URLSearchParams 编码），
+   外层 `https://mmlwryan.github.io/YanMusic/share/?target=<内层编码>`；`roomShareText` 与桌面
+   `buildShareText` 同结构（`<分享者> 给你分享了一起听「<房间名>」，快去看看吧\n<url>`），分享者取
+   会话昵称、空则 `YanMusic`。会话页“邀请链接”复制完整文案，列表行“分享”复制同一文案；移动端
+   不解析打开该落地页，只负责复制分享。
+5. **界面**：`ListenTogetherScreen` 房间列表新增范围 chips、筛选输入框与刷新按钮（原错误/空态
+   按范围与筛选状态切换文案）、“全部标签 + 标签(计数)”横向 chips、分享提示；“我的房间”行提供
+   “结束/进入”，“发现房间”行提供“分享/加入”。
+
+### 验证
+
+- 新增 4 项单测：`roomListQueryCarriesTagAndHistoryQueryUsesLastId`、
+  `roomParsesMusicStyleListAndDelimitedFallback`、`roomTagsCountsAndFilteringFollowDesktopSemantics`、
+  `roomShareUrlAndTextMatchDesktopShareFormat`（分享 URL 用 Node 按桌面 `URLSearchParams` 行为
+  逐字符核对，确认 roomName 为二次编码）。完整单测 **176 例通过、0 失败**，`:app:assembleDebug`
+  成功。
+- **未验证**：真实账号调用 `history`/`tags`/详情校验与 `update_info` 的返回结构；WSA 上登录后的
+  房间列表、我的房间、标签与分享交互（无可用账号凭据，且本轮 WSA 正在做长播验收，未安装新包）；
+  分享落地页在浏览器中的实际打开效果。

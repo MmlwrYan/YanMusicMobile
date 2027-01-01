@@ -1261,6 +1261,7 @@ class KugouClient(
         session: KugouSession,
         page: Int = 1,
         pageSize: Int = 20,
+        tagId: String = "",
     ): ListenTogetherRoomPage = withContext(Dispatchers.IO) {
         val root = postAndroidJson(
             baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
@@ -1269,10 +1270,27 @@ class KugouClient(
             device = device,
             session = session,
             nowMs = System.currentTimeMillis(),
-            extraParams = ListenTogetherProtocol.musicRoomListQuery(page, pageSize),
+            extraParams = ListenTogetherProtocol.musicRoomListQuery(page, pageSize, tagId),
         ).let { JSONObject(it.body) }
         ensureListenTogetherSuccess(root, "一起听房间加载失败，请稍后重试")
         ListenTogetherProtocol.parseRoomPage(root, roomType = 0)
+    }
+
+    /** 一起听：众乐房历史（“我的房间”来源），按桌面 `/youth/v1/genting/history`。 */
+    suspend fun listenTogetherRoomHistory(
+        device: KugouDevice,
+        session: KugouSession,
+        lastId: Long = 0L,
+    ): List<ListenTogetherRoom> = withContext(Dispatchers.IO) {
+        val root = getAndroidJson(
+            baseUrl = ListenTogetherProtocol.GATEWAY_BASE,
+            path = ListenTogetherProtocol.MUSIC_HISTORY,
+            query = ListenTogetherProtocol.musicRoomHistoryQuery(lastId),
+            device = device,
+            session = session,
+        )
+        ensureListenTogetherSuccess(root, "一起听房间历史加载失败，请稍后重试")
+        ListenTogetherProtocol.parseRoomList(root, roomType = 0)
     }
 
     suspend fun listenTogetherRoomDetail(

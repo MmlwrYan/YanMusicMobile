@@ -5,6 +5,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,7 +17,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+/** 一起听房间列表范围：发现房间（推荐列表）/ 我的房间（历史 + 当前会话，仅房主本人）。 */
+enum class ListenTogetherRoomScope { DISCOVER, MINE }
+
 data class ListenTogetherUiState(
+    val roomScope: ListenTogetherRoomScope = ListenTogetherRoomScope.DISCOVER,
     val roomsLoading: Boolean = false,
     val roomsLoaded: Boolean = false,
     val roomsError: String? = null,
@@ -24,6 +31,13 @@ data class ListenTogetherUiState(
     val roomsNotice: String = "",
     val roomsPage: Int = 0,
     val loadingMore: Boolean = false,
+    /** 我的房间：来自房间历史并逐个校验仍有效，仅保留当前用户为房主的房间。 */
+    val ownedRooms: List<ListenTogetherRoom> = emptyList(),
+    val ownedLoading: Boolean = false,
+    val ownedLoaded: Boolean = false,
+    val ownedError: String? = null,
+    /** 正在结束的我的房间 id（列表行）。 */
+    val dismissingRoomId: String? = null,
     val joiningRoomId: String? = null,
     val creating: Boolean = false,
     val activeRoom: ListenTogetherRoom? = null,
@@ -78,12 +92,14 @@ class ListenTogetherManager(
 
     private var lastUserId: Long? = null
     private var roomsJob: Job? = null
+    private var ownedJob: Job? = null
     private var actionJob: Job? = null
     private var pollJob: Job? = null
     private var heartbeatJob: Job? = null
     private var resumeJob: Job? = null
     private var controlJob: Job? = null
     private var roomsGeneration = 0L
+    private var ownedGeneration = 0L
     private var sessionGeneration = 0L
     private var screenActive = false
     private var localForwardJob: Job? = null
@@ -102,14 +118,17 @@ class ListenTogetherManager(
         if (lastUserId == userId) return
         lastUserId = userId
         roomsGeneration++
+        ownedGeneration++
         sessionGeneration++
         roomsJob?.cancel()
+        ownedJob?.cancel()
         actionJob?.cancel()
         localForwardJob?.cancel()
         localForwardJob = null
         localGraceUntilMs = 0L
         stopTimers()
         roomsJob = null
+        ownedJob = null
         actionJob = null
         _state.value = ListenTogetherUiState()
     }
@@ -232,6 +251,142 @@ class ListenTogetherManager(
                         loadingMore = false,
                         roomsError = error.message ?: "加载更多一起听房间失败，请稍后重试",
                     )
+                }
+            }
+        }
+    }
+
+    /** 切换“发现房间 / 我的房间”；首次进入“我的房间”或强制刷新时重新读取历史。 */
+    fun selectRoomScope(scope: ListenTogetherRoomScope) {
+        val current = _state.value
+        if (current.roomScope == scope) return
+        _state.update { it.copy(roomScope = scope, roomsError = null, ownedError = null, message = null) }
+        when (scope) {
+            ListenTogetherRoomScope.DISCOVER -> if (!_state.value.roomsLoaded) loadRooms()
+            ListenTogetherRoomScope.MINE -> loadOwnedRooms(force = !_state.value.ownedLoaded)
+        }
+    }
+
+    /**
+     * “我的房间”：按桌面语义读取 `/youth/v1/genting/history`，逐个校验房间仍有效（详情不关闭、
+     * 非已解散错误），仅保留当前用户为房主的房间；最多 20 间，详情并发 5 路。
+     */
+    fun loadOwnedRooms(force: Boolean = false) {
+        val session = auth.sessionSnapshot() ?: return
+        val current = _state.value
+        if (current.ownedLoading || (current.ownedLoaded && !force)) return
+        val generation = ++ownedGeneration
+        ownedJob?.cancel()
+        _state.update { it.copy(ownedLoading = true, ownedError = null, message = null) }
+        ownedJob = scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                val history = client.listenTogetherRoomHistory(device, session, 0L)
+                if (generation != ownedGeneration) return@launch
+                val candidates = history.filter { it.roomType == 0 && it.id.isNotBlank() }
+                    .distinctBy { it.id }
+                    .take(OWNED_ROOM_LIMIT)
+                val resolved = coroutineScope {
+                    candidates.chunked(OWNED_DETAIL_PARALLELISM).flatMap { chunk ->
+                        chunk.map { room ->
+                            async {
+                                try {
+                                    val detail = client.listenTogetherRoomDetail(device, session, room.id)
+                                    if (detail.closed) null else detail
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (expired: KugouAuthExpiredException) {
+                                    throw expired
+                                } catch (error: Throwable) {
+                                    // 已解散/不存在直接剔除；其他错误保留历史条目，稍后仍可重试。
+                                    if (isRoomGone(error)) null else room
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+                if (generation != ownedGeneration) return@launch
+                val owned = resolved.filterNotNull()
+                    .filter { ListenTogetherProtocol.isOwner(it, session.userId) }
+                    .distinctBy { it.id }
+                    .take(OWNED_ROOM_LIMIT)
+                _state.update { it.copy(ownedLoading = false, ownedLoaded = true, ownedRooms = owned) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == ownedGeneration) {
+                    _state.update {
+                        it.copy(ownedLoading = false, ownedError = "登录已失效，请重新登录")
+                    }
+                }
+            } catch (error: Throwable) {
+                if (generation != ownedGeneration) return@launch
+                _state.update {
+                    it.copy(
+                        ownedLoading = false,
+                        ownedError = error.message ?: "我的房间加载失败，请稍后重试",
+                    )
+                }
+            }
+        }
+    }
+
+    /** 在我的房间列表中结束某个房间（房主操作）：成功后从列表与发现列表中移除。 */
+    fun dismissOwnedRoom(roomId: String) {
+        if (roomId.isBlank() || _state.value.dismissingRoomId != null) return
+        val session = auth.sessionSnapshot() ?: return
+        val generation = sessionGeneration
+        _state.update { it.copy(dismissingRoomId = roomId, ownedError = null, message = null) }
+        scope.launch {
+            try {
+                val device = auth.ensureDeviceRegistered()
+                client.listenTogetherDismissRoom(device, session, roomId)
+                if (generation != sessionGeneration) return@launch
+                if (_state.value.activeRoom?.id == roomId) {
+                    clearLocalSession("已结束一起听房间")
+                    _state.update { state ->
+                        state.copy(
+                            dismissingRoomId = null,
+                            ownedRooms = state.ownedRooms.filterNot { it.id == roomId },
+                            rooms = state.rooms.filterNot { it.id == roomId },
+                        )
+                    }
+                } else {
+                    _state.update { state ->
+                        state.copy(
+                            dismissingRoomId = null,
+                            ownedRooms = state.ownedRooms.filterNot { it.id == roomId },
+                            rooms = state.rooms.filterNot { it.id == roomId },
+                            message = "已结束一起听房间",
+                        )
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: KugouAuthExpiredException) {
+                auth.onAuthExpired()
+                if (generation == sessionGeneration) {
+                    _state.update { it.copy(dismissingRoomId = null, ownedError = "登录已失效，请重新登录") }
+                }
+            } catch (error: Throwable) {
+                if (generation != sessionGeneration) return@launch
+                if (isRoomGone(error)) {
+                    _state.update { state ->
+                        state.copy(
+                            dismissingRoomId = null,
+                            ownedRooms = state.ownedRooms.filterNot { it.id == roomId },
+                            rooms = state.rooms.filterNot { it.id == roomId },
+                            message = "房间已解散或不存在",
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            dismissingRoomId = null,
+                            ownedError = error.message ?: "结束一起听房间失败，请稍后重试",
+                        )
+                    }
                 }
             }
         }
@@ -1555,6 +1710,8 @@ class ListenTogetherManager(
 
     private companion object {
         const val ROOM_PAGE_SIZE = 20
+        const val OWNED_ROOM_LIMIT = 20
+        const val OWNED_DETAIL_PARALLELISM = 5
         const val POLL_INTERVAL_MS = 5_000L
         const val SUMMARY_EVERY = 3
         const val HEARTBEAT_INTERVAL_MS = 55_000L

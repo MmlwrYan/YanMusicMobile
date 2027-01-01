@@ -891,4 +891,128 @@ class ListenTogetherProtocolTest {
             ListenTogetherProtocol.chatSwitchMessage("room-9", 42L, "房主", true, 1L).text,
         )
     }
+
+    @Test
+    fun roomListQueryCarriesTagAndHistoryQueryUsesLastId() {
+        assertEquals("", ListenTogetherProtocol.musicRoomListQuery(1, 20)["tags"])
+        assertEquals("29:治愈", ListenTogetherProtocol.musicRoomListQuery(2, 20, "29:治愈")["tags"])
+        assertEquals("1", ListenTogetherProtocol.musicRoomListQuery(2, 20, "29:治愈")["page"])
+        assertEquals(mapOf("last_id" to "0"), ListenTogetherProtocol.musicRoomHistoryQuery())
+        assertEquals(mapOf("last_id" to "120"), ListenTogetherProtocol.musicRoomHistoryQuery(120L))
+        assertEquals(mapOf("last_id" to "0"), ListenTogetherProtocol.musicRoomHistoryQuery(-5L))
+        assertEquals("/youth/v1/genting/history", ListenTogetherProtocol.MUSIC_HISTORY)
+    }
+
+    @Test
+    fun roomParsesMusicStyleListAndDelimitedFallback() {
+        val fromList = ListenTogetherProtocol.parseRoom(
+            JSONObject(
+                """
+                {
+                  "room_id": "r1",
+                  "room_name": "风格列表房",
+                  "room_type": 0,
+                  "tag_list": [{"tag_id": 7, "tag_name": "摇滚"}],
+                  "music_style_list": [{"music_style_id": 29, "music_style_name": "治愈"}]
+                }
+                """,
+            ),
+        )!!
+        assertEquals(listOf("摇滚"), fromList.tags.map { it.name })
+        assertEquals(listOf(ListenTogetherTag("29", "治愈")), fromList.musicStyles)
+
+        val fromDelimited = ListenTogetherProtocol.parseRoom(
+            JSONObject(
+                """
+                {
+                  "room_id": "r2",
+                  "room_name": "分隔风格房",
+                  "room_type": 0,
+                  "music_style": "5,10,99",
+                  "tag_list": [{"tag_id": 99, "tag_name": "自定义"}]
+                }
+                """,
+            ),
+        )!!
+        assertEquals(
+            listOf("杂食", "轻音乐", "自定义"),
+            fromDelimited.musicStyles.map { it.name },
+        )
+        assertEquals(
+            listOf("5", "10", "99"),
+            fromDelimited.musicStyles.map { it.id },
+        )
+        assertTrue(
+            ListenTogetherProtocol.parseRoom(JSONObject("""{"room_id":"r3","room_type":0}"""))!!.musicStyles.isEmpty(),
+        )
+    }
+
+    @Test
+    fun roomTagsCountsAndFilteringFollowDesktopSemantics() {
+        val rooms = listOf(
+            ListenTogetherProtocol.parseRoom(
+                JSONObject(
+                    """
+                    {
+                      "room_id": "a", "room_name": "夜跑电台", "room_type": 0,
+                      "user_info": {"userid": "u1", "nick_name": "房主甲"},
+                      "song_info": {"song_name": "夜曲", "authors": [{"author_name": "周杰伦"}]},
+                      "tag_list": [{"tag_id": 1, "tag_name": "运动"}],
+                      "music_style_list": [{"music_style_id": 29, "music_style_name": "治愈"}]
+                    }
+                    """,
+                ),
+            )!!,
+            ListenTogetherProtocol.parseRoom(
+                JSONObject(
+                    """
+                    {
+                      "room_id": "b", "room_name": "午后书房", "room_type": 0,
+                      "user_info": {"userid": "u2", "nick_name": "房主乙"},
+                      "song_info": {"song_name": "晴天", "authors": [{"author_name": "周杰伦"}]},
+                      "tag_list": [{"tag_id": 1, "tag_name": "运动"}, {"tag_id": 2, "tag_name": "学习"}]
+                    }
+                    """,
+                ),
+            )!!,
+        )
+        val tags = ListenTogetherProtocol.roomTagCounts(rooms)
+        assertEquals(3, tags.size)
+        assertEquals(ListenTogetherProtocol.RoomTagCount("1:运动", "运动", 2), tags.first())
+        assertEquals(listOf("学习", "治愈"), tags.drop(1).map { it.name })
+
+        assertEquals(listOf("a", "b"), ListenTogetherProtocol.filterRooms(rooms, "").map { it.id })
+        assertEquals(listOf("a"), ListenTogetherProtocol.filterRooms(rooms, "治愈").map { it.id })
+        assertEquals(listOf("a"), ListenTogetherProtocol.filterRooms(rooms, "", "29:治愈").map { it.id })
+        assertEquals(listOf("a", "b"), ListenTogetherProtocol.filterRooms(rooms, "", "1:运动").map { it.id })
+        assertEquals(listOf("b"), ListenTogetherProtocol.filterRooms(rooms, "晴天").map { it.id })
+        assertEquals(listOf("a"), ListenTogetherProtocol.filterRooms(rooms, "房主甲").map { it.id })
+        assertEquals(listOf("b"), ListenTogetherProtocol.filterRooms(rooms, "学习").map { it.id })
+        assertTrue(ListenTogetherProtocol.filterRooms(rooms, "不存在").isEmpty())
+        assertTrue(ListenTogetherProtocol.filterRooms(rooms, "", "9:不存在").isEmpty())
+    }
+
+    @Test
+    fun roomShareUrlAndTextMatchDesktopShareFormat() {
+        val room = ListenTogetherRoom(id = "room-77", name = "周末 放松 (夜)", roomType = 0)
+        val url = ListenTogetherProtocol.roomShareUrl(room)
+        // 与桌面 buildShareUrl + buildShareWebUrl 一致：roomName 先经 URLSearchParams 编码，再随 target 二次编码。
+        assertEquals(
+            "https://mmlwryan.github.io/YanMusic/share/?target=" +
+                "yanmusic%3A%2F%2Flisten-together%2Froom-77%3FroomType%3D0%26roomName%3D" +
+                "%25E5%2591%25A8%25E6%259C%25AB%2B%25E6%2594%25BE%25E6%259D%25BE%2B" +
+                "%2528%25E5%25A4%259C%2529",
+            url,
+        )
+        assertEquals(
+            "小明 给你分享了一起听「周末 放松 (夜)」，快去看看吧\n$url",
+            ListenTogetherProtocol.roomShareText(room, "  小明 "),
+        )
+        assertEquals(
+            "YanMusic 给你分享了一起听，快去看看吧\n${ListenTogetherProtocol.roomShareUrl(room.copy(name = ""))}",
+            ListenTogetherProtocol.roomShareText(room.copy(name = ""), "  "),
+        )
+        assertEquals("", ListenTogetherProtocol.roomShareUrl(room.copy(id = "  ")))
+        assertEquals("", ListenTogetherProtocol.roomShareText(room.copy(id = ""), "小明"))
+    }
 }

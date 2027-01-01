@@ -2,6 +2,7 @@ package com.yanmusic.engine.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,8 +53,9 @@ import com.yanmusic.engine.ui.theme.YanTheme
 import kotlin.math.max
 
 /**
- * 一起听（众乐房）：房间列表、按房间号加入、创建房间、会话详情/成员/远端播放状态展示、
- * 房间歌单本机播放与跟随/回传、房间聊天、点歌与待唱处理、听众端最近队列、心跳与离开/结束；房间历史与发现尚未接入。
+ * 一起听（众乐房）：房间发现/我的房间、客户端筛选（搜索 + 标签）、按房间号加入、创建房间、
+ * 邀请链接、会话详情/成员/远端播放状态展示、房间歌单本机播放与跟随/回传、房间聊天、
+ * 点歌与待唱处理、听众端最近队列、心跳与离开/结束。
  */
 @Composable
 fun ListenTogetherScreen(
@@ -69,10 +71,24 @@ fun ListenTogetherScreen(
     val session = authState.session
     var createOpen by rememberSaveable { mutableStateOf(false) }
     var joinInput by rememberSaveable { mutableStateOf("") }
+    var roomSearch by rememberSaveable { mutableStateOf("") }
+    var selectedTagKey by rememberSaveable { mutableStateOf("") }
     var copiedRoomId by remember { mutableStateOf(false) }
+    var copiedShare by remember { mutableStateOf(false) }
+    var shareMessage by remember { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboardManager.current
     val queueAudios = remember(playerState.queue) {
         ListenTogetherProtocol.audioRefsFromTracks(playerState.queue)
+    }
+    val shareRoom: (ListenTogetherRoom) -> Unit = { room ->
+        val text = ListenTogetherProtocol.roomShareText(room, session?.nickname.orEmpty())
+        if (text.isNotBlank()) {
+            clipboard.setText(AnnotatedString(text))
+            copiedShare = true
+            shareMessage = "房间链接已复制，可直接邀请好友进入"
+        } else {
+            shareMessage = "这个房间暂时无法分享"
+        }
     }
 
     LaunchedEffect(session?.userId) {
@@ -100,6 +116,7 @@ fun ListenTogetherScreen(
     val activeRoomId = state.activeRoom?.id
     LaunchedEffect(activeRoomId) {
         copiedRoomId = false
+        copiedShare = false
     }
 
     if (session == null) {
@@ -152,10 +169,12 @@ fun ListenTogetherScreen(
             listen = listen,
             horizontalPadding = horizontalPadding,
             copiedRoomId = copiedRoomId,
+            copiedShare = copiedShare,
             onCopyRoomId = {
                 clipboard.setText(AnnotatedString(activeRoom.id))
                 copiedRoomId = true
             },
+            onShareRoom = { shareRoom(activeRoom) },
             onBack = onBack,
         )
     } else {
@@ -164,6 +183,16 @@ fun ListenTogetherScreen(
             listen = listen,
             joinInput = joinInput,
             onJoinInputChange = { joinInput = it },
+            roomSearch = roomSearch,
+            onRoomSearchChange = { roomSearch = it },
+            selectedTagKey = selectedTagKey,
+            onTagSelect = { key -> selectedTagKey = if (selectedTagKey == key) "" else key },
+            onScopeSelect = { scope ->
+                shareMessage = null
+                listen.selectRoomScope(scope)
+            },
+            shareMessage = shareMessage,
+            onShareRoom = { room -> shareRoom(room) },
             queueAudiosCount = queueAudios.size,
             horizontalPadding = horizontalPadding,
             onCreate = { createOpen = true },
@@ -190,13 +219,36 @@ private fun RoomsContent(
     listen: ListenTogetherManager,
     joinInput: String,
     onJoinInputChange: (String) -> Unit,
+    roomSearch: String,
+    onRoomSearchChange: (String) -> Unit,
+    selectedTagKey: String,
+    onTagSelect: (String) -> Unit,
+    onScopeSelect: (ListenTogetherRoomScope) -> Unit,
+    shareMessage: String?,
+    onShareRoom: (ListenTogetherRoom) -> Unit,
     queueAudiosCount: Int,
     horizontalPadding: Dp,
     onCreate: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = YanTheme.palette
-    val busy = state.joiningRoomId != null || state.creating || state.leaving
+    val busy = state.joiningRoomId != null || state.creating || state.leaving || state.dismissingRoomId != null
+    val mine = state.roomScope == ListenTogetherRoomScope.MINE
+    val sourceRooms = remember(state.rooms, state.ownedRooms, mine) {
+        (if (mine) state.ownedRooms else state.rooms).filter { it.roomType == 0 }
+    }
+    val roomTags = remember(sourceRooms) { ListenTogetherProtocol.roomTagCounts(sourceRooms) }
+    val filteredRooms = remember(sourceRooms, roomSearch, selectedTagKey) {
+        ListenTogetherProtocol.filterRooms(sourceRooms, roomSearch, selectedTagKey)
+    }
+    val listLoading = if (mine) state.ownedLoading else state.roomsLoading
+    val listLoaded = if (mine) state.ownedLoaded else state.roomsLoaded
+    val listError = if (mine) state.ownedError else state.roomsError
+    val hasFilter = roomSearch.isNotBlank() || selectedTagKey.isNotBlank()
+    val refreshList: () -> Unit = {
+        listen.clearErrors()
+        if (mine) listen.loadOwnedRooms(force = true) else listen.loadRooms(force = true)
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -215,7 +267,7 @@ private fun RoomsContent(
         }
         item(key = "togetherNotice") {
             Text(
-                text = "当前支持浏览/加入/创建房间、查看成员、房间歌单与播放状态、房主在会话页控制房间播放/切歌/±10秒、跟随远端并把本机对房间歌曲的播放/暂停/拖动进度/切歌回传房间、手动本机播放（不回传）、心跳、离开/结束；聊天与点歌均已接入（房主在待唱列表处理点歌请求）。",
+                text = "支持发现房间/我的房间、筛选已加载房间、加入/创建房间、邀请链接、成员与房间歌单、房间播放控制与跟随回传、聊天、点歌待唱、心跳与离开/结束。",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 17.sp,
@@ -226,6 +278,90 @@ private fun RoomsContent(
                     .background(palette.accentSoft)
                     .padding(horizontal = 12.dp, vertical = 9.dp),
             )
+        }
+        item(key = "togetherScopeTabs") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                YanChip(
+                    text = "发现房间",
+                    selected = !mine,
+                    onClick = { onScopeSelect(ListenTogetherRoomScope.DISCOVER) },
+                )
+                Spacer(Modifier.width(8.dp))
+                YanChip(
+                    text = "我的房间",
+                    selected = mine,
+                    onClick = { onScopeSelect(ListenTogetherRoomScope.MINE) },
+                )
+            }
+        }
+        item(key = "togetherSearch") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val shape = RoundedCornerShape(12.dp)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(shape)
+                        .background(palette.card.copy(alpha = 0.85f))
+                        .border(1.dp, palette.border.copy(alpha = 0.8f), shape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (roomSearch.isBlank()) {
+                            Text(
+                                text = if (mine) "筛选我的众乐房、房主或歌曲" else "筛选已加载的众乐房、房主或歌曲",
+                                color = palette.textTertiary,
+                                fontSize = 12.5.sp,
+                            )
+                        }
+                        BasicTextField(
+                            value = roomSearch,
+                            onValueChange = onRoomSearchChange,
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                if (listLoading) {
+                    Text("刷新中…", color = palette.textSecondary, fontSize = 12.sp)
+                } else {
+                    YanPillButton(text = "刷新", filled = false, onClick = refreshList)
+                }
+            }
+        }
+        if (!mine && roomTags.isNotEmpty()) {
+            item(key = "togetherTags") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    YanChip(
+                        text = "全部标签",
+                        selected = selectedTagKey.isBlank(),
+                        onClick = { onTagSelect("") },
+                    )
+                    roomTags.forEach { tag ->
+                        Spacer(Modifier.width(8.dp))
+                        YanChip(
+                            text = "${tag.name} ${tag.count}",
+                            selected = selectedTagKey == tag.key,
+                            onClick = { onTagSelect(tag.key) },
+                        )
+                    }
+                }
+            }
         }
         item(key = "togetherJoinById") {
             Row(
@@ -303,19 +439,22 @@ private fun RoomsContent(
                 }
             }
         }
-        state.roomsError?.let { error ->
+        shareMessage?.let { tip ->
+            item(key = "togetherShareTip") {
+                Text(
+                    text = tip,
+                    color = palette.success,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
+        listError?.let { error ->
             item(key = "togetherRoomsError") {
                 YanInlineMessage(
                     text = error,
                     actionLabel = if (!busy) "刷新列表" else null,
-                    onAction = if (!busy) {
-                        {
-                            listen.clearErrors()
-                            listen.loadRooms(force = true)
-                        }
-                    } else {
-                        null
-                    },
+                    onAction = if (!busy) refreshList else null,
                     modifier = Modifier.padding(top = 10.dp),
                 )
             }
@@ -332,21 +471,28 @@ private fun RoomsContent(
         }
         item(key = "togetherRoomsTitle") {
             YanSectionTitle(
-                title = "众乐房",
-                subtitle = if (state.roomsLoaded) {
-                    "已加载 ${state.rooms.size} 个 / 服务器总数 ${max(state.roomsTotal, state.rooms.size)}"
-                } else {
-                    null
+                title = if (mine) "我的众乐房" else "众乐房",
+                subtitle = when {
+                    mine && listLoaded -> "已加载 ${sourceRooms.size} 间" +
+                        if (hasFilter) " · 筛选后 ${filteredRooms.size} 间" else ""
+                    !mine && state.roomsLoaded ->
+                        "已加载 ${state.rooms.size} 个 / 服务器总数 ${max(state.roomsTotal, state.rooms.size)}" +
+                            if (hasFilter) " · 筛选后 ${filteredRooms.size} 个" else ""
+                    else -> null
                 },
             )
         }
         when {
-            state.roomsLoading && state.rooms.isEmpty() -> item(key = "togetherRoomsLoading") {
+            listLoading && sourceRooms.isEmpty() -> item(key = "togetherRoomsLoading") {
                 YanLoadingRows(rows = 5)
             }
-            !state.roomsLoading && state.roomsError == null && state.roomsLoaded && state.rooms.isEmpty() -> item(key = "togetherRoomsEmpty") {
+            !listLoading && listError == null && listLoaded && filteredRooms.isEmpty() -> item(key = "togetherRoomsEmpty") {
                 Text(
-                    text = "暂时没有可加入的众乐房。点击上方“加入”或稍后刷新。",
+                    text = when {
+                        mine -> "还没有可管理的众乐房。近期创建且仍有效的众乐房会显示在这里。"
+                        hasFilter -> "没有找到匹配的房间。试试清除房间标签或搜索条件。"
+                        else -> "暂时没有可加入的众乐房。点击上方“加入”或稍后刷新。"
+                    },
                     color = palette.textSecondary,
                     fontSize = 12.5.sp,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
@@ -354,17 +500,21 @@ private fun RoomsContent(
             }
         }
         items(
-            items = state.rooms,
+            items = filteredRooms,
             key = { room -> "togetherRoom:${room.id}" },
         ) { room ->
             ListenTogetherRoomRow(
                 room = room,
                 joining = state.joiningRoomId == room.id,
+                dismissing = state.dismissingRoomId == room.id,
+                mine = mine,
                 busy = busy,
                 onJoin = { listen.joinRoom(room) },
+                onDismiss = { listen.dismissOwnedRoom(room.id) },
+                onShare = { onShareRoom(room) },
             )
         }
-        if (state.rooms.isNotEmpty()) {
+        if (!mine && state.rooms.isNotEmpty()) {
             item(key = "togetherRoomsFooter") {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
@@ -397,8 +547,12 @@ private fun RoomsContent(
 private fun ListenTogetherRoomRow(
     room: ListenTogetherRoom,
     joining: Boolean,
+    dismissing: Boolean,
+    mine: Boolean,
     busy: Boolean,
     onJoin: () -> Unit,
+    onDismiss: () -> Unit,
+    onShare: () -> Unit,
 ) {
     val palette = YanTheme.palette
     val shape = RoundedCornerShape(16.dp)
@@ -431,8 +585,19 @@ private fun ListenTogetherRoomRow(
             Spacer(Modifier.width(8.dp))
             when {
                 joining -> Text("加入中…", color = palette.accent, fontSize = 12.sp)
+                dismissing -> Text("结束中…", color = palette.textSecondary, fontSize = 12.sp)
                 busy -> Text("处理中…", color = palette.textSecondary, fontSize = 12.sp)
-                else -> YanPillButton(text = "加入", onClick = onJoin)
+                else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (mine) {
+                        YanPillButton(text = "结束", filled = false, onClick = onDismiss)
+                        Spacer(Modifier.width(8.dp))
+                        YanPillButton(text = "进入", onClick = onJoin)
+                    } else {
+                        YanPillButton(text = "分享", filled = false, onClick = onShare)
+                        Spacer(Modifier.width(8.dp))
+                        YanPillButton(text = "加入", onClick = onJoin)
+                    }
+                }
             }
         }
         if (room.currentSongName.isNotBlank()) {
@@ -455,7 +620,7 @@ private fun ListenTogetherRoomRow(
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
-        val tags = room.tags.map { it.name }.filter { it.isNotBlank() }
+        val tags = ListenTogetherProtocol.allTags(room).map { it.name.ifBlank { it.id } }.filter { it.isNotBlank() }
         if (tags.isNotEmpty()) {
             Text(
                 text = tags.joinToString(" · "),
@@ -476,7 +641,9 @@ private fun SessionContent(
     listen: ListenTogetherManager,
     horizontalPadding: Dp,
     copiedRoomId: Boolean,
+    copiedShare: Boolean,
     onCopyRoomId: () -> Unit,
+    onShareRoom: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = YanTheme.palette
@@ -542,15 +709,25 @@ private fun SessionContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (copiedRoomId) "已复制房间号，可发给好友加入" else "复制房间号邀请好友",
-                        color = if (copiedRoomId) palette.success else palette.textSecondary,
+                        text = when {
+                            copiedShare -> "房间链接已复制，可直接邀请好友进入"
+                            copiedRoomId -> "已复制房间号，可发给好友加入"
+                            else -> "复制房间号或邀请链接邀请好友"
+                        },
+                        color = if (copiedRoomId || copiedShare) palette.success else palette.textSecondary,
                         fontSize = 11.5.sp,
                         modifier = Modifier.weight(1f),
                     )
                     YanPillButton(
-                        text = if (copiedRoomId) "已复制" else "复制",
+                        text = if (copiedRoomId) "已复制" else "复制房间号",
                         filled = false,
                         onClick = onCopyRoomId,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    YanPillButton(
+                        text = if (copiedShare) "已复制" else "邀请链接",
+                        filled = true,
+                        onClick = onShareRoom,
                     )
                 }
                 if (room.notice.isNotBlank()) {

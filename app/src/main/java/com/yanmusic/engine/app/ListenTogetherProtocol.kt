@@ -52,6 +52,8 @@ data class ListenTogetherRoom(
     val closed: Boolean = false,
     val closeReason: String = "",
     val tags: List<ListenTogetherTag> = emptyList(),
+    /** 音乐风格标签（桌面 `musicStyles`）；房间筛选与标签行与 `tags` 合并使用。 */
+    val musicStyles: List<ListenTogetherTag> = emptyList(),
     val memberPreviews: List<ListenTogetherMemberPreview> = emptyList(),
     val audios: List<ListenTogetherAudioRef> = emptyList(),
 )
@@ -165,18 +167,28 @@ object ListenTogetherProtocol {
     const val MUSIC_PLAYER_OPERATION = "/youth/v1/genting/music_player_opr"
     const val MUSIC_PLAYLIST = "/youth/v1/genting/music_fetch_list"
     const val MUSIC_RECENT_LIST = "/youth/v1/genting/music_recent_list"
+    const val MUSIC_HISTORY = "/youth/v1/genting/history"
+    const val SHARE_WEB_BASE_URL = "https://mmlwryan.github.io/YanMusic/share/"
 
     fun bizFor(roomType: Int): String = MUSIC_BIZ
 
-    fun musicRoomListQuery(page: Int, pageSize: Int): Map<String, String> = linkedMapOf(
+    fun musicRoomListQuery(
+        page: Int,
+        pageSize: Int,
+        tagId: String = "",
+    ): Map<String, String> = linkedMapOf(
         "page" to (page.coerceAtLeast(1) - 1).toString(),
         "pagesize" to pageSize.coerceIn(1, 100).toString(),
         "loop_pick" to "0",
-        "tags" to "",
+        "tags" to tagId.trim(),
         "room_biz" to MUSIC_BIZ,
     )
 
     fun musicRoomListBody(): JSONObject = JSONObject().put("data", JSONArray())
+
+    /** 房间历史（“我的房间”）：`/youth/v1/genting/history` 仅接受 last_id。 */
+    fun musicRoomHistoryQuery(lastId: Long = 0L): Map<String, String> =
+        linkedMapOf("last_id" to lastId.coerceAtLeast(0L).toString())
 
     fun roomDetailQuery(roomId: String): Map<String, String> = linkedMapOf(
         "roomid" to roomId,
@@ -870,6 +882,23 @@ object ListenTogetherProtocol {
         parseTag(record)?.let { tag ->
             if (tags.none { it.id == tag.id && it.name == tag.name }) tags += tag
         }
+        val musicStyles = mutableListOf<ListenTogetherTag>()
+        parseTagList(record.opt("music_style_list")).forEach { tag ->
+            if (musicStyles.none { it.id == tag.id && it.name == tag.name }) musicStyles += tag
+        }
+        if (musicStyles.isEmpty()) {
+            // 桌面：music_style 为逗号分隔的 id，名称优先取已知学习室风格名与已解析标签名。
+            readString(record, "music_style").split(',').forEach { raw ->
+                val id = raw.trim()
+                if (id.isEmpty()) return@forEach
+                val name = MUSIC_STYLE_NAMES[id]
+                    ?: tags.firstOrNull { it.id == id }?.name
+                    ?: id
+                if (musicStyles.none { it.id == id && it.name == name }) {
+                    musicStyles += ListenTogetherTag(id, name)
+                }
+            }
+        }
         val sourceRoomType = readOptionalInt(record, "room_type")
         val roomType = forcedRoomType ?: sourceRoomType ?: 1
         val memberCount = readOptionalLong(
@@ -911,6 +940,7 @@ object ListenTogetherProtocol {
             closed = closed,
             closeReason = readString(record, "show_msg", "close_reason", "closeReason"),
             tags = tags,
+            musicStyles = musicStyles,
             memberPreviews = memberPreviews,
             audios = audios,
         )
@@ -1064,6 +1094,92 @@ object ListenTogetherProtocol {
             (base - 1 + size) % size
         }
     }
+
+    /** 桌面 `STUDY_MUSIC_STYLE_NAMES`：详情里 `music_style` 分隔 id 的已知名称。 */
+    private val MUSIC_STYLE_NAMES = mapOf(
+        "5" to "杂食",
+        "10" to "轻音乐",
+        "29" to "治愈",
+        "32" to "安静",
+        "37" to "元气",
+    )
+
+    /** 标签键与桌面一致：`${id}:${name}`。 */
+    fun tagKeyOf(tag: ListenTogetherTag): String = "${tag.id}:${tag.name}"
+
+    /** 房间的全部内容标签 + 音乐风格（去重），用于标签行与筛选。 */
+    fun allTags(room: ListenTogetherRoom): List<ListenTogetherTag> =
+        (room.tags + room.musicStyles).distinctBy { tagKeyOf(it) }
+
+    data class RoomTagCount(val key: String, val name: String, val count: Int)
+
+    /** 已加载房间的标签及出现次数：次数降序、同次数按名称排序（对齐桌面 `roomTags`）。 */
+    fun roomTagCounts(rooms: List<ListenTogetherRoom>): List<RoomTagCount> {
+        val counts = LinkedHashMap<String, RoomTagCount>()
+        rooms.forEach { room ->
+            allTags(room).forEach { tag ->
+                val key = tagKeyOf(tag)
+                val current = counts[key]
+                counts[key] = RoomTagCount(
+                    key = key,
+                    name = tag.name.ifBlank { tag.id },
+                    count = (current?.count ?: 0) + 1,
+                )
+            }
+        }
+        return counts.values.sortedWith(
+            compareByDescending<RoomTagCount> { it.count }.thenBy { it.name },
+        )
+    }
+
+    /**
+     * 客户端筛选已加载的房间（对齐桌面 `filteredRooms`）：标签精确匹配 `${id}:${name}`；
+     * 搜索忽略大小写，匹配房间名、房主、频道、当前歌曲/歌手与标签名。空条件返回全部。
+     */
+    fun filterRooms(
+        rooms: List<ListenTogetherRoom>,
+        query: String,
+        selectedTagKey: String = "",
+    ): List<ListenTogetherRoom> {
+        val keyword = query.trim().lowercase()
+        return rooms.filter { room ->
+            val tags = allTags(room)
+            val tagOk = selectedTagKey.isBlank() || tags.any { tagKeyOf(it) == selectedTagKey }
+            if (!tagOk) return@filter false
+            if (keyword.isEmpty()) return@filter true
+            listOf(
+                room.name,
+                room.ownerName,
+                room.channelName,
+                room.currentSongName,
+                room.currentArtistName,
+            ).plus(tags.map { it.name }).any { it.lowercase().contains(keyword) }
+        }
+    }
+
+    /**
+     * 房间分享链接：对齐桌面 `shared/share.ts` 的 `buildShareWebUrl`（listen-together 带
+     * roomType/roomName，因此使用 `?target=yanmusic://listen-together/<id>?...` 形式）。
+     */
+    fun roomShareUrl(room: ListenTogetherRoom): String {
+        val id = room.id.trim()
+        if (id.isEmpty()) return ""
+        val target = "yanmusic://listen-together/${encodeSharePart(id)}" +
+            "?roomType=${room.roomType}&roomName=${encodeSharePart(room.name.trim())}"
+        return "$SHARE_WEB_BASE_URL?target=${encodeSharePart(target)}"
+    }
+
+    /** 房间分享文案：与桌面 `buildShareText` 同结构（分享者 + 一起听 + 房间名 + 链接）。 */
+    fun roomShareText(room: ListenTogetherRoom, sharer: String): String {
+        val url = roomShareUrl(room)
+        if (url.isEmpty()) return ""
+        val name = room.name.trim()
+        val who = sharer.trim().ifEmpty { "YanMusic" }
+        return "$who 给你分享了一起听${if (name.isNotEmpty()) "「$name」" else ""}，快去看看吧\n$url"
+    }
+
+    private fun encodeSharePart(value: String): String =
+        java.net.URLEncoder.encode(value, "UTF-8")
 
     /** 创建/加入/状态响应的房间 ID：优先直接字段，再递归嵌套对象，绝不把 join_time 等数字当 ID。 */
     fun extractRoomId(payload: Any?): String = extractRoomIdRecursive(payload, 0)
