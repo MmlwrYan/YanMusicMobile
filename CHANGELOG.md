@@ -6,7 +6,7 @@
 
 v0.8 第六个预览版：补齐正式版前置的四项桌面端功能——搜索六分类页签（单曲/歌单/专辑/歌手/歌词/MV）及对应详情与 MV 播放页、登录后首页“推荐歌单（推荐 / Hi-Res）+ 编辑精选”、独立设置页与侧栏账号卡/齿轮入口、侧栏歌单区（自建/收藏歌单）。
 
-GitHub Release：[v0.8.0-alpha.6](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.6)
+GitHub Release：[v0.8.0-alpha.6](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.6)（Release ID `506512088`，prerelease；APK 资产 digest `sha256:15291fbb97739d359e4f7af3b9136ddf2baf09a838214683f6c48cb138383299`）
 
 ### 新增
 

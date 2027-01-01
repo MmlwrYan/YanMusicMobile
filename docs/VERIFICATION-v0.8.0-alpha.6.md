@@ -4,7 +4,7 @@
 > 登录后首页“推荐歌单（推荐 / Hi-Res）+ 编辑精选”、独立设置页与侧栏账号卡/齿轮入口、侧栏歌单区（自建/收藏歌单）。
 > **正式版前置任务尚未全部完成**，未完成/受阻项见第 4 节。
 >
-> GitHub Release：v0.8.0-alpha.6（待发布后回填 Release ID 与资产 digest）
+> GitHub Release：[v0.8.0-alpha.6](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.6)（Release ID `506512088`，prerelease；APK 资产 digest `sha256:15291fbb97739d359e4f7af3b9136ddf2baf09a838214683f6c48cb138383299`）
 
 ## 1. 本轮变更
 
