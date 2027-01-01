@@ -4,7 +4,7 @@
 > 分支：`android-native`  
 > 测试包：`com.yanmusic.mobile`，`versionCode = 8`，`versionName = 0.8.0-alpha.1`  
 > 环境：WSA `2407.40000.4.0`，Android 13 / API 33，x86_64；物理 1920×1080 / 200dpi；应用全屏窗口 1536×864dp  
-> GitHub Release：待发布（prerelease）
+> GitHub Release：[v0.8.0-alpha.1](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.1)（Release ID `506203209`，prerelease；APK 资产 digest `sha256:803f84ee08301206766871fcba11b46fec0a05c7c0ae2219491898fba1de3829`）
 
 ## 结论
 

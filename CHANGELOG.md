@@ -6,7 +6,7 @@
 
 v0.8 首个预览版（桌面功能与外观对齐，alpha）。在 v0.7.0 的弱网与可诊断基础上，补齐登录方式、每日权益、探索发现、我最喜爱分类、私人 FM、已购音乐、播放历史、听歌档案、我的云盘（含 SAF 上传与播放）、一起听（众乐房）、主题/主题色/字体/歌词外观与系统减少动画，并换用 YanMusic 官方应用图标。**这是 alpha 预览，不是 v0.8.0 正式门槛通过**；未完成与未验证项见下。
 
-GitHub Release：[v0.8.0-alpha.1](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.1)（prerelease）
+GitHub Release：[v0.8.0-alpha.1](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.1)（Release ID `506203209`，prerelease；APK 资产 digest `sha256:803f84ee08301206766871fcba11b46fec0a05c7c0ae2219491898fba1de3829`）
 
 ### 新增
 
