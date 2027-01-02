@@ -109,6 +109,12 @@ class PlaybackManager(
     val lyricFilterEnabled: StateFlow<Boolean> = _lyricFilterEnabled.asStateFlow()
     private val _lyricFilterPattern = MutableStateFlow("")
     val lyricFilterPattern: StateFlow<String> = _lyricFilterPattern.asStateFlow()
+    private val _playlistSortOrder = MutableStateFlow(PlaylistSortOrder.DEFAULT)
+    val playlistSortOrder: StateFlow<PlaylistSortOrder> = _playlistSortOrder.asStateFlow()
+    private val _showAudioQualityBadge = MutableStateFlow(true)
+    val showAudioQualityBadge: StateFlow<Boolean> = _showAudioQualityBadge.asStateFlow()
+    private val _showPlaylistCount = MutableStateFlow(true)
+    val showPlaylistCount: StateFlow<Boolean> = _showPlaylistCount.asStateFlow()
     private val _reducedMotion = MutableStateFlow(false)
     val reducedMotion: StateFlow<Boolean> = _reducedMotion.asStateFlow()
 
@@ -222,6 +228,9 @@ class PlaybackManager(
         _lyricUnplayedColor.value = stored.lyricUnplayedColor
         _lyricFilterEnabled.value = stored.lyricFilterEnabled
         _lyricFilterPattern.value = stored.lyricFilterPattern
+        _playlistSortOrder.value = stored.playlistSortOrder
+        _showAudioQualityBadge.value = stored.showAudioQualityBadge
+        _showPlaylistCount.value = stored.showPlaylistCount
         networkAvailable = networkMonitor.isOnline()
         _state.value = _state.value.copy(networkAvailable = networkAvailable)
         diagnostics.record(
@@ -913,6 +922,24 @@ class PlaybackManager(
         if (_lyricPageBackgroundRhythm.value == enabled) return
         _lyricPageBackgroundRhythm.value = enabled
         store.saveLyricBackgroundRhythm(enabled)
+    }
+
+    fun setPlaylistSortOrder(order: PlaylistSortOrder) {
+        if (_playlistSortOrder.value == order) return
+        _playlistSortOrder.value = order
+        store.savePlaylistSortOrder(order)
+    }
+
+    fun setShowAudioQualityBadge(enabled: Boolean) {
+        if (_showAudioQualityBadge.value == enabled) return
+        _showAudioQualityBadge.value = enabled
+        store.saveInterfaceDisplay(_showAudioQualityBadge.value, _showPlaylistCount.value)
+    }
+
+    fun setShowPlaylistCount(enabled: Boolean) {
+        if (_showPlaylistCount.value == enabled) return
+        _showPlaylistCount.value = enabled
+        store.saveInterfaceDisplay(_showAudioQualityBadge.value, _showPlaylistCount.value)
     }
 
     private fun persistLyricDisplay() {

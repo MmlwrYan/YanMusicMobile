@@ -674,7 +674,7 @@ private fun PlaylistHeroCard(playlist: PublicPlaylist) {
     }
 }
 
-private fun formatPlayCount(count: Long): String = when {
+internal fun formatPlayCount(count: Long): String = when {
     count >= 100_000_000L -> "%.1f亿".format(count / 100_000_000.0)
     count >= 10_000L -> "%.1f万".format(count / 10_000.0)
     else -> count.toString()

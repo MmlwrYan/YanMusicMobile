@@ -42,6 +42,9 @@ data class StoredState(
     val lyricUnplayedColor: String = "",
     val lyricFilterEnabled: Boolean = false,
     val lyricFilterPattern: String = "",
+    val playlistSortOrder: PlaylistSortOrder = PlaylistSortOrder.DEFAULT,
+    val showAudioQualityBadge: Boolean = true,
+    val showPlaylistCount: Boolean = true,
     val forcedNextIndex: Int? = null,
     val warnings: List<String> = emptyList(),
 )
@@ -134,6 +137,14 @@ class LibraryStore(
 
     fun saveLyricFilter(enabled: Boolean, pattern: String) {
         enqueue { repository.saveLyricFilter(enabled, pattern) }
+    }
+
+    fun savePlaylistSortOrder(order: PlaylistSortOrder) {
+        enqueue { repository.savePlaylistSortOrder(order) }
+    }
+
+    fun saveInterfaceDisplay(showAudioQualityBadge: Boolean, showPlaylistCount: Boolean) {
+        enqueue { repository.saveInterfaceDisplay(showAudioQualityBadge, showPlaylistCount) }
     }
 
     fun savePlayer(snapshot: PlayerSnapshot, forcedNextIndex: Int? = null) {

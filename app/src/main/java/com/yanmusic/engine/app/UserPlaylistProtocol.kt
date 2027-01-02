@@ -2,6 +2,8 @@ package com.yanmusic.engine.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.Collator
+import java.util.Locale
 
 /** 账号歌单条目（自建或收藏），来自 `/v7/get_all_list`。 */
 data class UserPlaylistEntry(
@@ -289,6 +291,53 @@ object UserPlaylistProtocol {
         return item.optLong(key, 0L)
     }
 
+    /**
+     * 自建歌单排序（桌面 `createdPlaylists`）：默认歌单/我喜欢置顶并保持原顺序，
+     * 普通自建歌单按 [order] 排序；默认顺序直接原样返回。
+     */
+    fun sortCreated(entries: List<UserPlaylistEntry>, order: PlaylistSortOrder): List<UserPlaylistEntry> {
+        if (order == PlaylistSortOrder.DEFAULT) return entries
+        val pinned = entries.filter { it.isDefault }
+        val normal = sortEntries(entries.filter { !it.isDefault }, order)
+        return pinned + normal
+    }
+
+    /** 收藏歌单排序（桌面 `favoritedPlaylists`）：按 [order] 排序，不含默认歌单。 */
+    fun sortFavorited(entries: List<UserPlaylistEntry>, order: PlaylistSortOrder): List<UserPlaylistEntry> {
+        if (order == PlaylistSortOrder.DEFAULT) return entries
+        return sortEntries(entries.filter { !it.isDefault }, order)
+    }
+
+    fun sortEntries(entries: List<UserPlaylistEntry>, order: PlaylistSortOrder): List<UserPlaylistEntry> =
+        when (order) {
+            PlaylistSortOrder.DEFAULT -> entries
+            PlaylistSortOrder.TIME_ASC -> entries.sortedBy { it.createTime }
+            PlaylistSortOrder.TIME_DESC -> entries.sortedByDescending { it.createTime }
+            PlaylistSortOrder.NAME_ASC -> entries.sortedWith { a, b -> compareNames(a.name, b.name) }
+            PlaylistSortOrder.NAME_DESC -> entries.sortedWith { a, b -> compareNames(b.name, a.name) }
+        }
+
+    private fun compareNames(a: String, b: String): Int {
+        val collator = Collator.getInstance(Locale.SIMPLIFIED_CHINESE).apply {
+            strength = Collator.PRIMARY
+        }
+        return collator.compare(a, b)
+    }
+
     private fun firstNonBlank(vararg values: String): String =
         values.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+}
+
+/** 桌面 `PlaylistSortOrder`：侧栏歌单排序方式（`settingStore.playlistSortOrder`）。 */
+enum class PlaylistSortOrder(val key: String, val label: String) {
+    DEFAULT("default", "默认顺序"),
+    TIME_ASC("time-asc", "时间正序"),
+    TIME_DESC("time-desc", "时间倒序"),
+    NAME_ASC("name-asc", "字母正序"),
+    NAME_DESC("name-desc", "字母倒序");
+
+    companion object {
+        fun fromKey(key: String?): PlaylistSortOrder =
+            entries.firstOrNull { it.key == key } ?: DEFAULT
+    }
 }

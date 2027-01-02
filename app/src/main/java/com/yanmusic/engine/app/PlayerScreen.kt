@@ -1284,6 +1284,8 @@ private fun PlayerControls(
         else -> null
     }
     val reduceMotion = LocalReduceMotion.current
+    val showAudioQualityBadge by manager.showAudioQualityBadge.collectAsState()
+    val showPlaylistCount by manager.showPlaylistCount.collectAsState()
 
     Column(
         modifier = modifier
@@ -1423,20 +1425,29 @@ private fun PlayerControls(
                     contentDescription = "音质选择",
                     active = state.qualityOverride != null,
                     onClick = { onOpenPopover(PlayerPopover.QUALITY) },
-                    badge = if (qualitySelectionDisabled) null else effectiveQuality.badge,
+                    badge = if (qualitySelectionDisabled || !showAudioQualityBadge) {
+                        null
+                    } else {
+                        effectiveQuality.badge
+                    },
                 )
                 PlayerUtilityButton(
                     icon = TablerIcons.Adjustments,
                     contentDescription = "音效与均衡器",
                     active = effectActive,
                     onClick = { onOpenPopover(PlayerPopover.EFFECT) },
-                    badge = effectBadge,
+                    badge = if (showAudioQualityBadge) effectBadge else null,
                 )
                 PlayerUtilityButton(
                     icon = TablerIcons.List,
                     contentDescription = "播放队列",
                     active = false,
                     onClick = onOpenQueue,
+                    badge = if (showPlaylistCount) {
+                        if (state.queue.size > 99) "99+" else state.queue.size.toString()
+                    } else {
+                        null
+                    },
                 )
             }
         }

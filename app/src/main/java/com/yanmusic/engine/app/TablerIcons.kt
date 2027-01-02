@@ -137,6 +137,17 @@ internal object TablerIcons {
         )
     }
 
+    /** 桌面 `iconArrowsSort`（Tabler arrows-sort）：侧栏“歌单排序”按钮。 */
+    val ArrowsSort: ImageVector by lazy {
+        strokeIcon(
+            "TablerArrowsSort",
+            "M3 9l4 -4l4 4",
+            "M7 5v14",
+            "M21 15l-4 4l-4 -4",
+            "M17 19v-14",
+        )
+    }
+
     /** 桌面端 `AudioWaveIcon.vue`：音质按钮的 26×26 实心声波图标。 */
     val AudioWave: ImageVector by lazy {
         filledIcon(

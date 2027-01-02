@@ -37,6 +37,8 @@ data class SearchMv(
     val coverUrl: String = "",
     val durationMs: Long = 0L,
     val publishDate: String = "",
+    /** 歌曲 `MixSongID`（= `album_audio_id`），用于 `/kmr/v1/audio/mv` 拉取 MV 版本与元数据。 */
+    val albumAudioId: String = "",
 )
 
 /** 一页分类搜索结果与上游给出的总数。 */
@@ -235,6 +237,12 @@ object SearchProtocol {
                         },
                         durationMs = if (durationRaw > 10_000L) durationRaw else durationRaw * 1000L,
                         publishDate = item.optString("PublishDate").trim().take(10),
+                        albumAudioId = firstNonBlank(
+                            item.optString("MixSongID"),
+                            item.optString("mixsongid"),
+                            item.optString("AlbumAudioID"),
+                            item.optString("album_audio_id"),
+                        ),
                     ),
                 )
             }

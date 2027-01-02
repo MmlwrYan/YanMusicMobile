@@ -1,10 +1,30 @@
 # YanMusicMobile
 
-YanMusic 的 Android 原生移动端。当前发布 **v0.8.0-alpha.7 预览版**（桌面功能与外观对齐）：在线内容只接酷狗单音源；在 v0.7.0 的错误分类/有限重试/离线恢复/脱敏诊断之上，补齐全部登录方式（酷狗扫码、手机验证码、账号密码、手动 token、**微信直接打开微信 App 授权**）、每日畅听/概念 VIP 权益、探索发现、搜索六分类页签（单曲/歌单/专辑/歌手/歌词/MV）与 MV 播放、搜索历史/热门分类/输入联想、登录后首页“推荐歌单（推荐/Hi-Res）+ 编辑精选”、我最喜爱分类、私人 FM、已购音乐、播放历史与统计、听歌档案、我的云盘（含 SAF 上传与取链）、一起听（众乐房）、独立设置页与侧栏账号卡/歌单区（新建/删除歌单、添加到歌单、从歌单删除）、主题/主题色/字体/歌词外观/系统减少动画，播放页对齐桌面（Color Wiping 逐字歌词、倍速/音质/音效与均衡器、桌面同款进度条与 Tabler 图标），并换用 YanMusic 官方图标与“为您推荐 / 探索发现 / 搜索 / 我的乐库 / 我的”导航。安装包与 SHA-256 见 [GitHub Release v0.8.0-alpha.7](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.7)。**这是 alpha 预览，不代表 v0.8.0 门槛通过**：微信授权/登录需真实 AppID/AppSecret、中转部署与实体手机验证（发布包未含凭据），短信/密码登录真实上游、v0.7.0 退出门余项尚未完成，详见 [v0.8.0-alpha.7 验证记录](docs/VERIFICATION-v0.8.0-alpha.7.md)；v0.9 完成正式发布门槛。
+YanMusic 的 Android 原生移动端。当前发布 **v0.8.0-alpha.8 预览版**（桌面功能与外观对齐）：在线内容只接酷狗单音源；在 v0.7.0 的错误分类/有限重试/离线恢复/脱敏诊断之上，补齐全部登录方式（酷狗扫码、手机验证码、账号密码、手动 token、**微信直接打开微信 App 授权**）、每日畅听/概念 VIP 权益、探索发现、搜索六分类页签（单曲/歌单/专辑/歌手/歌词/MV）与 MV 详情/播放（版本切换、清晰度/编码片源切换、全屏横屏）、搜索历史/热门分类/输入联想、登录后首页“推荐歌单（推荐/Hi-Res）+ 编辑精选”、我最喜爱分类、私人 FM、已购音乐、播放历史与统计、听歌档案、我的云盘（含 SAF 上传与取链）、一起听（众乐房）、独立设置页与侧栏账号卡/歌单区（新建/删除歌单、添加到歌单、从歌单删除、排序）、设置页“界面显示”（音质音效徽标、播放列表计数，联动播放页角标）、主题/主题色/字体/歌词外观/系统减少动画，播放页对齐桌面（Color Wiping 逐字歌词、倍速/音质/音效与均衡器、桌面同款进度条与 Tabler 图标），并换用 YanMusic 官方图标与“为您推荐 / 探索发现 / 搜索 / 我的乐库 / 我的”导航。安装包与 SHA-256 见 [GitHub Release v0.8.0-alpha.8](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.8)。**这是 alpha 预览，不代表 v0.8.0 门槛通过**：微信授权/登录需真实 AppID/AppSecret、中转部署与实体手机验证（发布包未含凭据），短信/密码登录真实上游、v0.7.0 退出门余项尚未完成，详见 [v0.8.0-alpha.8 验证记录](docs/VERIFICATION-v0.8.0-alpha.8.md)；v0.9 完成正式发布门槛。
 
-> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补2026-12-31-加入登录全局-ui正式版前置)）；最新 WSA 真实验证记录见 [v0.8.0-alpha.7 验证记录](docs/VERIFICATION-v0.8.0-alpha.7.md)（侧栏歌单写操作/搜索历史·热词·联想）与 [v0.8.0-alpha.6 验证记录](docs/VERIFICATION-v0.8.0-alpha.6.md)（搜索六页签/MV/推荐歌单与编辑精选/设置页/侧栏歌单）与 [v0.8.0-alpha.5 验证记录](docs/VERIFICATION-v0.8.0-alpha.5.md)（歌词 Color Wiping/播放控制/音效与均衡器）与 [v0.8.0-alpha.4 验证记录](docs/VERIFICATION-v0.8.0-alpha.4.md)（卡片观感/动效/账号档案）与 [v0.8.0-alpha.3 验证记录](docs/VERIFICATION-v0.8.0-alpha.3.md)（UI 对照第一轮）与 [v0.8.0-alpha.2 验证记录](docs/VERIFICATION-v0.8.0-alpha.2.md)（微信实现与真实账号验收）、[v0.8.0-alpha.1 验证记录](docs/VERIFICATION-v0.8.0-alpha.1.md)，v0.8 各功能取舍见 [ADR-006 起](docs/DECISIONS.md)（旧版验证：[v0.7.0](docs/VERIFICATION-v0.7.0.md)、[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
+> 版本规划与后续门槛见 [v0.x 路线图](docs/ROADMAP.md)（含 [§4.1 桌面端对齐门槛与排期](docs/ROADMAP.md#41-桌面端对齐门槛2026-12-29-增补2026-12-31-加入登录全局-ui正式版前置)）；最新 WSA 真实验证记录见 [v0.8.0-alpha.8 验证记录](docs/VERIFICATION-v0.8.0-alpha.8.md)（MV 页补全/侧栏歌单排序/界面显示）与 [v0.8.0-alpha.7 验证记录](docs/VERIFICATION-v0.8.0-alpha.7.md)（侧栏歌单写操作/搜索历史·热词·联想） [v0.8.0-alpha.6 验证记录](docs/VERIFICATION-v0.8.0-alpha.6.md)（搜索六页签/MV/推荐歌单与编辑精选/设置页/侧栏歌单）与 [v0.8.0-alpha.5 验证记录](docs/VERIFICATION-v0.8.0-alpha.5.md)（歌词 Color Wiping/播放控制/音效与均衡器）与 [v0.8.0-alpha.4 验证记录](docs/VERIFICATION-v0.8.0-alpha.4.md)（卡片观感/动效/账号档案）与 [v0.8.0-alpha.3 验证记录](docs/VERIFICATION-v0.8.0-alpha.3.md)（UI 对照第一轮）与 [v0.8.0-alpha.2 验证记录](docs/VERIFICATION-v0.8.0-alpha.2.md)（微信实现与真实账号验收）、[v0.8.0-alpha.1 验证记录](docs/VERIFICATION-v0.8.0-alpha.1.md)，v0.8 各功能取舍见 [ADR-006 起](docs/DECISIONS.md)（旧版验证：[v0.7.0](docs/VERIFICATION-v0.7.0.md)、[v0.6.0](docs/VERIFICATION-v0.6.0.md)、[v0.5.0](docs/VERIFICATION-v0.5.0.md)、[v0.4.0](docs/VERIFICATION-v0.4.0.md)、[v0.3.0](docs/VERIFICATION-v0.3.0.md)、[v0.2.0](docs/VERIFICATION-v0.2.0.md) 与 [v0.1.0](docs/VERIFICATION-v0.1.0.md)）。
 
 ![平板横屏首页（v0.8.0-alpha.1 release）](docs/screenshots/v0.8-home.png)
+
+## v0.8.0-alpha.8 新增（预览）
+
+- **MV 页补全**：新增 `MvProtocol`（版本记录解析、特权片源解析、h265→h264→mkv × fhd→hd→qhd→sd→ld 片源收集、按 hash 去重合并并按分辨率/码率排序、日期规范化）；`KugouClient.mvVersions`（`/kmr/v1/audio/mv`）与 `mvPrivilegeSources`（`/v1/get_video_privilege`），`SearchMv.albumAudioId` 取 `MixSongID`。`MvPlayerScreen` 重写：680dp 居中内容列、16:9 视频 + 全屏播放（横屏 + 隐藏系统栏 + 退出全屏恢复）、信息卡（推荐版本徽标、作者与发布日期、`上一版 / i / n / 下一版` 版本切换、播放量/时长/收藏/下载四格、话题/备注与标签、简介）、视频片源列表（编码/分辨率/码率/大小徽标、当前播放/切换）、加载/错误/重试文案，播放时暂停音乐。
+- **侧栏歌单排序**：`PlaylistSortOrder`（默认顺序 / 时间正序 / 时间倒序 / 字母正序 / 字母倒序）；默认收藏与我喜欢置顶，其余按时间（`createTime`）或中文 Collator 名称排序；侧栏标题行排序图标弹出菜单，非默认时主色高亮，排序方式持久化。
+- **设置页“界面显示”**：新增“音质音效徽标”“播放列表计数”两项开关（默认开），联动播放页音质/音效/队列按钮角标（计数 >99 显示 `99+`）；“自动领取 VIP”改为同款开关行。
+- **修复**：设置页被 MV/歌手覆盖层遮挡。
+- **验证与边界**：235 项单测（新增 `MvProtocolTest` 8 例、`PlaylistSortTest` 5 例、`SettingsInterfaceDisplayTest` 2 例）、`lintVitalRelease`、签名与 16KB 对齐通过；版本 `0.8.0-alpha.8`/15，产物 `artifacts/YanMusicMobile-v0.8.0-alpha.8.apk`（SHA-256 `994cfa85…15a6`）。WSA 覆盖安装走通晴天 MV（播放、信息卡、1/12→2/12 版本切换、全屏/退出）、Lôve MV（720P + 432P 片源合并与切换）、界面显示开关与播放页角标联动、侧栏排序五项/重启持久化/切回默认。**仍未完成**：设置页其余桌面独有项、播放页余项、MV 收藏、侧栏歌单导入、取消收藏真机复验、微信真机授权、短信/密码真实上游、v0.7.0 退出门余项、实体机/竖屏。
+
+![v0.8.0-alpha.8 晴天 MV 播放与信息卡](docs/screenshots/v0.8-ui-mv-detail-alpha8.png)
+
+![v0.8.0-alpha.8 MV 信息卡与片源列表](docs/screenshots/v0.8-ui-mv-hero-alpha8.png)
+
+![v0.8.0-alpha.8 MV 全屏横屏](docs/screenshots/v0.8-ui-mv-fullscreen-alpha8.png)
+
+![v0.8.0-alpha.8 设置页界面显示](docs/screenshots/v0.8-ui-settings-interface-alpha8.png)
+
+![v0.8.0-alpha.8 侧栏歌单排序菜单](docs/screenshots/v0.8-ui-sidebar-sort-menu-alpha8.png)
+
+![v0.8.0-alpha.8 播放页角标（开）](docs/screenshots/v0.8-ui-player-badges-on-alpha8.png)
 
 ## v0.8.0-alpha.7 新增（预览）
 

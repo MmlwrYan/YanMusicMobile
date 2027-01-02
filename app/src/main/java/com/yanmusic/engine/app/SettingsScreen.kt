@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
@@ -81,6 +83,8 @@ fun SettingsScreen(
     val lyricFontScale by manager.lyricFontScale.collectAsState()
     val lyricFontWeightIndex by manager.lyricFontWeightIndex.collectAsState()
     val lyricPageBackgroundBlur by manager.lyricPageBackgroundBlur.collectAsState()
+    val showAudioQualityBadge by manager.showAudioQualityBadge.collectAsState()
+    val showPlaylistCount by manager.showPlaylistCount.collectAsState()
     var showAccentDialog by rememberSaveable { mutableStateOf(false) }
     var showFontDialog by rememberSaveable { mutableStateOf(false) }
     var showLyricDisplayDialog by rememberSaveable { mutableStateOf(false) }
@@ -170,6 +174,28 @@ fun SettingsScreen(
                 )
             }
         }
+        item(key = "interfaceTitle") {
+            YanSectionTitle(title = "界面显示", subtitle = "播放器按钮上的音质音效徽标与播放列表计数")
+        }
+        item(key = "interfaceCard") {
+            SettingsCard {
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Equalizer,
+                    title = "音质音效徽标",
+                    subtitle = "在播放器音质按钮上显示当前实际音质或音效标识",
+                    checked = showAudioQualityBadge,
+                    onCheckedChange = { manager.setShowAudioQualityBadge(it) },
+                )
+                SettingsDivider()
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.FormatListNumbered,
+                    title = "播放列表计数",
+                    subtitle = "在播放器播放列表图标上显示计数",
+                    checked = showPlaylistCount,
+                    onCheckedChange = { manager.setShowPlaylistCount(it) },
+                )
+            }
+        }
         item(key = "lyricTitle") {
             YanSectionTitle(title = "页面歌词", subtitle = "播放页歌词的显示方式")
         }
@@ -198,47 +224,13 @@ fun SettingsScreen(
                     onClick = onImportLocal,
                 )
                 SettingsDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSetAutoReceiveVip(!authState.autoReceiveVip) }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Science,
-                        contentDescription = null,
-                        tint = palette.accent,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "自动领取 VIP（实验性）",
-                            color = palette.textPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "每次启动自动领取每日 VIP",
-                            color = palette.textSecondary,
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                    Switch(
-                        checked = authState.autoReceiveVip,
-                        onCheckedChange = onSetAutoReceiveVip,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = palette.accent,
-                            uncheckedThumbColor = palette.textSecondary,
-                            uncheckedTrackColor = palette.track,
-                            uncheckedBorderColor = palette.border,
-                        ),
-                    )
-                }
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Science,
+                    title = "自动领取 VIP（实验性）",
+                    subtitle = "每次启动自动领取每日 VIP",
+                    checked = authState.autoReceiveVip,
+                    onCheckedChange = onSetAutoReceiveVip,
+                )
                 if (!notificationsEnabled) {
                     SettingsDivider()
                     SettingsRow(
@@ -291,6 +283,58 @@ fun SettingsScreen(
     }
     if (showLyricDisplayDialog) {
         LyricDisplayDialog(manager = manager, onDismiss = { showLyricDisplayDialog = false })
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val palette = YanTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = palette.accent,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = subtitle,
+                color = palette.textSecondary,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = palette.accent,
+                uncheckedThumbColor = palette.textSecondary,
+                uncheckedTrackColor = palette.track,
+                uncheckedBorderColor = palette.border,
+            ),
+        )
     }
 }
 

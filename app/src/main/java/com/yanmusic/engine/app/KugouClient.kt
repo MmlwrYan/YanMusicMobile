@@ -173,6 +173,75 @@ class KugouClient(
             )
     }
 
+    /**
+     * MV 版本与元数据：桌面 `/kmr/audio/mv` 对应的 `/kmr/v1/audio/mv`。
+     * 以歌曲 `album_audio_id`（搜索结果的 `MixSongID`）查询，返回该歌曲的多个 MV 版本记录
+     * （每个版本带 h264/h265/mkv 各清晰度 hash、标签、作者、播放量等）。
+     */
+    suspend fun mvVersions(
+        device: KugouDevice,
+        session: KugouSession?,
+        albumAudioId: String,
+    ): List<MvMeta> = withContext(Dispatchers.IO) {
+        val id = albumAudioId.trim()
+        if (id.isBlank()) return@withContext emptyList()
+        val body = JSONObject().apply {
+            put("data", JSONArray().put(JSONObject().put("album_audio_id", id)))
+            put("fields", "mkv,tags,h264,h265,authors")
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/kmr/v1/audio/mv",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf("x-router" to "openapi.kugou.com", "KG-TID" to "38"),
+        )
+        val root = JSONObject(response.body)
+        if (root.optInt("status", 0) != 1) emptyList() else MvProtocol.parseMvVersions(root)
+    }
+
+    /**
+     * MV 片源特权：桌面 `/video/privilege` 对应的 `/v1/get_video_privilege`（`x-router: media.store.kugou.com`），
+     * 返回当前 hash 对应的清晰度等级（270P~1080P）、码率与文件大小，用于“视频片源”列表切换。
+     */
+    suspend fun mvPrivilegeSources(
+        device: KugouDevice,
+        session: KugouSession?,
+        hash: String,
+    ): List<MvSource> = withContext(Dispatchers.IO) {
+        val normalized = hash.trim()
+        if (normalized.isBlank()) return@withContext emptyList()
+        val body = JSONObject().apply {
+            put("appid", KugouProtocol.APP_ID)
+            put("area_code", 1)
+            put("behavior", "play")
+            put("clientver", KugouProtocol.CLIENT_VER)
+            put("dfid", device.dfid)
+            put("mid", device.mid)
+            put("resource", JSONArray().put(JSONObject().apply {
+                put("hash", normalized)
+                put("id", 0)
+                put("name", "")
+            }))
+            put("token", session?.token.orEmpty())
+            put("userid", session?.userId ?: 0L)
+            put("vip", 0)
+        }
+        val response = postAndroidJson(
+            baseUrl = "https://gateway.kugou.com",
+            path = "/v1/get_video_privilege",
+            body = body,
+            device = device,
+            session = session,
+            nowMs = System.currentTimeMillis(),
+            extraHeaders = mapOf("x-router" to "media.store.kugou.com"),
+        )
+        val root = JSONObject(response.body)
+        if (root.optInt("status", 0) != 1) emptyList() else MvProtocol.parsePrivilegeSources(root)
+    }
+
     /** 账号歌单列表（侧栏“自建歌单 / 收藏歌单”）：与桌面 `/user/playlist` 相同的 `/v7/get_all_list`。 */
     suspend fun userPlaylistEntries(
         device: KugouDevice,

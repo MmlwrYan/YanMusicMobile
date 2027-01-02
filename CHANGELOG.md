@@ -2,6 +2,46 @@
 
 本项目从 `v0.1.0` 起按语义化版本记录。v0.x 是预发布阶段，minor 版本可以调整内部结构；patch 版本不破坏已保存的本机数据。
 
+## [0.8.0-alpha.8] - 2027-01-02
+
+v0.8 第八个预览版：补全 MV 详情与播放页（版本切换、清晰度/编码片源合并与切换、全屏横屏控制），侧栏歌单新增排序（对齐桌面 `playlistSortOrder`），设置页新增“界面显示”分区（音质音效徽标、播放列表计数）并与播放页角标联动，修复设置页被 MV/歌手覆盖层遮挡。
+
+GitHub Release：[v0.8.0-alpha.8](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.8)
+
+### 新增
+
+- **MV 页补全（对齐桌面 `MvDetail.vue`、`mappers/video.ts`、`server/module/{kmr_audio_mv,video_privilege,video_url}.js`）**：
+  - 新增 `MvProtocol.kt`：`MvMeta`（标题、封面、时长、播放量、发布日期、作者列表、标签、话题/备注、简介、收藏/下载数、推荐标记、`albumAudioId`、`sources`）、`MvSource`（`hash/label/codec/width/height/bitrate/size` 与 `badges`：编码、`W×H`、`kbps`、`MB`）；`parseMvVersions` 解析 `/kmr/v1/audio/mv` 的 `data[0]` 版本记录数组（兼容扁平 `data`）；`parsePrivilegeSources` 解析 `/v1/get_video_privilege`（`level` 5→1080P、4→720P、3→540P、2→432P、1→270P）；`collectSources` 按桌面顺序 h265→h264→mkv × fhd→hd→qhd→sd→ld 各取首个有 hash 的片源；`mergeSources` 按 hash 小写去重（后到覆盖非空字段）并按 `宽×高` 降序、码率降序；`normalizePublishDate` 统一 `YYYY-MM-DD`。
+  - `KugouClient` 新增 `mvVersions`（`POST gateway.kugou.com/kmr/v1/audio/mv`，`x-router: openapi.kugou.com`、`KG-TID: 38`，body `{data:[{album_audio_id}], fields:"mkv,tags,h264,h265,authors"}`）与 `mvPrivilegeSources`（`POST /v1/get_video_privilege`，`x-router: media.store.kugou.com`）；`SearchMv` 新增 `albumAudioId`（取搜索结果 `MixSongID`）。
+  - `MvPlayerScreen` 重写：内容列限宽 `680dp` 居中（对齐桌面 `min(1120px, 100% - 32px)`）；顶部返回 + “MV”；16:9 视频区右下角“全屏播放”圆形按钮，全屏时横屏（`SCREEN_ORIENTATION_SENSOR_LANDSCAPE`）+ 隐藏系统栏（`WindowInsetsControllerCompat`）+ 左上“退出全屏”，退出/返回恢复方向与系统栏；信息卡 `MvHeroCard`（`推荐版本` 徽标、标题、`作者 · 发布于 YYYY-MM-DD`、`上一版 / i / n / 下一版` 版本切换器（版本数 >1 时显示）、四格统计 `播放量/时长/收藏/下载`、话题/备注高亮标签 + 标签 chips、简介）；“视频片源”列表（当前项主色底 + 边框 + “当前播放”，其余“切换”；空态“暂无更多片源”）；加载文案“正在加载 MV ... / 正在切换片源...”，错误“当前视频暂时无法播放 / 暂无可播放的视频” + “重试”；开始播放暂停正在播放的音乐（`manager.togglePlayback()`）。
+  - 片源合并策略对齐桌面：版本片源之外，再用搜索结果的 `mv.hash` 查一次 privilege 并 `mergeSources` 合并（Lôve 等 MV 的搜索结果 hash 常为较低清晰度，可补齐可选片源）。
+- **侧栏歌单排序（对齐桌面 `Sidebar.vue` `playlistSortOrder`）**：
+  - `UserPlaylistProtocol` 新增 `PlaylistSortOrder`（`default` 默认顺序 / `time-asc` 时间正序 / `time-desc` 时间倒序 / `name-asc` 字母正序 / `name-desc` 字母倒序，`fromKey` 容错回退默认）、`sortCreated`（默认歌单/我喜欢置顶，其余按所选方式排序）、`sortFavorited`（排除默认，其余排序）、`sortEntries`（时间按 `createTime`；名称用 `Collator.getInstance(Locale.SIMPLIFIED_CHINESE)`、`PRIMARY` 强度，大小写不敏感）。
+  - 侧栏“我的歌单”标题行新增排序图标（`TablerIcons.ArrowsSort`，非默认顺序时主色高亮），点击弹出菜单：“排序方式 / 默认顺序 / 时间正序 / 时间倒序 / 字母正序 / 字母倒序”（当前项主色加粗 + 勾选，分隔线分组）。
+  - 排序方式持久化：`SettingsStore` 新增 `playlist_sort_order` 键，`LibraryStore` / `StateRepository` / `PlaybackManager` 透传，重启后保留。
+- **设置页“界面显示”分区与播放页角标联动（对齐桌面 `InterfaceSettingsSection.vue`、`setting.ts`、`LyricPlayerControls.vue`、`Badge.vue`）**：
+  - 设置页“外观与界面”之后新增“界面显示”分区（副标题“播放器按钮上的音质音效徽标与播放列表计数”），两项开关：`音质音效徽标`（默认开，“在播放器音质按钮上显示当前实际音质或音效标识”）、`播放列表计数`（默认开，“在播放器播放列表图标上显示计数”）；新增 `SettingsSwitchRow` 组件（整行可点 + `Switch` 自定义配色），并把“自动领取 VIP（实验性）”改为同款开关行。
+  - 播放页联动：关闭“音质音效徽标”后音质与音效按钮角标隐藏，关闭“播放列表计数”后队列按钮角标隐藏（>99 显示 `99+`）；两项均 DataStore 持久化（`show_audio_quality_badge` / `show_playlist_count`）。
+- **公共**：`Screens.kt` 的 `formatPlayCount` 改为 `internal` 供 MV 信息卡复用（≥1e8 `X.X亿`、≥1e4 `X.X万`）。
+
+### 修复
+
+- 设置页被 MV / 歌手覆盖层遮挡：`MusicApp` 中 MV 播放页与歌手页的覆盖层条件增加 `&& !showSettings`，点击侧栏齿轮后设置页正常显示，返回后 MV 页仍在。
+
+### 验证
+
+- 单元测试 **235 例通过、0 失败**（新增 `MvProtocolTest` 8 例：版本解析与 h264 hd 720P 片源徽标、h264 缺失回退 mkv、扁平 data 与空 payload、privilege 仅取 `data[0]` 与 level 映射、levelLabel 全档、mergeSources 去重/覆盖/排序、normalizePublishDate、`SearchMv.albumAudioId`；`PlaylistSortTest` 5 例：default 原样、created 置顶与时间正/倒序、Collator 名称排序与倒序、favorited 排除默认与空列表、fromKey/label；`SettingsInterfaceDisplayTest` 2 例：界面显示默认开与持久化、排序方式持久化与默认值）；`:app:lintVitalRelease`、`:app:assembleRelease` 通过。
+- WSA 实机（Android 13 / API 33，1920×1080，真实账号登录）走通：搜索 `jay` → MV 页签 → 晴天 MV 详情（视频实际播放并暂停音乐、信息卡“推荐版本 / 周杰伦 · 发布于 2003-07-31 / 1 / 12 上一版·下一版 / 播放量 5427.0万 / 时长 05:17 / 收藏 23.3万 / 下载 142.5万 / 标签” + 1080P 片源当前播放）→ 下一版切到 2 / 12 → 全屏横屏 + 系统栏隐藏 + 退出全屏恢复；搜索 `love` → Lôve MV（720P 当前播放 + 432P 切换，切换后 432P 当前播放、视频重新加载）；设置页“界面显示”两开关关闭后播放页无 SQ / 队列角标，重新打开后恢复显示；侧栏排序菜单五项、时间倒序顺序为 默认收藏、我喜欢（置顶）+ 老歌、唯一、2号、1、写作业、。、oi、VIP，`am force-stop` 重启后仍保持，字母正序切换生效，最后切回默认顺序并核对账号歌单仍为原 10 个。
+- 产物：`artifacts/YanMusicMobile-v0.8.0-alpha.8.apk`（13,024,782 字节，SHA-256 `994cfa850e11f65ddaaabf0d083aee618981e83f7b4c9331e9cec92190a115a6`）；`zipalign -c -P 16 4` 通过，签名证书不变。
+- 截图：`docs/screenshots/v0.8-ui-mv-detail-alpha8.png`、`v0.8-ui-mv-hero-alpha8.png`、`v0.8-ui-mv-version2-alpha8.png`、`v0.8-ui-mv-fullscreen-alpha8.png`、`v0.8-ui-mv-sources-alpha8.png`、`v0.8-ui-mv-switched-alpha8.png`、`v0.8-ui-settings-interface-alpha8.png`、`v0.8-ui-settings-interface-off-alpha8.png`、`v0.8-ui-player-badges-on-alpha8.png`、`v0.8-ui-player-badges-off-alpha8.png`、`v0.8-ui-sidebar-sort-menu-alpha8.png`、`v0.8-ui-sidebar-sort-time-desc-alpha8.png`、`v0.8-ui-sidebar-sort-name-asc-alpha8.png`。
+
+### 已知限制
+
+- MV 收藏（`user_video_collect/love` 写接口未找到）未做；MV 页无手势调音量/亮度与倍速；全屏仅横屏，竖屏全屏未适配。
+- 设置页桌面独有项仅完成“界面显示”两项：播放替换队列、启动自动播放、音量淡入淡出、音量均衡、自动跳过错误、空间音效 IR、备份/导入/黑名单/清除数据、缓存/日志/开发者工具、播放器缓冲/采样率/无缝播放、桌面歌词设置等仍未做。
+- 侧栏歌单导入未实现；取消收藏仍未在真实收藏歌单上真机复验。
+- 正式版前置仍未全部完成：播放页余项（副歌词逐字染色、进度条高潮刻度、音量/分享/桌面歌词按钮）、搜索结果收藏与批量操作、微信授权真机验证、短信/密码真实上游、v0.7.0 退出门余项、实体机/竖屏验证。
+
 ## [0.8.0-alpha.7] - 2027-01-01
 
 v0.8 第七个预览版：补齐侧栏歌单写操作（新建歌单、删除歌单、歌曲“添加到歌单”、歌单内“从歌单删除”）与搜索补全（历史搜索本地持久化、热门搜索分类与词条、输入联想 300ms 防抖），并修复清空搜索框后仍停留在上一次结果的问题。

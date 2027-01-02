@@ -37,6 +37,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -314,7 +316,8 @@ fun MusicApp(
                 }
             }
             openedMv?.let { mv ->
-                if (!showPlayer) {
+                // 设置页打开时隐藏 MV 详情覆盖层，避免设置页被压在下面无法交互。
+                if (!showPlayer && !showSettings) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -324,13 +327,14 @@ fun MusicApp(
                         MvPlayerScreen(
                             mv = mv,
                             auth = auth,
+                            manager = manager,
                             horizontalPadding = 16.dp,
                             onBack = { openedMv = null },
                         )
                     }
                 }
             }
-            if (artistState.artistId.isNotBlank() && !showPlayer) {
+            if (artistState.artistId.isNotBlank() && !showPlayer && !showSettings) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -470,6 +474,7 @@ private fun RegularShell(
                 medium -> 24.dp
                 else -> 16.dp
             }
+            val playlistSortOrder by manager.playlistSortOrder.collectAsState()
             Row(modifier = Modifier.fillMaxSize()) {
                 when {
                     expanded -> YanSidebar(
@@ -478,6 +483,8 @@ private fun RegularShell(
                         authState = authState,
                         userPlaylists = userPlaylists,
                         catalog = catalog,
+                        playlistSortOrder = playlistSortOrder,
+                        onChangePlaylistSortOrder = { manager.setPlaylistSortOrder(it) },
                         onOpenSettings = onOpenSettings,
                         onOpenLogin = onLogin,
                         onOpenProfile = { onSelectTab(MusicTab.Me) },
@@ -740,6 +747,8 @@ private fun YanSidebar(
     authState: AuthUiState,
     userPlaylists: UserPlaylistManager,
     catalog: CatalogViewModel,
+    playlistSortOrder: PlaylistSortOrder,
+    onChangePlaylistSortOrder: (PlaylistSortOrder) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLogin: () -> Unit,
     onOpenProfile: () -> Unit,
@@ -750,6 +759,7 @@ private fun YanSidebar(
     var playlistTab by rememberSaveable { mutableStateOf(0) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var pendingRemove by remember { mutableStateOf<UserPlaylistEntry?>(null) }
+    var showSortMenu by remember { mutableStateOf(false) }
     LaunchedEffect(session?.userId) {
         val userId = session?.userId ?: 0L
         if (userId > 0L) userPlaylists.load(userId)
@@ -803,6 +813,71 @@ private fun YanSidebar(
                 modifier = Modifier.weight(1f),
             )
             if (session != null) {
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable { showSortMenu = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = TablerIcons.ArrowsSort,
+                            contentDescription = "歌单排序",
+                            tint = if (playlistSortOrder != PlaylistSortOrder.DEFAULT) {
+                                palette.accent
+                            } else {
+                                palette.textTertiary
+                            },
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false },
+                        containerColor = palette.card,
+                    ) {
+                        Text(
+                            text = "排序方式",
+                            color = palette.textTertiary,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                        PlaylistSortOrder.entries.forEachIndexed { index, order ->
+                            if (index == 1 || index == 3) {
+                                HorizontalDivider(color = palette.border.copy(alpha = 0.5f))
+                            }
+                            val active = playlistSortOrder == order
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showSortMenu = false
+                                        onChangePlaylistSortOrder(order)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = order.label,
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (active) {
+                                    Icon(
+                                        imageVector = TablerIcons.Check,
+                                        contentDescription = null,
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 if (playlistTab == 0) {
                     Box(
                         modifier = Modifier
@@ -864,7 +939,11 @@ private fun YanSidebar(
                     )
                 }
             }
-            val entries = if (playlistTab == 0) playlistState.created else playlistState.favorited
+            val entries = if (playlistTab == 0) {
+                UserPlaylistProtocol.sortCreated(playlistState.created, playlistSortOrder)
+            } else {
+                UserPlaylistProtocol.sortFavorited(playlistState.favorited, playlistSortOrder)
+            }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 when {
                     playlistState.loading && playlistState.entries.isEmpty() -> CircularProgressIndicator(

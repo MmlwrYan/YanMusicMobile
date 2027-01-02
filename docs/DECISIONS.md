@@ -2788,3 +2788,23 @@ body 为 `{groupid, biz:1009, switch:{chat: 1|2}}`（1 开、2 关）；`setChat
 - 侧栏歌单可完成新建、删除、加歌、删歌的完整闭环，与桌面共用同一上游与文案；取消收藏复用同一删除接口，但当前测试账号无收藏歌单（接口构造收藏返回 30202），真机只走通自建歌单路径。
 - 上游最终一致性延迟由轮询掩盖，写操作到侧栏更新最多约 4 秒；若上游继续变慢需要调整重试次数/间隔。
 - 新增 `PlaylistWriteProtocolTest` 12 例（共 220 例单测通过）；WSA 验收见 `VERIFICATION-v0.8.0-alpha.7.md`。
+
+## ADR-052：MV 元数据/版本/片源合并、歌单排序与界面显示开关（v0.8.0-alpha.8，2027-01-02）
+
+**背景**：alpha.6 的 MV 页只有单一路由 hash 的播放与简单信息；侧栏歌单无排序；设置页未新增桌面独有项且存在被 MV/歌手覆盖层遮挡的问题。桌面端分别由 `MvDetail.vue` + `utils/mappers/video.ts` + `server/module/{kmr_audio_mv,video_privilege,video_url}.js`、`Sidebar.vue`（`playlistSortOrder`）、`settings/components/InterfaceSettingsSection.vue` + `LyricPlayerControls.vue` + `PlayerBar.vue` + `ui/Badge.vue` 实现。
+
+**决策**：
+
+1. **MV 版本与片源**：版本列表走 `POST gateway.kugou.com/kmr/v1/audio/mv`（`x-router: openapi.kugou.com`、`KG-TID: 38`，body `{data:[{album_audio_id}], fields:"mkv,tags,h264,h265,authors"}`），`album_audio_id` 取搜索结果的 `MixSongID`（`SearchMv.albumAudioId`）；响应 `data[0]` 为版本记录数组（实测 KMR 记录**无顶层 hash 字段**，播放 hash 只能来自片源）。`MvProtocol.collectSources` 按桌面 `collectSourcesFromMvRecord` 顺序 h265→h264→mkv × `fhd,hd,qhd,sd,ld` 各取第一个有 hash 的片源，`label` 用 `QUALITY_META`（1080P/720P/540P/432P/270P），宽高/码率/大小取 `${quality}_width/height/bitrate/filesize`。特权片源走 `POST /v1/get_video_privilege`（`x-router: media.store.kugou.com`），只取 `data[0]`，`level` 5→1080P、4→720P、3→540P、2→432P、1→270P、其他“等级 N”，`codec=MP4`。
+2. **片源合并与路由 hash 特权**：`mergeSources` 按 hash 小写去重、后到覆盖非空字段（`label` 空则保留旧值），按 `宽×高` 降序再码率降序。除版本片源外，进入页面时额外用搜索结果的 `mv.hash` 查一次特权并合并——实测 Lôve 的搜索结果 `MvHash` 是 432P sd，而 KMR 默认片源是 720P h264 hd，两者合并才能得到“720P 当前播放 + 432P 切换”的完整列表（与桌面 `fetchMvMeta` 行为一致）。
+3. **MV 播放与全屏**：继续用系统 `VideoView`（不引入 ExoPlayer）；页面内容列限宽 `680dp` 居中（桌面为 `min(1120px, 100% - 32px)`，触控收窄）；全屏通过 `Activity.requestedOrientation = SCREEN_ORIENTATION_SENSOR_LANDSCAPE` + `WindowInsetsControllerCompat.hide(systemBars)` 实现，退出/销毁时恢复 `SCREEN_ORIENTATION_UNSPECIFIED` 与系统栏；开始播放时若音乐在播则 `manager.togglePlayback()` 暂停音乐；加载/错误文案对齐桌面（“正在加载 MV ... / 正在切换片源... / 当前视频暂时无法播放 / 暂无可播放的视频” + “重试”），`currentHash` 为空时直接报“暂无可播放的视频”而非无限转圈。
+4. **歌单排序**：新增 `PlaylistSortOrder`（`default/time-asc/time-desc/name-asc/name-desc`，key 与桌面 `PlaylistSortOrder` 一致，`fromKey` 容错回退默认）；`sortCreated` 将默认收藏/我喜欢（`isDefault`）置顶后排序其余，`sortFavorited` 过滤默认后排序；时间按 `createTime`，名称用 `Collator.getInstance(Locale.SIMPLIFIED_CHINESE)` + `PRIMARY`（大小写不敏感，与桌面 `localeCompare(b, 'zh-Hans-CN', {sensitivity:'base'})` 语义一致）。排序方式存 `SettingsStore` 的 `playlist_sort_order`，经 `LibraryStore`/`StateRepository`/`PlaybackManager` 透传；侧栏标题行 `arrows-sort` 图标打开 `DropdownMenu`（“排序方式”+五项，当前项主色加粗 + 勾选，非默认时图标主色高亮）。
+5. **界面显示开关**：`StoredSettings` 新增 `showAudioQualityBadge`/`showPlaylistCount`（默认 `true`，文案对齐桌面 `InterfaceSettingsSection.vue`），`SettingsScreen` 新增“界面显示”分区与 `SettingsSwitchRow`（整行可点 + 自定义配色 `Switch`，“自动领取 VIP（实验性）”改为同款）；`PlayerControls` 读取两开关：音质角标 `if (qualitySelectionDisabled || !showAudioQualityBadge) null else effectiveQuality.badge`、音效角标 `if (showAudioQualityBadge) effectBadge else null`、队列角标 `if (showPlaylistCount) (size > 99 ? "99+" : size.toString()) else null`。
+6. **覆盖层互斥**：`MusicApp` 中 MV 播放页与歌手页的覆盖层条件增加 `&& !showSettings`，保证设置页始终在最上层，返回后 MV/歌手页仍在。
+
+**后果**：
+
+- MV 页具备与桌面一致的版本切换、片源列表与全屏控制；`VideoView` 仍无倍速/手势与独立解码失败文案，MV 收藏因未找到桌面写接口暂缺。
+- 侧栏歌单排序与桌面同 key、同顺序语义，重启保留；导入仍未实现。
+- 设置页“界面显示”两项与播放页角标联动，其余桌面独有项（播放替换队列、启动自动播放、淡入淡出、音量均衡、自动跳过错误、空间音效 IR、备份/导入/黑名单/清除数据、缓存/日志/开发者工具、播放器缓冲/采样率/无缝播放、桌面歌词设置）待后续轮次。
+- 新增 `MvProtocolTest` 8 例、`PlaylistSortTest` 5 例、`SettingsInterfaceDisplayTest` 2 例（共 235 例单测通过）；WSA 验收见 `VERIFICATION-v0.8.0-alpha.8.md`。

@@ -61,6 +61,9 @@ data class StoredSettings(
     val lyricUnplayedColor: String = "",
     val lyricFilterEnabled: Boolean = false,
     val lyricFilterPattern: String = "",
+    val playlistSortOrder: PlaylistSortOrder = PlaylistSortOrder.DEFAULT,
+    val showAudioQualityBadge: Boolean = true,
+    val showPlaylistCount: Boolean = true,
 )
 
 /** 主题、音质等小型偏好用 DataStore；曲目表和播放状态在 Room。 */
@@ -112,6 +115,9 @@ class SettingsStore(context: Context) {
             lyricUnplayedColor = LyricDisplaySettings.normalizeColor(prefs[KEY_LYRIC_UNPLAYED_COLOR]),
             lyricFilterEnabled = prefs[KEY_LYRIC_FILTER_ENABLED] ?: false,
             lyricFilterPattern = LyricFilter.sanitizePattern(prefs[KEY_LYRIC_FILTER_PATTERN].orEmpty()),
+            playlistSortOrder = PlaylistSortOrder.fromKey(prefs[KEY_PLAYLIST_SORT_ORDER]),
+            showAudioQualityBadge = prefs[KEY_SHOW_AUDIO_QUALITY_BADGE] ?: true,
+            showPlaylistCount = prefs[KEY_SHOW_PLAYLIST_COUNT] ?: true,
         )
     }
 
@@ -236,6 +242,23 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /** 侧栏歌单排序方式（桌面 `settingStore.playlistSortOrder`）。 */
+    suspend fun savePlaylistSortOrder(order: PlaylistSortOrder) {
+        store.edit {
+            it[KEY_PLAYLIST_SORT_ORDER] = order.key
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
+    /** 界面显示：播放器音质音效徽标与播放列表计数（桌面 `showAudioQualityBadge` / `showPlaylistCount`）。 */
+    suspend fun saveInterfaceDisplay(showAudioQualityBadge: Boolean, showPlaylistCount: Boolean) {
+        store.edit {
+            it[KEY_SHOW_AUDIO_QUALITY_BADGE] = showAudioQualityBadge
+            it[KEY_SHOW_PLAYLIST_COUNT] = showPlaylistCount
+            it[KEY_SCHEMA_VERSION] = SCHEMA_VERSION
+        }
+    }
+
     suspend fun migrateLegacy(quality: AudioQuality, darkTheme: Boolean) {
         store.edit {
             it[KEY_QUALITY] = quality.name
@@ -282,6 +305,9 @@ class SettingsStore(context: Context) {
         private val KEY_LYRIC_FILTER_ENABLED = booleanPreferencesKey("lyric_filter_enabled")
         private val KEY_LYRIC_FILTER_PATTERN = stringPreferencesKey("lyric_filter_pattern")
         private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history")
+        private val KEY_PLAYLIST_SORT_ORDER = stringPreferencesKey("playlist_sort_order")
+        private val KEY_SHOW_AUDIO_QUALITY_BADGE = booleanPreferencesKey("show_audio_quality_badge")
+        private val KEY_SHOW_PLAYLIST_COUNT = booleanPreferencesKey("show_playlist_count")
         private val KEY_SCHEMA_VERSION = intPreferencesKey("schema_version")
         private val settingsCorrupted = AtomicBoolean(false)
 

@@ -37,6 +37,8 @@ interface StateBackend {
     suspend fun savePlaybackRate(rate: Float) {}
     suspend fun saveAudioEffect(effect: AudioEffect) {}
     suspend fun saveEqualizerGains(gains: List<Float>) {}
+    suspend fun savePlaylistSortOrder(order: PlaylistSortOrder) {}
+    suspend fun saveInterfaceDisplay(showAudioQualityBadge: Boolean, showPlaylistCount: Boolean) {}
 }
 
 /**
@@ -210,6 +212,12 @@ class StateRepository(context: Context) : StateBackend {
     override suspend fun saveEqualizerGains(gains: List<Float>) =
         settings.saveEqualizerGains(gains)
 
+    override suspend fun savePlaylistSortOrder(order: PlaylistSortOrder) =
+        settings.savePlaylistSortOrder(order)
+
+    override suspend fun saveInterfaceDisplay(showAudioQualityBadge: Boolean, showPlaylistCount: Boolean) =
+        settings.saveInterfaceDisplay(showAudioQualityBadge, showPlaylistCount)
+
     private suspend fun loadRoom(settingsSnapshot: StoredSettings): StoredState {
         val favorites = dao.loadFavorites().map(TrackEntity::toTrack)
         val recentRows = dao.loadRecentHistory()
@@ -271,6 +279,9 @@ class StateRepository(context: Context) : StateBackend {
             lyricUnplayedColor = settingsSnapshot.lyricUnplayedColor,
             lyricFilterEnabled = settingsSnapshot.lyricFilterEnabled,
             lyricFilterPattern = settingsSnapshot.lyricFilterPattern,
+            playlistSortOrder = settingsSnapshot.playlistSortOrder,
+            showAudioQualityBadge = settingsSnapshot.showAudioQualityBadge,
+            showPlaylistCount = settingsSnapshot.showPlaylistCount,
             forcedNextIndex = forcedNextIndex,
         )
     }
