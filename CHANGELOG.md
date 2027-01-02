@@ -6,7 +6,7 @@
 
 v0.8 第八个预览版：补全 MV 详情与播放页（版本切换、清晰度/编码片源合并与切换、全屏横屏控制），侧栏歌单新增排序（对齐桌面 `playlistSortOrder`），设置页新增“界面显示”分区（音质音效徽标、播放列表计数）并与播放页角标联动，修复设置页被 MV/歌手覆盖层遮挡。
 
-GitHub Release：[v0.8.0-alpha.8](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.8)
+GitHub Release：[v0.8.0-alpha.8](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.8)（Release ID `507183946`，prerelease；APK 资产 digest `sha256:994cfa850e11f65ddaaabf0d083aee618981e83f7b4c9331e9cec92190a115a6`）
 
 ### 新增
 

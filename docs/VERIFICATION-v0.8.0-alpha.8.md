@@ -4,7 +4,7 @@
 > **侧栏歌单排序**（对齐桌面 `playlistSortOrder`），设置页新增 **“界面显示”分区**（音质音效徽标、播放列表计数）并联动播放页角标，
 > 修复设置页被 MV/歌手覆盖层遮挡。**正式版前置任务尚未全部完成**，未完成/受阻项见第 3、4 节。
 >
-> GitHub Release：[v0.8.0-alpha.8](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.8)（prerelease）
+> GitHub Release：[v0.8.0-alpha.8](https://github.com/MmlwrYan/YanMusicMobile/releases/tag/v0.8.0-alpha.8)（Release ID `507183946`，prerelease；APK 资产 digest `sha256:994cfa850e11f65ddaaabf0d083aee618981e83f7b4c9331e9cec92190a115a6`）
 
 ## 1. 本轮变更
 
